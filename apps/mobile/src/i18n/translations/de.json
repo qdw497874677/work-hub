@@ -1,6 +1,4 @@
 {
-  "20bcb51b72f81d18": "Trotzdem laden",
-  "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull Requests",
   "fa6d4078ba835d1f": "Issues",
@@ -278,13 +276,13 @@
     ["reason"],
     " Für diesen Tab kannst du weiterhin den gestreamten Browser verwenden."
   ],
-  "dfeb121b3d5b58c6": ["T3 Code auf ", ["environment"], " aktualisieren"],
+  "f38b22842b093b15": ["Work Hub auf ", ["environment"], " aktualisieren"],
   "75468727bc97f171": ["Keine Verbindung zu ", ["environment"]],
   "ef0966762e0bc8a2": [["host"], " nicht erreichbar"],
-  "af5b12bdf2165f3d": [
+  "92eec823dcc81327": [
     "Auf ",
     ["environment"],
-    " läuft eine T3-Code-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut."
+    " läuft eine Work-Hub-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut."
   ],
   "e0024a2eaf9b5531": [
     "Seiten auf dem localhost von ",
@@ -330,25 +328,13 @@
   "79be67c8885af022": "Neu verbinden",
   "d3525873a1d4f72a": "Neuer Tab",
   "25ac3bfd75b701a9": ["Neues Gerät bei ", ["environment"], " angemeldet"],
-  "eafabd7f251f7a5b": [
-    "Neues Gerät bei ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Umgebung"],
-        "other": [["count"], " Umgebungen"]
-      }
-    ],
-    " angemeldet"
-  ],
-  "dc169b011b0738a6": [
+  "1edc450d5c6a1ed6": [
     ["device"],
     " hat sich über ",
     ["product"],
-    " verbunden. Warst du das nicht, entferne es in T3 Code auf diesem Computer unter Einstellungen → Zugriff."
+    " verbunden. Warst du das nicht, entferne es in Work Hub auf diesem Computer unter Einstellungen → Zugriff."
   ],
-  "c8b9648b261cadc6": [
+  "264e75be020bb8db": [
     [
       "count",
       "plural",
@@ -359,26 +345,7 @@
     ],
     " sich über ",
     ["product"],
-    " verbunden. Warst du das nicht, entferne sie in T3 Code auf diesem Computer unter Einstellungen → Zugriff."
-  ],
-  "264a434905bff2fe": [
-    ["device"],
-    " hat sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne es in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
-  ],
-  "6d9f3fb9c7f97392": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Gerät hat"],
-        "other": [["count"], " Geräte haben"]
-      }
-    ],
-    " sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne sie in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
+    " verbunden. Warst du das nicht, entferne sie in Work Hub auf diesem Computer unter Einstellungen → Zugriff."
   ],
   "1b724aa461039271": "Ablehnen",
   "24cb27df6ff1c9fc": "Genehmigen",
@@ -484,12 +451,13 @@
     " Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
   ],
   "7fcd2323ff2d0db8": "Sie ist möglicherweise unvollständig oder beschädigt. Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen.",
-  "c93f1b3dfbe58a92": "Zu groß zum Durchsuchen",
+  "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
   "b401dc3c2f7e61bb": "Diese ZIP-Datei konnte nicht heruntergeladen werden",
   "8c18fd07bd45995d": "Prüfe die Verbindung zu dieser Umgebung und versuch es erneut.",
   "da7046455e7d4ecb": "ZIP-Datei wird geöffnet...",
   "ea130b171ebcb8cd": "Download abgebrochen",
   "bde787813659d239": "Die ZIP-Datei wurde nicht heruntergeladen. Versuch es erneut, um ihre Dateien aufzulisten.",
+  "20bcb51b72f81d18": "Trotzdem laden",
   "fecb660d5f347ef9": "ZIP speichern",
   "1b3dad9b33723237": [
     [
@@ -516,6 +484,7 @@
     ]
   ],
   "dacf5e91681c0bf1": "Zurück",
+  "c93f1b3dfbe58a92": "Zu groß zum Durchsuchen",
   "e484739922d1e141": [
     "Vorschauen enden bei ",
     ["size"],
@@ -623,10 +592,10 @@
   "20de429f218cecde": [["name"], " ist überlastet"],
   "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
   "86bfd4007360f1b2": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
-  "54088d2b7b56b87b": [
+  "3a539f91c60843ae": [
     "Noch ",
     ["free"],
-    " frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
+    " frei, wo Work Hub seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
   "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
   "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
@@ -869,7 +838,7 @@
   "06f372b474ad4cc7": "Umgebung offline",
   "d499607681259951": "Verbinde dich erneut, um Issues zu laden.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
-  "129754340233135d": "Aktualisiere den T3-Code-Server der Umgebung, um Issues zu durchsuchen.",
+  "55de6efcfb2a33d0": "Aktualisiere den Work-Hub-Server der Umgebung, um Issues zu durchsuchen.",
   "a20baba0c6f9c47f": "Umgebung verbinden",
   "6302509a41c43566": "Füge in den Einstellungen eine Umgebung hinzu, um ihre Issues zu durchsuchen.",
   "ee07a37a7d4fa36f": "Die nächste Seite konnte nicht geladen werden.",
@@ -921,14 +890,14 @@
   "c64ab020a8d1c210": "Modell",
   "aaefb2f83f151149": "Standard",
   "0487e070e5500e83": "Veraltet",
+  "7c8d8879807f87f4": "Weniger anzeigen",
+  "31339673e5f0d894": "Mehr anzeigen",
   "9102cb0042528fe0": "Laufzeit",
   "7ea4418c69b344ce": "Optionen",
   "3affeaee1763fbcb": "Favoriten",
   "64f1aeaf473ec492": "Keine passenden Modelle",
   "7aad45683a1c4096": "Keine Lieblingsmodelle",
   "d6fc8b1c41dc890e": "Keine verfügbaren Modelle",
-  "056a7d2d40da10d3": "Nur Favoriten",
-  "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
   "c5d0d5f1f2266b17": "Modell suchen",
   "8c56b3d0091c0616": "aktuell",
   "7b40332712128cb9": "Worktree",
@@ -1500,8 +1469,6 @@
   "aab252b6f21fd9e3": "Bearbeiten",
   "a23adc330fb9a3a3": "Weniger anzeigen",
   "c269e209043238c5": "Mehr anzeigen",
-  "7c8d8879807f87f4": "Weniger anzeigen",
-  "31339673e5f0d894": "Mehr anzeigen",
   "9ff8fea51677383d": "Checks abgeschlossen",
   "157fff4c984665e4": "Checks fehlgeschlagen",
   "e4069c27c3532b77": "Checks laufen",
@@ -2257,7 +2224,11 @@
   "4453bd64f3953ed4": ["Konfigurationsordner, z. B. ", ["path"]],
   "200b118f02777c45": "Hinzufügen",
   "a7ddc2e3231f2462": "Umgebungen aktualisieren",
-  "b7a9f45c51f95881": ["Melde dich bei deinem T3-Konto an, um ", ["product"], " einzurichten."],
+  "1f1d0b9d96ba376b": [
+    "Melde dich bei deinem Work Hub-Konto an, um ",
+    ["product"],
+    " einzurichten."
+  ],
   "ec88a8212d95fe67": "Nicht mehr anzeigen",
   "f340e3b7ed882d90": [
     "Er bleibt in deinem ",
@@ -2359,17 +2330,17 @@
   "27c4ea0622dd8d08": "Noch keine Umgebungen verbunden.",
   "20fb17df3ae85930": "Tippe auf +, um eine hinzuzufügen.",
   "30744965b7824336": "Aus",
-  "a0027242afc82925": "Agenten senden kein Feedback an das T3-Team.",
+  "0c26d90e9b7d1293": "Agenten senden kein Feedback an das Work Hub-Team.",
   "67b629d0f2dcabdb": "Wenn ich darum bitte",
   "0c642bfe7530bfda": "Wenn du darum bittest, siehst du einen kurzen Bericht und sendest ihn, wenn du zustimmst.",
   "7649181bd2173f19": "Automatisch",
-  "1c3550ca6f3e631a": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen.",
+  "1b44a073d9e81a2f": "Agenten melden auch selbstständig Probleme mit Work Hub, auf die sie stoßen.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "c7bf5f50c9f01bd4": "Lass Agenten auf einem Rechner auf deinen anderen Rechnern arbeiten und deren Agenten auf ihm. Schalte es für jeden Rechner ein. Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
-  "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
-  "6bcab932555ed08c": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
+  "03be1280fae21a14": "Auf einem Mac neue Worktrees aus einem im Work Hub-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "82a73e5abff198c2": "Berichte gehen an das Work Hub-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "e16a9dad2a2b646f": "Verbinde eine Umgebung, um ihre Betas auszuprobieren.",
   "115808deb6cce3ae": "Beta: Agenten-Feedback",
   "0679c5c182b11ff5": ["Beta: Agenten-Feedback · ", ["label"]],
@@ -2811,7 +2782,7 @@
   "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",
   "6422aaf10e826a7a": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "b35682794f0edef1": "Verbindungen",
-  "e629567149ce1724": "T3-Konto",
+  "1d6ad09e24cc9389": "Work Hub-Konto",
   "d29aa6295b2ed960": "anmelden",
   "15368ca423bc9cd5": "abmelden",
   "d84e696bb1658803": "login",
@@ -3386,8 +3357,8 @@
   "334d39ccc4da3883": "Werte sicher eingeben",
   "60bdf5a1798475b3": "Sicher eingeben",
   "11635de46626cc0f": "Ablehnen",
-  "40a7e6fe2f6fce24": "Feedback für das T3-Team",
-  "04c01f2b2fd9f85e": "Diesen Bericht an das T3-Team senden?",
+  "51071dc8966e64a1": "Feedback für das Work Hub-Team",
+  "72c12026806f1b94": "Diesen Bericht an das Work Hub-Team senden?",
   "b8cf226928423636": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden tippst, wird etwas gesendet.",
   "840a2c62208b6191": "Unterhaltung mitsenden",
   "3edaf4f782a485b3": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Bericht senden oder ablehnen.",
@@ -3565,7 +3536,7 @@
   "6d49600afc9dede2": "Keine wartenden Nachrichten in dieser Warteschlange.",
   "509a461bc24d0107": "Anhänge",
   "7ac271fd763812bc": "Eingereihte Nachricht",
-  "202218c66cf95127": "Von T3 Code gesendet",
+  "2078a276929be8b9": "Von Work Hub gesendet",
   "79dc8f0e03d92a29": "Wird bearbeitet",
   "a4a5a4c55a65e00d": ["Aktionen für eingereihte Nachricht ", ["number"]],
   "30acc752519ca54c": "Jetzt senden",
@@ -4389,10 +4360,10 @@
   "ece7c59acc26a52f": "Deltas werden aufgelöst",
   "72ff7998c0bc5796": "Dateien werden ausgecheckt",
   "f999afca00c8768e": "Stockt",
-  "1c0b60942485e277": [["organization"], " verwaltet die Updates von T3 Code."],
-  "3790963245580be2": [
+  "06a4f676d298150d": [["organization"], " verwaltet die Updates von Work Hub."],
+  "3d3f1a06bd90f968": [
     ["organization"],
-    " verwaltet die Updates von T3 Code. Nur stabile Versionen können installiert werden."
+    " verwaltet die Updates von Work Hub. Nur stabile Versionen können installiert werden."
   ],
   "78f24f0bffc911e5": [["organization"], " beschränkt Threads auf „Beaufsichtigt“."],
   "3d01047596ba4f86": [
@@ -4410,7 +4381,7 @@
     ["organization"],
     " erlaubt keine Verbindungen von anderen Geräten."
   ],
-  "9f63780fba436eaf": ["Die Richtlinie von ", ["organization"], " erlaubt T3 Connect nicht."],
+  "f45376ce4562bbe7": ["Die Richtlinie von ", ["organization"], " erlaubt Work Hub Connect nicht."],
   "ce3cd163937e0408": ["Die Richtlinie von ", ["organization"], " erlaubt keine Webhook-Aufgaben."],
   "dd55ffa14363ed2b": [
     "Die Richtlinie von ",
@@ -4434,7 +4405,7 @@
   "173fdc5b4643db9d": "Auf diesem Rechner nicht installiert.",
   "844111bf06abda7b": "Benötigt Zugriff auf den Schlüsselbund, um die Cookies zu lesen.",
   "5200d1e06ba2b6af": "Kein Verschlüsselungsschlüssel in deinem Schlüsselbund. Melde dich einmal in diesem Browser an und versuche es dann erneut.",
-  "5ca851d41763ed6e": "Gib T3 Code in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
+  "458a1557aa6ae4f8": "Gib Work Hub in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
   "0014fd338f658c7e": "Beende zuerst den Browser, damit seine Cookie-Datenbank gelesen werden kann.",
   "a9c9b92f663fa340": "Der Import aus diesem Browser ist auf dieser Plattform nicht möglich.",
   "d8429a8868b599d8": "Auf den System-Schlüsselbund konnte nicht zugegriffen werden. Stelle sicher, dass der Schlüsselbund deines Desktops läuft und entsperrt ist, und versuche es dann erneut.",
@@ -6071,6 +6042,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["MCP-Server ", ["count"], "-mal geprüft"],
+        "other": ["MCP-Server ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"],
+        "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server eingerichtet"],
+        "other": ["", ["count"], " MCP-Server eingerichtet"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server einzurichten"],
+        "other": ["Versucht, ", ["count"], " MCP-Server einzurichten"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server entfernt"],
+        "other": ["", ["count"], " MCP-Server entfernt"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server zu entfernen"],
+        "other": ["Versucht, ", ["count"], " MCP-Server zu entfernen"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -6968,9 +6999,9 @@
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
   "29996e99c60908c9": "Kontext vor dem Senden komprimiert",
-  "b4dc01021faf4127": "Verknüpfe diese Umgebung mit T3 Connect, um eine öffentliche URL zu erhalten.",
-  "c197c95f5ed66584": "Nur dieser Computer kann diese Adresse aufrufen. Verknüpfe T3 Connect für eine öffentliche URL.",
-  "656bc2938fa43ab7": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy. Verknüpfe T3 Connect für eine öffentliche URL.",
+  "27adaf81e477f730": "Verknüpfe diese Umgebung mit Work Hub Connect, um eine öffentliche URL zu erhalten.",
+  "dc5a5d279f363d55": "Nur dieser Computer kann diese Adresse aufrufen. Verknüpfe Work Hub Connect für eine öffentliche URL.",
+  "6e3f2111092dd1af": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy. Verknüpfe Work Hub Connect für eine öffentliche URL.",
   "50bf2c8a1914d74d": "Auf diesem Server nicht mehr registriert",
   "ff740b9a85183f7a": "Läuft als Teil anderer Workflows",
   "3a22d6e521b377c5": "Wird von Hand gestartet",
@@ -7006,7 +7037,7 @@
   ],
   "f2364cf2e915fb11": "Der Autorisierungsnachweis für die WebSocket-Verbindung konnte nicht erstellt werden.",
   "fa218ed09d743bea": "Deine Cloud-Anmeldung hat sich geändert. Melde dich erneut an, um die Umgebung zu autorisieren.",
-  "b333695edbedd54d": "Warte, bis die Anmeldung bei T3 Connect geladen ist.",
+  "ad8e5f8d62c2030a": "Warte, bis die Anmeldung bei Work Hub Connect geladen ist.",
   "84d2e00915e85ac4": "Der Autorisierungsnachweis für die Umgebung konnte nicht erstellt werden.",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "10a08bee0ec77b65": "Zeitüberschreitung beim Erneuern der Zugangsdaten der Umgebung.",
@@ -7015,46 +7046,46 @@
     ["host"],
     " zu verbinden."
   ],
-  "c74f5d4944999841": [
-    "Dieser Client benötigt einen neueren Server. Aktualisiere T3 Code auf ",
+  "e585165047cdc5d2": [
+    "Dieser Client benötigt einen neueren Server. Aktualisiere Work Hub auf ",
     ["host"],
     ", um dich zu verbinden."
   ],
   "061db4286660c980": "Dieses Gerät ist offline",
-  "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
+  "505ad92e1113cb95": "Dieses Gerät lädt noch seine Work Hub-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
-  "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
+  "6f5b6f3f564cbff2": [["host"], " verwendet eine ältere Work-Hub-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
-  "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
-  "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
+  "4dd16a33b9ddb689": [["host"], " ist nicht mit deinem Work Hub-Connect-Konto verknüpft"],
+  "ba5b0a4ebbc78716": "Work Hub Connect hat einen Fehler zurückgegeben",
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
-  "57dea97fc7fb406f": ["T3 Connect ist für ", ["host"], " nicht aktiviert"],
+  "6d54e93d2c98b0c5": ["Work Hub Connect ist für ", ["host"], " nicht aktiviert"],
   "ec84381209552a7a": ["Der Tunnel von ", ["host"], " ist offline"],
-  "ff7dd3aab2eb7853": [
-    "Der Tunnel funktioniert, aber T3 Code auf ",
+  "5132d970bd06aeda": [
+    "Der Tunnel funktioniert, aber Work Hub auf ",
     ["host"],
     " hat nicht geantwortet"
   ],
-  "d5e292bd317ce0f5": ["T3 Code auf ", ["host"], " hat eine unerwartete Antwort gesendet"],
+  "ecf2b6a43176d393": ["Work Hub auf ", ["host"], " hat eine unerwartete Antwort gesendet"],
   "1eaee247ae41504e": ["Die Tunneladresse von ", ["host"], " konnte nicht aufgelöst werden"],
   "e10f24b8aaffb6cc": ["Sichere Verbindung zum Tunnel von ", ["host"], " fehlgeschlagen"],
   "89afd6fd3f7e1da0": ["Der Tunnel von ", ["host"], " hat die Verbindung abgelehnt"],
   "b55a208cde6310e5": [["host"], " hat nicht rechtzeitig geantwortet"],
   "0e7c41f9168ff3d4": "Dieses Gerät konnte die Verbindung nicht vorbereiten",
-  "232d79ff914c910d": "T3 Connect hat die Anmeldung dieses Geräts nicht akzeptiert",
-  "c987a6d0235cc6c4": "Dieses Gerät kann T3 Connect nicht erreichen",
+  "f91117e554fbbf58": "Work Hub Connect hat die Anmeldung dieses Geräts nicht akzeptiert",
+  "0c5cf6056c933f55": "Dieses Gerät kann Work Hub Connect nicht erreichen",
   "8f820ec6dbabefd2": ["Dieses Gerät kann den Tunnel von ", ["host"], " nicht erreichen"],
-  "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
-  "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
-  "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
-  "bb54c41bcdcd711b": [
+  "ea6a3868f24ac149": ["Work Hub Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
+  "789685fb8087b80e": ["Work Hub auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
+  "37906a104737b076": ["Work Hub auf ", ["host"], " hat nicht geantwortet"],
+  "f39ddd96ca25dd22": [
     "Prüfe auf ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
+    " Einstellungen > Freigabe & Zugriff oder führe `work-hub connect status` aus."
   ],
-  "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. T3 Code verbindet sich von selbst neu.",
-  "6c121f1343c70355": "Warte einen Moment. T3 Code versucht es von selbst erneut.",
-  "50aa3d832d08ed63": "Wenn es weiter wartet, lade T3 Code auf diesem Gerät neu oder starte es neu.",
+  "f26510d8de7f3149": "Verbinde dieses Gerät mit dem Internet. Work Hub verbindet sich von selbst neu.",
+  "1b7b02958b7de436": "Warte einen Moment. Work Hub versucht es von selbst erneut.",
+  "2d5472d78f50b1f3": "Wenn es weiter wartet, lade Work Hub auf diesem Gerät neu oder starte es neu.",
   "d8acbd125d2486c5": [
     "Öffne auf einem Gerät, das bereits mit ",
     ["host"],
@@ -7067,45 +7098,45 @@
     ["host"],
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
-  "f3e316ff9ac84c8f": [
-    "Oder führe `t3 auth connect-device approve ",
+  "32418fb9876f5e34": [
+    "Oder führe `work-hub auth connect-device approve ",
     ["code"],
     "` auf ",
     ["host"],
     " aus."
   ],
-  "2cdb53a074eaf3e2": ["Aktualisiere T3 Code auf ", ["host"], "."],
+  "37691e8a8aa5fc81": ["Aktualisiere Work Hub auf ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktiviere automatisches Datum und Uhrzeit auf diesem Gerät und auf ",
     ["host"],
     " und versuche es dann erneut."
   ],
-  "959db46811a67482": "Prüfe, ob dieses Gerät beim selben T3-Connect-Konto angemeldet ist wie der Host.",
-  "08623649139481e8": [
+  "377a416281f4b065": "Prüfe, ob dieses Gerät beim selben Work Hub-Connect-Konto angemeldet ist wie der Host.",
+  "c3545ced93376032": [
     "Öffne auf ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect."
+    " Einstellungen > Freigabe & Zugriff und aktiviere Work Hub Connect."
   ],
-  "5aa542d96a0586e4": "Warte eine Minute. T3 Code versucht es von selbst erneut.",
-  "da20a85d67fc4a71": "Warte ein paar Minuten. T3 Code versucht es von selbst erneut.",
+  "0190c7acc908e952": "Warte eine Minute. Work Hub versucht es von selbst erneut.",
+  "e0865fe9b0a4e601": "Warte ein paar Minuten. Work Hub versucht es von selbst erneut.",
   "e3f82d69d5f4af68": "Wenn es weiter fehlschlägt, kopiere die Diagnosedaten und melde den Fehler.",
-  "22c061bbf746d551": ["Stelle sicher, dass ", ["host"], " wach ist und T3 Code darauf läuft."],
+  "e919981f57239602": ["Stelle sicher, dass ", ["host"], " wach ist und Work Hub darauf läuft."],
   "39eb7a38b5f05efa": [
     "Ein VPN oder Tailscale-Exit-Node auf ",
     ["host"],
     " kann den Tunnel blockieren (Port 7844). Deaktiviere ihn oder lass den Tunnel zu."
   ],
-  "3819e28f9f4791d8": ["Öffne T3 Code auf ", ["host"], " oder starte es neu."],
+  "ca06c3739087101d": ["Öffne Work Hub auf ", ["host"], " oder starte es neu."],
   "9bf7e48e6694d2cf": ["Stelle sicher, dass ", ["host"], " wach und online ist."],
-  "66be29976146fa46": "Starte T3 Code auf diesem Gerät neu.",
+  "351c6e90d37e5658": "Starte Work Hub auf diesem Gerät neu.",
   "a06bdd94d9a766d7": [
     "Wenn es weiter fehlschlägt, entferne ",
     ["host"],
     " von diesem Gerät und füge es erneut hinzu."
   ],
-  "a300aff809415eee": "Melde dich bei T3 Connect ab und wieder an.",
+  "c50c0e17ebe40423": "Melde dich bei Work Hub Connect ab und wieder an.",
   "e074b845dd506894": "Prüfe die Internetverbindung dieses Geräts.",
-  "886730f4461ac81a": "Ein VPN, eine Firewall oder ein Werbeblocker auf diesem Gerät kann T3 Connect blockieren.",
+  "24628212c729bd28": "Ein VPN, eine Firewall oder ein Werbeblocker auf diesem Gerät kann Work Hub Connect blockieren.",
   "78e71c35396e1200": "Ein VPN, eine Firewall oder ein DNS-Filter auf diesem Gerät kann den Tunnel blockieren.",
   "1a91e028fcc66d25": "Versuche ein anderes Netzwerk oder füge eine direkte Route hinzu, etwa eine Tailscale-Adresse.",
   "a13e24621d73dee1": [
@@ -7115,10 +7146,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Stelle sicher, dass T3 Code auf ", ["host"], " läuft."],
+  "06e63b0ca775e0f0": ["Stelle sicher, dass Work Hub auf ", ["host"], " läuft."],
   "908211dc25baaa25": "Versuche es erneut. Wenn es weiter fehlschlägt, kopiere die Diagnosedaten.",
   "febd60fc49e52e52": ["Tunnel von ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code auf ", ["host"]],
+  "5505f50ba4bf841e": ["Work Hub auf ", ["host"]],
   "19525502f7f9d83d": "Ursache",
   "142615b813f083e3": "HTTP-Status",
   "5097e97ca9105f0b": "Versuche",
@@ -7132,8 +7163,8 @@
   "1a0b465bc6ae14a6": [["host"], " hat auf keiner gespeicherten Route geantwortet."],
   "f5ab5f07f6647836": ["Verbindungsprofil ", ["connectionId"], " ist nicht verfügbar."],
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
-  "14c3786a3f156c23": [
-    "Unter dieser Adresse läuft jetzt eine andere T3 Code-Installation (",
+  "87305fc3b52fba6e": [
+    "Unter dieser Adresse läuft jetzt eine andere Work Hub-Installation (",
     ["actual"],
     ", nicht ",
     ["expected"],
@@ -7160,7 +7191,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
+  "836ff11ee0c42a73": ["Work Hub auf ", ["host"], " war zu beschäftigt, um zu antworten."],
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": [
     "Diese Adresse führt zu ",
@@ -7171,14 +7202,14 @@
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
   "91944040850cf263": "Die Bezeichnung der Umgebung darf nicht leer sein.",
-  "b621c5f18bf15dbe": [
-    "Aktualisiere T3 Code auf ",
+  "9c600c2867c7ba47": [
+    "Aktualisiere Work Hub auf ",
     ["host"],
     " manuell; es kann sich nicht selbst aktualisieren."
   ],
-  "eb5348123c451d7e": [
+  "eca40e124f446544": [
     ["host"],
-    " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
+    " ist nicht mit einer kompatiblen Work-Hub-Version zurückgekommen."
   ],
   "967e098b5f1cd486": "Verfügbar",
   "7ca97056e5a14fad": "Offline",
@@ -7199,7 +7230,7 @@
     " aus, das bereits gespeichert ist. Füge sie stattdessen in den Einstellungen dieser Umgebung als Route hinzu."
   ],
   "dbd54874f8c4c135": "Die Routenreihenfolge muss jede gespeicherte Route genau einmal enthalten.",
-  "29c315e16c5b92cc": "T3 Connect-Umgebungen können hier nicht umbenannt werden.",
+  "17bcf0e75fbb784d": "Work Hub Connect-Umgebungen können hier nicht umbenannt werden.",
   "35ae3cbd471897be": ["Verbindungsprofil ", ["connectionId"], " ist keine Bearer-Verbindung."],
   "da5aa1c1c5cb3638": ["Verbindungsprofil ", ["connectionId"], " ist keine SSH-Verbindung."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -7244,7 +7275,7 @@
   "4f334daae8d6f5fd": "Dieser Browser kann den WebRTC-Stream des Geräts nicht empfangen.",
   "f1b60a28c714227b": "Dieser Browser kann den Android-Stream nicht decodieren (WebCodecs nicht verfügbar).",
   "65dacd78e64ee408": "Dieser Browser kann den Stream dieses Geräts nicht decodieren (WebCodecs nicht verfügbar).",
-  "d3136d981487784d": "Dein DNS oder deine Firewall blockiert möglicherweise T3 Connect. Versuche ein anderes Netzwerk, etwa ein anderes WLAN oder mobile Daten.",
+  "e989f6d7da22c534": "Dein DNS oder deine Firewall blockiert möglicherweise Work Hub Connect. Versuche ein anderes Netzwerk, etwa ein anderes WLAN oder mobile Daten.",
   "6fe2a1d2cdd2b639": "Er ist möglicherweise überlastet, im Ruhezustand oder nicht im Netzwerk.",
   "94bf1f38fc8b649e": [["host"], " hat die Nachricht nicht innerhalb von 60 Sekunden bestätigt."],
   "43f8b64a91308514": "Git-URL",
@@ -7283,9 +7314,9 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
-  "8589743dd6d95593": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
-  "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
+  "648c4cbcaecf1b2f": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei Work Hub Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
+  "981f69c0953d492b": "Der Work Hub-Connect-Tunnel der Umgebung wird noch eingerichtet.",
+  "87bcc032b7453190": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere Work Hub Connect.",
   "0185144978496216": [
     "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt (",
     ["reason"],
@@ -7311,10 +7342,10 @@
     ["reason"],
     ")."
   ],
-  "9d908d3bc33e3492": [
+  "0eb2ab13005bd877": [
     "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
+    " verwalteten Tunneln. Löse eine Umgebung oder verknüpfe ein kostenpflichtiges Work Hub-Chat-Konto in deinen Work Hub-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
     ["pro"],
     " an, Premier auf ",
     ["premier"],
@@ -7334,7 +7365,7 @@
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte T3 Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "8cbb88255369682d": "Eine Weile offline, daher wurde der Work Hub-Connect-Tunnel entfernt. Starte Work Hub auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -7348,9 +7379,9 @@
   "fb761922741fe1c4": "Zeitüberschreitung beim Abmelden des Mobilgeräts vom Relay.",
   "3f2f592f75954336": "Zeitüberschreitung bei der Registrierung der Live-Aktivität beim Relay.",
   "0cf612f686bb2491": "Zeitüberschreitung beim Abruf des Agentenaktivitäts-Snapshots vom Relay.",
-  "aac81e62cf8cd19b": "Zeitüberschreitung bei der Suche nach der T3-Chat-Verknüpfung über das Relay.",
-  "fd16edb8e14be650": "Zeitüberschreitung bei der T3-Chat-Verknüpfungsanfrage über das Relay.",
-  "3757a7e7e6614061": "Zeitüberschreitung beim Trennen von T3 Chat über das Relay.",
+  "88ab41db26af49e3": "Zeitüberschreitung bei der Suche nach der Work Hub-Chat-Verknüpfung über das Relay.",
+  "bdbae54d625415a3": "Zeitüberschreitung bei der Work Hub-Chat-Verknüpfungsanfrage über das Relay.",
+  "a030691defed89f7": "Zeitüberschreitung beim Trennen von Work Hub über das Relay.",
   "3972e190f347696f": "Die Relay-URL muss ein sicherer, absoluter HTTPS-Origin sein.",
   "ea5ada135b0ccf17": "Das DPoP-Zugriffstoken des Relays konnte nicht ausgetauscht werden.",
   "737d3906ffff5cc6": "Das DPoP-Zugriffstoken des Relays konnte nicht ausgetauscht werden:",
@@ -7376,23 +7407,23 @@
   "ec24a20f52d9a3a9": "Die Live-Aktivität konnte nicht beim Relay registriert werden:",
   "3b970dd08cd01ad7": "Der Agentenaktivitäts-Snapshot des Relays konnte nicht gelesen werden.",
   "07e22f29bc10acdc": "Der Agentenaktivitäts-Snapshot des Relays konnte nicht gelesen werden:",
-  "63e5559bcec057a3": "Das verknüpfte T3-Chat-Konto konnte nicht gelesen werden.",
-  "023665709a4a8cce": "Das verknüpfte T3-Chat-Konto konnte nicht gelesen werden:",
-  "95d4efeeb910db27": "Die Verknüpfung mit T3 Chat konnte nicht gestartet werden.",
-  "2a84feba2a5a0f50": "Die Verknüpfung mit T3 Chat konnte nicht gestartet werden:",
-  "2574c185a04794cc": "Das T3-Chat-Konto konnte nicht getrennt werden.",
-  "9aede2e3f482a399": "Das T3-Chat-Konto konnte nicht getrennt werden:",
+  "a7b2bb6af3e49683": "Das verknüpfte Work Hub-Chat-Konto konnte nicht gelesen werden.",
+  "3211230830739ddb": "Das verknüpfte Work Hub-Chat-Konto konnte nicht gelesen werden:",
+  "b8d8a84b37023127": "Die Verknüpfung mit Work Hub konnte nicht gestartet werden.",
+  "17e4f40e4559b795": "Die Verknüpfung mit Work Hub konnte nicht gestartet werden:",
+  "07114cc8cd19880e": "Das Work Hub-Chat-Konto konnte nicht getrennt werden.",
+  "e5ee934e74b54ba4": "Das Work Hub-Chat-Konto konnte nicht getrennt werden:",
   "732a89aba392f0e2": "Das Relay hat unerwartete Berechtigungen für das DPoP-Zugriffstoken gewährt.",
   "5f452876d6f22e93": "Der DPoP-Nachweis für das Relay-Token konnte nicht erstellt werden.",
   "5ccb5d6ac62fb4c4": "Der DPoP-Nachweis für die Relay-Anfrage konnte nicht erstellt werden.",
-  "6901989f53524711": "Das Sitzungstoken für T3 Connect konnte nicht abgerufen werden.",
-  "33a1468c910c1c59": "Zeitüberschreitung beim Abrufen des Sitzungstokens für T3 Connect.",
-  "8d8c6560ae7c6983": "Das Sitzungstoken für T3 Connect ist nicht verfügbar.",
-  "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
-  "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
-  "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
-  "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
-  "f50c2c167df8c59e": "T3-Connect-Daten konnten nicht geladen werden.",
+  "3bdb7ff9d59378ea": "Das Sitzungstoken für Work Hub Connect konnte nicht abgerufen werden.",
+  "16d504b29af59db0": "Zeitüberschreitung beim Abrufen des Sitzungstokens für Work Hub Connect.",
+  "7a8b5dea1ad09ef5": "Das Sitzungstoken für Work Hub Connect ist nicht verfügbar.",
+  "62c90160f74f3587": "Melde dich bei Work Hub Connect an, bevor du eine Umgebung abmeldest.",
+  "cf00a850d673b214": "Melde dich bei Work Hub Connect an, bevor du Work Hub verknüpfst.",
+  "3a323d49539498bb": "Melde dich bei Work Hub Connect an, bevor du Work Hub trennst.",
+  "5bbac7de0f045d55": "Melde dich bei Work Hub Connect an, bevor du Relay-Daten lädst.",
+  "a4e712a0816dffd9": "Work Hub-Connect-Daten konnten nicht geladen werden.",
   "3d04fa76db44a4c8": ["Diese Verbindung erfordert ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " ist nicht verbunden."],
   "0521142bfed308ba": [
@@ -7447,7 +7478,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
-  "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
+  "0ea598b4760faf94": "Diese Umgebung war mit diesem Konto über Work Hub Connect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
   "faf9a54c3da0cfa0": "Geräte-Hub",
   "dd60f32ec278b01d": "Agenten-Tools",
@@ -7473,7 +7504,7 @@
   "805d4132c9755233": "Die Versionen wurden nicht geprüft. Verbinde den Host neu und prüfe die Versionen.",
   "ee8f10f9673d9aa2": "Update ausstehend. Die erforderlichen Tools werden bei der nächsten Verwendung automatisch installiert. Der Host braucht Netzwerkzugriff; eine ältere Installation wird nicht als Ersatz verwendet.",
   "97ecf466ac79272d": "Erforderliche Tools werden bei Bedarf automatisch installiert. Das Prüfen der Versionen installiert oder startet nichts.",
-  "6f99299bcc321604": "Der T3-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
+  "4c47de4eb0dae2bd": "Der Work Hub-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
   "eb6ece736b73c30b": "Kein DPoP-Signierer verfügbar, um die Anfrage an die Umgebung zu autorisieren.",
   "1cc3606699b32265": "Der Autorisierungsnachweis für die Anfrage an die Umgebung konnte nicht erstellt werden.",
   "b99d23b1147d1483": "Kein Relay-Autorisierungsdienst für die Anfrage an die Umgebung verfügbar.",
@@ -7727,12 +7758,12 @@
   "94e485621988ab44": ["Pfad: ", ["path"]],
   "ff56417bdb195448": ["Umgebung: ", ["environment"]],
   "d4c2ae84e841347e": ["Dadurch werden ", ["count"], " gruppierte Projekteinträge entfernt."],
-  "883dcb0264d65bf1": "Diese Threads und alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
-  "f8991a490732b907": "Alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
+  "a5a758f6be8e85d2": "Diese Threads und alle archivierten Threads werden aus Work Hub gelöscht. Anbietersitzungen bleiben erhalten.",
+  "64fc7bd22c7ecc97": "Alle archivierten Threads werden aus Work Hub gelöscht. Anbietersitzungen bleiben erhalten.",
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
-  "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
+  "26d8c8f90fcf7d9b": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende Work Hub und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
   "d08ccb18ce9f350f": "Die HTTP-Verbindung der Umgebung ist nicht bereit.",
@@ -7963,7 +7994,7 @@
   "86fd5e56fce46f08": "Konfigurierter Hook",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
-  "ec72bcb7a2beb08b": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. T3 Code kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
+  "eb2ba566532688da": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. Work Hub kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8765,87 +8796,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "4e1db2ad550729b0": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads erstellt",
-        "declined": "Erstellen von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht erstellt werden",
-        "inProgress": "T3-Threads werden erstellt",
-        "other": "T3-Threads werden erstellt",
-        "stopped": "Erstellen von T3-Threads abgebrochen"
+        "completed": "Work Hub-Threads erstellt",
+        "declined": "Erstellen von Work Hub-Threads abgelehnt",
+        "failed": "Work Hub-Threads konnten nicht erstellt werden",
+        "inProgress": "Work Hub-Threads werden erstellt",
+        "other": "Work Hub-Threads werden erstellt",
+        "stopped": "Erstellen von Work Hub-Threads abgebrochen"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "0d03f21aca37531b": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gestartet",
-        "declined": "Starten eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gestartet werden",
-        "inProgress": "T3-Thread wird gestartet",
-        "other": "T3-Thread wird gestartet",
-        "stopped": "Starten eines T3-Threads abgebrochen"
+        "completed": "Work Hub-Thread gestartet",
+        "declined": "Starten eines Work Hub-Threads abgelehnt",
+        "failed": "Work Hub-Thread konnte nicht gestartet werden",
+        "inProgress": "Work Hub-Thread wird gestartet",
+        "other": "Work Hub-Thread wird gestartet",
+        "stopped": "Starten eines Work Hub-Threads abgebrochen"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "0992325b2168f701": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads aufgelistet",
-        "declined": "Auflisten von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht aufgelistet werden",
-        "inProgress": "T3-Threads werden aufgelistet",
-        "other": "T3-Threads werden aufgelistet",
-        "stopped": "Auflisten von T3-Threads abgebrochen"
+        "completed": "Work Hub-Threads aufgelistet",
+        "declined": "Auflisten von Work Hub-Threads abgelehnt",
+        "failed": "Work Hub-Threads konnten nicht aufgelistet werden",
+        "inProgress": "Work Hub-Threads werden aufgelistet",
+        "other": "Work Hub-Threads werden aufgelistet",
+        "stopped": "Auflisten von Work Hub-Threads abgebrochen"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "65bf413194099ae2": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gelesen",
-        "declined": "Lesen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gelesen werden",
-        "inProgress": "T3-Thread wird gelesen",
-        "other": "T3-Thread wird gelesen",
-        "stopped": "Lesen eines T3-Threads abgebrochen"
+        "completed": "Work Hub-Thread gelesen",
+        "declined": "Lesen eines Work Hub-Threads abgelehnt",
+        "failed": "Work Hub-Thread konnte nicht gelesen werden",
+        "inProgress": "Work Hub-Thread wird gelesen",
+        "other": "Work Hub-Thread wird gelesen",
+        "stopped": "Lesen eines Work Hub-Threads abgebrochen"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "71da58a5c75b6580": [
     [
       "status",
       "select",
       {
-        "completed": "An einen T3-Thread gesendet",
-        "declined": "Senden an einen T3-Thread abgelehnt",
-        "failed": "Senden an einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wird an einen T3-Thread gesendet",
-        "other": "Wird an einen T3-Thread gesendet",
-        "stopped": "Senden an einen T3-Thread abgebrochen"
+        "completed": "An einen Work Hub-Thread gesendet",
+        "declined": "Senden an einen Work Hub-Thread abgelehnt",
+        "failed": "Senden an einen Work Hub-Thread fehlgeschlagen",
+        "inProgress": "Wird an einen Work Hub-Thread gesendet",
+        "other": "Wird an einen Work Hub-Thread gesendet",
+        "stopped": "Senden an einen Work Hub-Thread abgebrochen"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "69cf50bae0874859": [
     [
       "status",
       "select",
       {
-        "completed": "Auf einen T3-Thread gewartet",
-        "declined": "Warten auf einen T3-Thread abgelehnt",
-        "failed": "Warten auf einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wartet auf einen T3-Thread",
-        "other": "Wartet auf einen T3-Thread",
-        "stopped": "Warten auf einen T3-Thread abgebrochen"
+        "completed": "Auf einen Work Hub-Thread gewartet",
+        "declined": "Warten auf einen Work Hub-Thread abgelehnt",
+        "failed": "Warten auf einen Work Hub-Thread fehlgeschlagen",
+        "inProgress": "Wartet auf einen Work Hub-Thread",
+        "other": "Wartet auf einen Work Hub-Thread",
+        "stopped": "Warten auf einen Work Hub-Thread abgebrochen"
       }
     ]
   ],
@@ -8877,17 +8908,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "42617a0d0a692e98": [
     [
       "status",
       "select",
       {
-        "completed": "Unterbrechung eines T3-Threads angefordert",
-        "declined": "Unterbrechen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht unterbrochen werden",
-        "inProgress": "T3-Thread wird unterbrochen",
-        "other": "T3-Thread wird unterbrochen",
-        "stopped": "Unterbrechen eines T3-Threads abgebrochen"
+        "completed": "Unterbrechung eines Work Hub-Threads angefordert",
+        "declined": "Unterbrechen eines Work Hub-Threads abgelehnt",
+        "failed": "Work Hub-Thread konnte nicht unterbrochen werden",
+        "inProgress": "Work Hub-Thread wird unterbrochen",
+        "other": "Work Hub-Thread wird unterbrochen",
+        "stopped": "Unterbrechen eines Work Hub-Threads abgebrochen"
       }
     ]
   ],
@@ -9535,17 +9566,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "1bfca91516ff025e": [
     [
       "status",
       "select",
       {
-        "completed": "Metadaten des T3-Threads aktualisiert",
-        "declined": "Aktualisieren der Metadaten des T3-Threads abgelehnt",
-        "failed": "Metadaten des T3-Threads konnten nicht aktualisiert werden",
-        "inProgress": "Metadaten des T3-Threads werden aktualisiert",
-        "other": "Metadaten des T3-Threads werden aktualisiert",
-        "stopped": "Aktualisieren der Metadaten des T3-Threads abgebrochen"
+        "completed": "Metadaten des Work Hub-Threads aktualisiert",
+        "declined": "Aktualisieren der Metadaten des Work Hub-Threads abgelehnt",
+        "failed": "Metadaten des Work Hub-Threads konnten nicht aktualisiert werden",
+        "inProgress": "Metadaten des Work Hub-Threads werden aktualisiert",
+        "other": "Metadaten des Work Hub-Threads werden aktualisiert",
+        "stopped": "Aktualisieren der Metadaten des Work Hub-Threads abgebrochen"
       }
     ]
   ],
@@ -9686,6 +9717,48 @@
         "inProgress": "Design wird festgelegt",
         "other": "Design wird festgelegt",
         "stopped": "Festlegen des Designs abgebrochen"
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server aufgelistet",
+        "declined": "Auflisten der MCP-Server abgelehnt",
+        "failed": "MCP-Server konnten nicht aufgelistet werden",
+        "inProgress": "MCP-Server werden aufgelistet",
+        "other": "MCP-Server werden aufgelistet",
+        "stopped": "Auflisten der MCP-Server abgebrochen"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server eingerichtet",
+        "declined": "Einrichten des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht eingerichtet werden",
+        "inProgress": "MCP-Server wird eingerichtet",
+        "other": "MCP-Server wird eingerichtet",
+        "stopped": "Einrichten des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server entfernt",
+        "declined": "Entfernen des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht entfernt werden",
+        "inProgress": "MCP-Server wird entfernt",
+        "other": "MCP-Server wird entfernt",
+        "stopped": "Entfernen des MCP-Servers abgebrochen"
       }
     ]
   ],
@@ -9950,9 +10023,9 @@
   "db5c97ba37b447fc": "Relay ansehen",
   "ab1791be94df42b5": "Die Konnektivität des verwalteten Relays prüfen.",
   "c4753af3e09f2b90": "Relay verwalten",
-  "33b60e0f1fb5dd0a": "Relay-Einstellungen ändern oder T3 Connect trennen.",
+  "ea570733b1dd313a": "Relay-Einstellungen ändern oder Work Hub Connect trennen.",
   "131302c65dab486f": "Relay konfigurieren (Admin)",
-  "e1b7c11173f4c01a": "T3 Connect einrichten oder ersetzen, einschließlich der vertrauenswürdigen Stelle, die Kopplungsdaten ausstellt.",
+  "b4a0c5161a7c9231": "Work Hub Connect einrichten oder ersetzen, einschließlich der vertrauenswürdigen Stelle, die Kopplungsdaten ausstellt.",
   "b71c623f6b725126": "Verbinde dich mit dieser Umgebung, um die Berechtigungen dieser Sitzung zu sehen.",
   "e15223b5e89cdd51": "Diese Umgebung hat deine Sitzung nicht akzeptiert. Verbinde dich erneut, um es noch einmal zu versuchen.",
   "599f8a0035749616": "Deine Berechtigungen konnten nicht überprüft werden. Wird automatisch erneut versucht.",
@@ -9976,19 +10049,19 @@
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
   "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
-  "1d532ae8b2574e59": [
+  "9750647bd106416d": [
     "Dieser Prompt ist länger als ",
     ["maxLength"],
-    " Zeichen, daher hat T3 Code ihn nicht geöffnet."
+    " Zeichen, daher hat Work Hub ihn nicht geöffnet."
   ],
-  "6c259b0d84925fb1": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. T3 Code hat ihn nicht geöffnet.",
-  "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den T3 Code nicht lesen kann.",
+  "0d96209f72834e85": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. Work Hub hat ihn nicht geöffnet.",
+  "7beee274e23c872c": "Dieser Link verweist auf einen Pull Request, den Work Hub nicht lesen kann.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
-  "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das T3 Code nicht lesen kann.",
-  "f6dd82054d2c8b75": [
+  "98932877b5618dba": "Dieser Link verweist auf ein Repository, das Work Hub nicht lesen kann.",
+  "e8b1367fb42fff81": [
     "Wenn du stoppst, sendet ",
     ["environment"],
-    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. T3 fordert keine Datenspeicherung an; dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
+    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. Work Hub fordert keine Datenspeicherung an; dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
   ],
   "3dddfb8a85fbfab9": [
     "Wenn du stoppst, sendet ",
@@ -10033,15 +10106,15 @@
   "40c8e225eed10ca7": "Geplante Aufgabe aktualisieren",
   "0e50139ae52e8574": "Geplante Aufgabe löschen",
   "426e688beafeafb5": "Nach einem Geheimnis fragen",
-  "65c6ae1b8c479bd9": "T3-Threads erstellen",
-  "0bf893cf81f4d690": "T3-Thread starten",
-  "991645bf3b64de7e": "T3-Threads auflisten",
-  "fd3ad10da61be23e": "T3-Thread lesen",
-  "a4ec28193a956093": "An einen T3-Thread senden",
-  "aff5dac41c1f2c66": "Auf einen T3-Thread warten",
+  "85a565c891c20789": "Work Hub-Threads erstellen",
+  "3515b0a1d3b9fdcf": "Work Hub-Thread starten",
+  "a78c029868ccf896": "Work Hub-Threads auflisten",
+  "1e83d024c09440f8": "Work Hub-Thread lesen",
+  "97d07fccd477444e": "An einen Work Hub-Thread senden",
+  "3b779310c5f2275e": "Auf einen Work Hub-Thread warten",
   "6c0f36e93d8e8707": "Workflow stoppen",
   "ad9eee7524568002": "Hintergrund-Wartevorgänge aktualisieren",
-  "19b48fcc52328f1a": "T3-Thread unterbrechen",
+  "a57f2b9afd33da46": "Work Hub-Thread unterbrechen",
   "c2df5bdda884d8bc": "Thread an einen Git-Worktree übergeben",
   "d27ed5407327d529": "Worktree-Status des Threads abrufen",
   "fc504215ae399b8d": "Status des Vorschaubrowsers abrufen",
@@ -10088,7 +10161,7 @@
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
-  "aabc7679b1936396": "Metadaten des T3-Threads aktualisieren",
+  "bb791fdbcc0ab408": "Metadaten des Work Hub-Threads aktualisieren",
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
@@ -10099,6 +10172,9 @@
   "4dd1e2dd1d52ded5": "Umgebungseinstellungen aktualisieren",
   "ed540e076c53684e": "Designs lesen",
   "d2adc348f98c2ee6": "Design festlegen",
+  "97c5edf5963a188d": "MCP-Server auflisten",
+  "eb9a5eca00ab1289": "MCP-Server einrichten",
+  "8c543c73a3b7c3f5": "MCP-Server entfernen",
   "5d0073f8f89c6872": "Projekt-Thread starten",
   "4409a4deca3eda41": "Projekte auflisten",
   "f9e808763f69d497": "Projekt lesen",
@@ -10237,7 +10313,7 @@
   "5d4dcc8a1fbee6bf": "Vorschau",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobile Steuerung für deine laufenden Coding-Umgebungen",
-  "4dff75c6cde64b6e": "T3 Code, Threads",
+  "8373f63a14254c1e": "Work Hub, Threads",
   "fef8fba3d31d6e90": ["Hochladen von ", ["name"], " wiederholen"],
   "c487d01b5d9e8bf4": [["name"], " wird hochgeladen, ", ["percent"], " %"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
@@ -10927,7 +11003,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Hilft dem T3 Code-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über T3 Code > Diagnose ändern.",
+  "91fb059ba48a3ed7": "Hilft dem Work Hub-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über Work Hub > Diagnose ändern.",
   "303f9e0e53a6ce33": ["Aktionen für ", ["environment"]],
   "380ac33a4ff9f22e": "Umgebungen werden geladen",
   "5db99c0d6e154509": "Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
@@ -10968,6 +11044,37 @@
   "607d719bf7cd6933": [["environment"], " aktivieren"],
   "a35685d9ad9de747": "Verknüpfte Cloud-Umgebungen werden geladen.",
   "91ca3ba7b2f9d6b6": "Keine weiteren verknüpften Cloud-Umgebungen.",
+  "eafabd7f251f7a5b": [
+    "Neues Gerät bei ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Umgebung"],
+        "other": [["count"], " Umgebungen"]
+      }
+    ],
+    " angemeldet"
+  ],
+  "5a36577a5c791e73": [
+    ["device"],
+    " hat sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne es in Work Hub auf jedem Computer unter Einstellungen → Zugriff."
+  ],
+  "487556fb3e09fac5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Gerät hat"],
+        "other": [["count"], " Geräte haben"]
+      }
+    ],
+    " sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne sie in Work Hub auf jedem Computer unter Einstellungen → Zugriff."
+  ],
   "30da3cd3e5597bc9": "Was du versuchen kannst",
   "561f8e3097bf9636": ["Details für ", ["environment"], " einklappen"],
   "e3bd74271920fc48": ["Details für ", ["environment"], " ausklappen"],
@@ -10978,10 +11085,10 @@
   "ce40c21be0818962": "Kopiert die Trace-ID",
   "c084c4ddc415080e": ["Trace-ID ", ["traceId"], " kopieren"],
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
-  "063bcb497a48e505": [
+  "0ac1e84e7930db4c": [
     "Erstelle auf ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `work-hub auth pairing create`, und gib ihn hier ein."
   ],
   "7faad0b047fe4aa9": "QR-Code scannen",
   "b39cfcc77695cca9": "Oder gib ihn ein",
@@ -11092,14 +11199,14 @@
   "7464b878a45eda77": "Aufzeichnungen über Abstürze beim Start werden nur in Store- und TestFlight-Builds gespeichert.",
   "b769ecfb64585798": "Absturzberichte",
   "dc7bb245682702c3": "Absturzberichte senden",
-  "e98d7b1583b5057c": [
+  "76544837533870d2": [
     "Wenn die App über ",
     ["product"],
-    " eine Verbindung zu einem Computer herstellt, sendet sie dem T3 Code-Team, wie lange jeder Schritt gedauert hat, den Fehlertyp, eine ID für diese App-Sitzung und die App-Version. Traces enthalten nie deine Threads, Prompts oder deinen Code."
+    " eine Verbindung zu einem Computer herstellt, sendet sie dem Work Hub-Team, wie lange jeder Schritt gedauert hat, den Fehlertyp, eine ID für diese App-Sitzung und die App-Version. Traces enthalten nie deine Threads, Prompts oder deinen Code."
   ],
   "93eb8ae0bf209025": "Absturzprotokoll wird gelesen…",
   "4429ccae147b2b2f": "Füge den Bericht in ein GitHub-Issue ein. Er enthält die App-Version, die JavaScript-Fehlermeldung und den Komponenten-Stack. Fehlermeldungen können Werte aus der App zitieren, also lies ihn vor dem Teilen durch.",
-  "58df920ec2681250": "Wenn die App abstürzt oder auf einen Fehler stößt, sendet sie die Fehlermeldung, den Stacktrace, die App-Version sowie Gerätemodell und Betriebssystemversion an das T3-Code-Team. Jeder Start sendet außerdem Startzeiten. Berichte tragen eine zufällige ID für diese Installation.",
+  "59d5d1105ac83f61": "Wenn die App abstürzt oder auf einen Fehler stößt, sendet sie die Fehlermeldung, den Stacktrace, die App-Version sowie Gerätemodell und Betriebssystemversion an das Work-Hub-Team. Jeder Start sendet außerdem Startzeiten. Berichte tragen eine zufällige ID für diese Installation.",
   "1dd993097b000338": "Diff konnte nicht angezeigt werden",
   "9f5803fbf9c4c9f2": "Versuch, die Diff-Ansicht erneut zu laden.",
   "6303d25312581389": "Diff erneut laden",
@@ -12041,7 +12148,7 @@
   "c8c52fccfab3ed12": "Inaktive Tage",
   "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
   "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
-  "3a260203f2c67208": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
+  "71dcfbb3fed95617": "Berichte gehen an das Work Hub-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "dd96626316161779": [["model"], " herunterladen?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12221,7 +12328,7 @@
   ],
   "cd33167e7c49cac0": "Diese Aktion braucht einen gespeicherten Thread.",
   "bd011a70a5d3a000": "Pullen fehlgeschlagen",
-  "4e0710d19dfc2e7e": "Diesen Bericht an das T3-Team senden?",
+  "847c355c3583c2f4": "Diesen Bericht an das Work Hub-Team senden?",
   "bddfc683c21e1362": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden tippst, wird etwas gesendet.",
   "bf19826f81484328": "Unterhaltung mitsenden",
   "ddb7e6f8ce99e657": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Bericht senden oder ablehnen.",
@@ -12726,7 +12833,9 @@
   "fd0e3dabf28f6c06": "Thread-Einstellungen",
   "92482884b20a2264": "Thread-Einstellungen abbrechen",
   "686ff5c5493e3e5b": "Modellfilter",
+  "056a7d2d40da10d3": "Nur Favoriten",
   "c1899370994a56c8": "Anbieter",
+  "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
   "6981a79a41fb2188": "Speichern",
   "58ca2fa0558f5710": "Fertig",
   "44e006e05711cd76": "Option",
@@ -13035,7 +13144,7 @@
   ],
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "411d9136c9e0dae3": "Agenten-Nutzung anzeigen?",
-  "b8621dc367f22530": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+  "a38819359fba9d23": "Work Hub liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
   "16d1331d666983ae": "Du kannst das für jeden Agenten in den Web- oder Desktop-Einstellungen unter Anbieter ändern.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Erlauben",
@@ -13232,7 +13341,7 @@
   "c43ff42b3f7fabea": "Blendet die Diktiersteuerung aus",
   "6cd19936ba9f9f89": "Diktieren wiederholen",
   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
-  "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
+  "8555a54090721643": "Aktualisiere Work Hub, um in einer Umgebung zu transkribieren.",
   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
   "5609160185fd6322": [
     "gefragt",
@@ -13468,110 +13577,5 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "8c543c73a3b7c3f5": "MCP-Server entfernen",
-  "97c5edf5963a188d": "MCP-Server auflisten",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["MCP-Server ", ["count"], "-mal geprüft"],
-        "other": ["MCP-Server ", ["count"], "-mal geprüft"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP-Server aufgelistet",
-        "declined": "Auflisten der MCP-Server abgelehnt",
-        "failed": "MCP-Server konnten nicht aufgelistet werden",
-        "inProgress": "MCP-Server werden aufgelistet",
-        "other": "MCP-Server werden aufgelistet",
-        "stopped": "Auflisten der MCP-Server abgebrochen"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " MCP-Server entfernt"],
-        "other": ["", ["count"], " MCP-Server entfernt"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "MCP-Server einrichten",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP-Server eingerichtet",
-        "declined": "Einrichten des MCP-Servers abgelehnt",
-        "failed": "MCP-Server konnte nicht eingerichtet werden",
-        "inProgress": "MCP-Server wird eingerichtet",
-        "other": "MCP-Server wird eingerichtet",
-        "stopped": "Einrichten des MCP-Servers abgebrochen"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " MCP-Server eingerichtet"],
-        "other": ["", ["count"], " MCP-Server eingerichtet"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP-Server entfernt",
-        "declined": "Entfernen des MCP-Servers abgelehnt",
-        "failed": "MCP-Server konnte nicht entfernt werden",
-        "inProgress": "MCP-Server wird entfernt",
-        "other": "MCP-Server wird entfernt",
-        "stopped": "Entfernen des MCP-Servers abgebrochen"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Versucht, ", ["count"], " MCP-Server einzurichten"],
-        "other": ["Versucht, ", ["count"], " MCP-Server einzurichten"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Versucht, ", ["count"], " MCP-Server zu entfernen"],
-        "other": ["Versucht, ", ["count"], " MCP-Server zu entfernen"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"],
-        "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

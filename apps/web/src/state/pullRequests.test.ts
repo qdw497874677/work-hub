@@ -189,7 +189,7 @@ describe("pull request list answers across a reload", () => {
       repository: "pingdotgg/t3code",
       number,
       title: `Pull request ${number}`,
-      url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+      url: `https://github.com/qdw497874677/work-hub/pull/${number}`,
       author: { login: "octocat", name: null, avatarUrl: null },
       headBranch: `feat/branch-${number}`,
       baseBranch: "main",

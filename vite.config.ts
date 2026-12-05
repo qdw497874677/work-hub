@@ -7,7 +7,7 @@ import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
-  "**/.t3/**",
+  "**/.work-hub/**",
   "**/node_modules/**",
   "**/dist/**",
   "**/dist-electron/**",
@@ -406,7 +406,7 @@ export default defineConfig({
         rules: { "t3code/no-global-process-runtime": "off" },
       },
       {
-        // The `t3` npm launcher is published as plain, dependency-free Node.
+        // The `work-hub` npm launcher is published as plain, dependency-free Node.
         files: ["scripts/npm-launcher/**"],
         rules: {
           "t3code/no-global-process-runtime": "off",
@@ -552,8 +552,6 @@ export default defineConfig({
           "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
           "**/_generated/**",
-          // Real user quotes stay verbatim.
-          "apps/marketing/src/lib/tweets.ts",
         ],
         rules: { "t3code/no-em-dash-copy": "error" },
       },

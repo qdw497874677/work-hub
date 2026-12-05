@@ -185,7 +185,7 @@ export const layer = Api.make(
       ),
     );
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
-      Config.withDefault("https://t3.chat"),
+      Config.withDefault("https://chat.work-hub.example"),
     );
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;

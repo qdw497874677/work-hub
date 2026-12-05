@@ -1,3 +1,8 @@
+> **Note for Work Hub:** This file is kept unchanged from the upstream project
+> ([pingdotgg/t3code](https://github.com/pingdotgg/t3code)) and describes **T3 Tools, Inc.'s** trademark policy,
+> not ours. Work Hub is an unofficial fork unrelated to T3, uses its own name and placeholder branding, and
+> does not use any T3 mark, logo, icon or official domain. In the text below, "this repository" and "we" refer to upstream.
+
 # Trademark and Branding Policy
 
 The [MIT License](./LICENSE) in this repository applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, service marks, trade names, trade dress, or branding.

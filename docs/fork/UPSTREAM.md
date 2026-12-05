@@ -44,7 +44,8 @@ scripts/fork/sync-upstream.sh --apply  # 快进 main → 推送 → 建 sync 分
 
 换牌改动的原则：**能用配置、常量、新增文件解决的，不动上游文件的内容**。动了的上游文件如下，同步时优先检查这些：
 
-- 品牌常量集中在 `packages/shared/src/brand.ts`（见 rebrand PR）；其他代码尽量只引用这里。
+- **换牌脚本（可重复运行）**：`scripts/fork/rebrand.sh` 依次调用 `rebrand.mjs`（文本替换，规则集中在文件顶部）、`gt generate` + `remap-i18n.mjs`（i18n 键按新文案重新哈希）、`fix-effect-keys.py`（包名变化后修正 Effect 服务键）、`generate-brand-assets.py`（生成 WH 占位图标）。同步上游后，若出现新的 T3 字样，**先把规则补进 `rebrand.mjs` 再重跑**，比手工逐文件改冲突少。
+- 已**整体删除**的上游内容：`apps/marketing`（T3 官网）、`.github/readme/hero.webp`、`apps/docs` 里带 T3 界面的截图、`assets/prod/t3-black-*`。上游再改这些文件会出现 modify/delete 冲突，直接保留删除。
 - 用户可见文案：`apps/web`、`apps/desktop`、`apps/mobile` 的 i18n 资源（`en.json`、`zh.json` 等）里带 T3 的字符串。上游改文案会和我们冲突，解决时保留我们的品牌词，吸收他们的其余改动。
 - 应用标识：`apps/desktop` 的打包配置、`apps/mobile/app.config.*`、`packaging/`。
 - 图标/logo：`assets/`、`apps/*/public/`、`apps/*/resources/` 下的文件被整体替换；上游更新这些文件时，**保留我们的版本**。
@@ -53,7 +54,7 @@ scripts/fork/sync-upstream.sh --apply  # 快进 main → 推送 → 建 sync 分
 
 ### 内部标识符为什么没全改
 
-monorepo 内部的 `@t3tools/*` 包名、`oxlint-plugin-t3code`、目录名、源码里的类型/变量名，**不对外发布、用户看不到**，改它们会让每次同步在成百上千个 import 上冲突，所以**暂不改**。改了的是用户看得见、或会和官方版互相干扰的：CLI 命令名、数据目录、应用 id、URL scheme、默认域名、遥测/云端默认值。若以后要把包发布到 npm，需要再做一轮包名替换（需单独评估）。
+monorepo 内部的 `@t3tools/*` 包名、`oxlint-plugin-t3code`、目录名、源码里的类型/变量名，**不对外发布、用户看不到**，改它们会让每次同步在成百上千个 import 上冲突，所以**暂不改**。改了的是用户看得见、或会和官方版互相干扰的：CLI 命令名（`work-hub`）、数据目录（`~/.work-hub`）、应用 id（`com.workhub.app*`）、URL scheme（`work-hub*://`）、默认域名（占位 `work-hub.example`）、遥测/云端默认值。另外**有意保留**：`T3CODE_*` 环境变量名与 `t3code:` localStorage 键（减少与上游的冲突面，不对外展示）、`/.well-known/t3/*`、`t3.json`、MCP 工具名 `t3_*`、`attribution: "t3code"` 等协议字符串、组件/文件名（如 `T3Wordmark.tsx`，内容已换成 WH 字标）。若以后要把包发布到 npm，需要再做一轮包名替换（需单独评估）。
 
 ## 关掉的 GitHub Actions
 
@@ -85,3 +86,11 @@ monorepo 内部的 `@t3tools/*` 包名、`oxlint-plugin-t3code`、目录名、�
 | 日期       | 合入的上游 commit    | 备注      |
 | ---------- | -------------------- | --------- |
 | 2026-12-05 | `5f43964b48`（基线） | fork 建立 |
+
+## 外联默认值（已处理）
+
+- 遥测（PostHog 风格）：默认关；无默认 key/host，必须同时配置 `T3CODE_TELEMETRY_HOST`、`T3CODE_TELEMETRY_KEY` 并显式开启才发送。中继链路追踪 `isRelayTracingEnabled` 默认关。
+- Clerk / Relay（Connect）：源码构建默认不带任何上游 key 和域名，`.env.example` 全部注释；没配置时 UI 入口隐藏。mobile-nitro 的 `cloud/config.ts` 改为读 `EXPO_PUBLIC_*`，默认指向不可解析的占位域名。
+- 移动端 Expo `owner` / EAS `projectId`：改为从 `T3CODE_EXPO_OWNER`、`T3CODE_EAS_PROJECT_ID` 读取，不再绑定上游账号。
+- npm 版本检查：`registry.npmjs.org/work-hub/`；CLI 安装脚本和发布页指向本仓库 `qdw497874677/work-hub` 的 Releases；桌面自动更新源取构建时的 `T3CODE_DESKTOP_UPDATE_REPOSITORY` / `GITHUB_REPOSITORY`。
+- `.task-cache.json` 的远程任务缓存地址改成占位域名（原值指向上游 Cloudflare Worker，且需要上游发的凭证才会连）。

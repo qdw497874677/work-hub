@@ -18,7 +18,7 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
     expect(
       resolveDraftEnvModeAfterBranchChange({
         nextWorktreePath: null,
-        currentWorktreePath: "/repo/.t3/worktrees/feature-a",
+        currentWorktreePath: "/repo/.work-hub/worktrees/feature-a",
         effectiveEnvMode: "worktree",
       }),
     ).toBe("local");
@@ -27,7 +27,7 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
   it("uses worktree mode when selecting a ref already attached to a worktree", () => {
     expect(
       resolveDraftEnvModeAfterBranchChange({
-        nextWorktreePath: "/repo/.t3/worktrees/feature-a",
+        nextWorktreePath: "/repo/.work-hub/worktrees/feature-a",
         currentWorktreePath: null,
         effectiveEnvMode: "local",
       }),
@@ -125,15 +125,15 @@ describe("resolveBranchSelectionTarget", () => {
     expect(
       resolveBranchSelectionTarget({
         activeProjectCwd: "/repo",
-        activeWorktreePath: "/repo/.t3/worktrees/feature-a",
+        activeWorktreePath: "/repo/.work-hub/worktrees/feature-a",
         refName: {
           isDefault: false,
-          worktreePath: "/repo/.t3/worktrees/feature-b",
+          worktreePath: "/repo/.work-hub/worktrees/feature-b",
         },
       }),
     ).toEqual({
-      checkoutCwd: "/repo/.t3/worktrees/feature-b",
-      nextWorktreePath: "/repo/.t3/worktrees/feature-b",
+      checkoutCwd: "/repo/.work-hub/worktrees/feature-b",
+      nextWorktreePath: "/repo/.work-hub/worktrees/feature-b",
       reuseExistingWorktree: true,
       staysInActiveCheckout: false,
     });
@@ -143,10 +143,10 @@ describe("resolveBranchSelectionTarget", () => {
     // A subdirectory project's own checkout is reported at the repository root.
     // The checkout root is undefined until the project's status loads.
     for (const [activeProjectCwd, activeWorktreePath, activeProjectCheckoutRoot] of [
-      ["/repo", "/repo/.t3/worktrees/feature-a", "/repo"],
-      ["/repo/packages/app", "/repo/.t3/worktrees/feature-a", "/repo"],
+      ["/repo", "/repo/.work-hub/worktrees/feature-a", "/repo"],
+      ["/repo/packages/app", "/repo/.work-hub/worktrees/feature-a", "/repo"],
       ["/repo/packages/app", null, "/repo"],
-      ["/repo/packages/app", "/repo/.t3/worktrees/feature-a", undefined],
+      ["/repo/packages/app", "/repo/.work-hub/worktrees/feature-a", undefined],
       ["/repo/packages/app", null, undefined],
     ] as const) {
       expect(
@@ -173,15 +173,15 @@ describe("resolveBranchSelectionTarget", () => {
     expect(
       resolveBranchSelectionTarget({
         activeProjectCwd: "/repo",
-        activeWorktreePath: "/repo/.t3/worktrees/feature-a",
+        activeWorktreePath: "/repo/.work-hub/worktrees/feature-a",
         refName: {
           isDefault: false,
           worktreePath: null,
         },
       }),
     ).toEqual({
-      checkoutCwd: "/repo/.t3/worktrees/feature-a",
-      nextWorktreePath: "/repo/.t3/worktrees/feature-a",
+      checkoutCwd: "/repo/.work-hub/worktrees/feature-a",
+      nextWorktreePath: "/repo/.work-hub/worktrees/feature-a",
       reuseExistingWorktree: false,
       staysInActiveCheckout: true,
     });

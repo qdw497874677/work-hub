@@ -25,6 +25,6 @@ const make = Effect.sync(() => {
 export class PendingUploadOwners extends Context.Service<
   PendingUploadOwners,
   Effect.Success<typeof make>
->()("t3/assets/PendingUploadOwners") {}
+>()("work-hub/assets/PendingUploadOwners") {}
 
 export const layer = Layer.effect(PendingUploadOwners, make);

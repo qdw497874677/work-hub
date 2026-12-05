@@ -17,7 +17,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { optOutOfConnectOnboarding } from "./connectOnboarding.ts";
 import { CloudEnvironmentRows } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's ConnectOnboardingRouteScreen: switch on the account's T3 Connect environments. */
+/** apps/mobile's ConnectOnboardingRouteScreen: switch on the account's Work Hub Connect environments. */
 export function ConnectOnboardingScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -75,7 +75,9 @@ export function ConnectOnboardingScreen() {
             style={{ background: theme.groupedCard, cornerRadius: 24 }}
           >
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-              {m(msg`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`)}
+              {m(
+                msg`Sign in to your Work Hub account to set up ${{ product: "Work Hub Connect" }}.`,
+              )}
             </Text>
           </View>
         ) : (

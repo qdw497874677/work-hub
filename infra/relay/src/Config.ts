@@ -50,7 +50,7 @@ export interface ApnsCredentials {
 
 export interface T3ChatSettings {
   readonly baseUrl: string;
-  // Shared with T3 Chat: signs link tokens and authenticates relay calls.
+  // Shared with Work Hub: signs link tokens and authenticates relay calls.
   readonly linkSecret: Redacted.Redacted<string>;
 }
 

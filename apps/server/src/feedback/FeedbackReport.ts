@@ -12,7 +12,9 @@ export const FEEDBACK_TRACE_TURNS = 5;
 
 const reportFields = {
   kind: AgentFeedbackKind,
-  subject: Schema.String.annotate({ description: "T3 tool name, `t3` command, or `general`." }),
+  subject: Schema.String.annotate({
+    description: "Work Hub tool name, `work-hub` command, or `general`.",
+  }),
   expected: FeedbackText,
   actual: FeedbackText,
   workaround: FeedbackText.annotate({ description: "What you did instead, or empty." }),
@@ -66,7 +68,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
-  "Agent feedback is off. Turn it on in T3 Code under Settings > Labs, then try again.";
+  "Agent feedback is off. Turn it on in Work Hub under Settings > Labs, then try again.";
 
 export class FeedbackOffError extends Schema.TaggedError<FeedbackOffError>()(
   "FeedbackOffError",
@@ -81,7 +83,7 @@ export type FeedbackSource = "mcp" | "cli";
 
 // Requested reports count when their card is shown, unprompted ones when stored.
 export const MAX_REPORTS_PER_TURN = 3;
-// Reports from no turn, such as `t3 feedback`, have no turn to count in.
+// Reports from no turn, such as `work-hub feedback`, have no turn to count in.
 export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 
 // One machine sends a problem (a subject and the failed call it follows) once in this long, so a
@@ -124,101 +126,101 @@ export class FeedbackStorageError extends Schema.TaggedError<FeedbackStorageErro
   }
 }
 
-/** The MCP client label `t3 feedback` signs in with, so its reports count as `cli`. */
-export const FEEDBACK_CLI_CLIENT_LABEL = "t3 feedback cli";
+/** The MCP client label `work-hub feedback` signs in with, so its reports count as `cli`. */
+export const FEEDBACK_CLI_CLIENT_LABEL = "work-hub feedback cli";
 
-/** Listed `t3` command paths a report may name. */
+/** Listed `work-hub` command paths a report may name. */
 const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3",
   "t3 help",
-  "t3 serve",
+  "work-hub serve",
   "t3 app",
-  "t3 pair",
-  "t3 auth",
-  "t3 auth connect-device",
-  "t3 auth connect-device approve",
-  "t3 auth connect-device list",
-  "t3 auth connect-device revoke",
-  "t3 auth pairing",
-  "t3 auth pairing create",
-  "t3 auth pairing list",
-  "t3 auth pairing revoke",
-  "t3 auth session",
-  "t3 auth session issue",
-  "t3 auth session list",
-  "t3 auth session revoke",
-  "t3 environment",
-  "t3 environment link",
-  "t3 environment list",
-  "t3 environment unlink",
-  "t3 browser",
-  "t3 browser setup",
-  "t3 project",
-  "t3 project add",
-  "t3 project remove",
-  "t3 project rename",
-  "t3 thread",
-  "t3 thread list",
-  "t3 thread start",
-  "t3 thread send",
-  "t3 thread show",
-  "t3 feedback",
-  "t3 feedback list",
-  "t3 workflow",
-  "t3 workflow start",
-  "t3 workflow list",
-  "t3 workflow show",
-  "t3 workflow resume",
-  "t3 workflow cancel",
-  "t3 workflow signal",
-  "t3 workflow withdraw",
-  "t3 workflow questions",
-  "t3 workflow hooks",
-  "t3 workflow store",
-  "t3 workflow store list",
-  "t3 workflow store set",
-  "t3 workflow store delete",
-  "t3 up",
-  "t3 status",
-  "t3 service",
-  "t3 service install",
-  "t3 service restart",
-  "t3 service uninstall",
-  "t3 service status",
-  "t3 service protect",
-  "t3 update",
-  "t3 install",
-  "t3 uninstall",
-  "t3 theme",
-  "t3 theme set",
-  "t3 theme clear",
-  "t3 theme show",
-  "t3 trace",
-  "t3 trace summary",
-  "t3 doctor",
-  "t3 policy",
-  "t3 policy show",
-  "t3 policy check",
-  "t3 policy templates",
-  "t3 policy settings",
-  "t3 triage",
-  "t3 connect",
-  "t3 connect link",
-  "t3 connect login",
-  "t3 connect logout",
-  "t3 connect publish",
-  "t3 connect status",
-  "t3 connect unlink",
+  "work-hub pair",
+  "work-hub auth",
+  "work-hub auth connect-device",
+  "work-hub auth connect-device approve",
+  "work-hub auth connect-device list",
+  "work-hub auth connect-device revoke",
+  "work-hub auth pairing",
+  "work-hub auth pairing create",
+  "work-hub auth pairing list",
+  "work-hub auth pairing revoke",
+  "work-hub auth session",
+  "work-hub auth session issue",
+  "work-hub auth session list",
+  "work-hub auth session revoke",
+  "work-hub environment",
+  "work-hub environment link",
+  "work-hub environment list",
+  "work-hub environment unlink",
+  "work-hub browser",
+  "work-hub browser setup",
+  "work-hub project",
+  "work-hub project add",
+  "work-hub project remove",
+  "work-hub project rename",
+  "work-hub thread",
+  "work-hub thread list",
+  "work-hub thread start",
+  "work-hub thread send",
+  "work-hub thread show",
+  "work-hub feedback",
+  "work-hub feedback list",
+  "work-hub workflow",
+  "work-hub workflow start",
+  "work-hub workflow list",
+  "work-hub workflow show",
+  "work-hub workflow resume",
+  "work-hub workflow cancel",
+  "work-hub workflow signal",
+  "work-hub workflow withdraw",
+  "work-hub workflow questions",
+  "work-hub workflow hooks",
+  "work-hub workflow store",
+  "work-hub workflow store list",
+  "work-hub workflow store set",
+  "work-hub workflow store delete",
+  "work-hub up",
+  "work-hub status",
+  "work-hub service",
+  "work-hub service install",
+  "work-hub service restart",
+  "work-hub service uninstall",
+  "work-hub service status",
+  "work-hub service protect",
+  "work-hub update",
+  "work-hub install",
+  "work-hub uninstall",
+  "work-hub theme",
+  "work-hub theme set",
+  "work-hub theme clear",
+  "work-hub theme show",
+  "work-hub trace",
+  "work-hub trace summary",
+  "work-hub doctor",
+  "work-hub policy",
+  "work-hub policy show",
+  "work-hub policy check",
+  "work-hub policy templates",
+  "work-hub policy settings",
+  "work-hub triage",
+  "work-hub connect",
+  "work-hub connect link",
+  "work-hub connect login",
+  "work-hub connect logout",
+  "work-hub connect publish",
+  "work-hub connect status",
+  "work-hub connect unlink",
 ];
 
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `t3-code-direct` for T3 tools it keeps out of Code Mode.
+// Codex also registers `t3-code-direct` for Work Hub tools it keeps out of Code Mode.
 const T3_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|t3[-_]?code(?:[-_]direct)?[.:/])/iu;
 
-/** The bare name of a registered T3 tool however a provider prefixed it, else undefined. */
+/** The bare name of a registered Work Hub tool however a provider prefixed it, else undefined. */
 export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
   const tool = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
   if (toolNames.includes(tool)) return tool;
@@ -230,7 +232,7 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
 };
 
 /**
- * The stored subject: a T3 tool, a `t3` command, or `general` for anything else. An agent names
+ * The stored subject: a Work Hub tool, a `work-hub` command, or `general` for anything else. An agent names
  * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
  * would send its free text.
  */

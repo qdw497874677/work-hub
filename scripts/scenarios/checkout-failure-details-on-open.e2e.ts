@@ -67,7 +67,7 @@ test(
       snapshot.value?.phase !== "failed" ||
       snapshot.value.worktreePath !== null
     ) {
-      throw new Error("The checkout did not fail before T3 recorded a worktree");
+      throw new Error("The checkout did not fail before Work Hub recorded a worktree");
     }
     await t3.open(thread);
     await screen.getByRole("button", "Retry", { exact: true }).waitFor();
