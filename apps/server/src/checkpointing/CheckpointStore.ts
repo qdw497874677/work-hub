@@ -114,7 +114,7 @@ export class CheckpointStore extends Context.Service<
       input: DeleteCheckpointRefsInput,
     ) => Effect.Effect<void, CheckpointStoreError>;
   }
->()("t3/checkpointing/CheckpointStore") {}
+>()("work-hub/checkpointing/CheckpointStore") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

@@ -16,10 +16,10 @@
   "ece7c59acc26a52f": "Rozwiązywanie delt",
   "72ff7998c0bc5796": "Checkout plików",
   "f999afca00c8768e": "Utknął",
-  "1c0b60942485e277": [["organization"], " zarządza aktualizacjami T3 Code."],
-  "3790963245580be2": [
+  "06a4f676d298150d": [["organization"], " zarządza aktualizacjami Work Hub."],
+  "3d3f1a06bd90f968": [
     ["organization"],
-    " zarządza aktualizacjami T3 Code. Instalować można tylko wersje stabilne."
+    " zarządza aktualizacjami Work Hub. Instalować można tylko wersje stabilne."
   ],
   "78f24f0bffc911e5": [["organization"], " ogranicza wątki do trybu Nadzorowany."],
   "3d01047596ba4f86": [
@@ -37,7 +37,7 @@
     ["organization"],
     " nie zezwalają na łączenie się z innych urządzeń."
   ],
-  "9f63780fba436eaf": ["Zasady ", ["organization"], " nie zezwalają na T3 Connect."],
+  "f45376ce4562bbe7": ["Zasady ", ["organization"], " nie zezwalają na Work Hub Connect."],
   "ce3cd163937e0408": ["Zasady ", ["organization"], " nie zezwalają na zadania webhook."],
   "dd55ffa14363ed2b": [
     "Zasady ",
@@ -61,7 +61,7 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tym komputerze.",
   "844111bf06abda7b": "Potrzebuje dostępu do Pęku kluczy, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Pęku kluczy. Zaloguj się raz w tej przeglądarce, a następnie spróbuj ponownie.",
-  "5ca851d41763ed6e": "Nadaj T3 Code pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
+  "458a1557aa6ae4f8": "Nadaj Work Hub pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego pęku kluczy. Upewnij się, że pęk kluczy pulpitu działa i jest odblokowany, a następnie spróbuj ponownie.",
@@ -1967,6 +1967,78 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono serwery MCP ", ["count"], " raz"],
+        "few": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "many": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "other": ["Sprawdzono serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano sprawdzić serwery MCP ", ["count"], " raz"],
+        "few": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skonfigurowano ", ["count"], " serwer MCP"],
+        "few": ["Skonfigurowano ", ["count"], " serwery MCP"],
+        "many": ["Skonfigurowano ", ["count"], " serwerów MCP"],
+        "other": ["Skonfigurowano ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano skonfigurować ", ["count"], " serwer MCP"],
+        "few": ["Próbowano skonfigurować ", ["count"], " serwery MCP"],
+        "many": ["Próbowano skonfigurować ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano skonfigurować ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], " serwer MCP"],
+        "few": ["Usunięto ", ["count"], " serwery MCP"],
+        "many": ["Usunięto ", ["count"], " serwerów MCP"],
+        "other": ["Usunięto ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć ", ["count"], " serwer MCP"],
+        "few": ["Próbowano usunąć ", ["count"], " serwery MCP"],
+        "many": ["Próbowano usunąć ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano usunąć ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -3233,9 +3305,9 @@
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
   "29996e99c60908c9": "Kontekst skompaktowano przed wysłaniem",
-  "b4dc01021faf4127": "Powiąż to środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
-  "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
-  "656bc2938fa43ab7": "Działa wszędzie tam, gdzie dostępny jest adres tego środowiska, na przykład przez Tailscale lub własne proxy. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
+  "27adaf81e477f730": "Powiąż to środowisko z Work Hub Connect, aby uzyskać publiczny adres URL.",
+  "dc5a5d279f363d55": "Tylko ten komputer może wywołać ten adres. Powiąż środowisko z Work Hub Connect, aby uzyskać publiczny adres URL.",
+  "6e3f2111092dd1af": "Działa wszędzie tam, gdzie dostępny jest adres tego środowiska, na przykład przez Tailscale lub własne proxy. Powiąż środowisko z Work Hub Connect, aby uzyskać publiczny adres URL.",
   "50bf2c8a1914d74d": "Nie jest już zarejestrowane na tym serwerze",
   "ff740b9a85183f7a": "Uruchamia się w ramach innych przepływów pracy",
   "3a22d6e521b377c5": "Uruchomione ręcznie",
@@ -3273,7 +3345,7 @@
   ],
   "f2364cf2e915fb11": "Nie udało się utworzyć dowodu autoryzacji websocket.",
   "fa218ed09d743bea": "Twoje logowanie do chmury się zmieniło. Zaloguj się ponownie, aby autoryzować środowisko.",
-  "b333695edbedd54d": "Oczekiwanie na załadowanie logowania T3 Connect.",
+  "ad8e5f8d62c2030a": "Oczekiwanie na załadowanie logowania Work Hub Connect.",
   "84d2e00915e85ac4": "Nie udało się utworzyć dowodu autoryzacji środowiska.",
   "bb92b468263bf828": "Nie udało się załadować klucza autoryzacji środowiska.",
   "10a08bee0ec77b65": "Minął limit czasu podczas odnawiania poświadczenia środowiska.",
@@ -3282,42 +3354,42 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "Ten klient wymaga nowszego serwera. Zaktualizuj T3 Code na ",
+  "e585165047cdc5d2": [
+    "Ten klient wymaga nowszego serwera. Zaktualizuj Work Hub na ",
     ["host"],
     ", aby się połączyć."
   ],
   "061db4286660c980": "To urządzenie jest offline",
-  "7ada273df5553bca": "To urządzenie nadal ładuje logowanie T3 Connect",
+  "505ad92e1113cb95": "To urządzenie nadal ładuje logowanie Work Hub Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka na zatwierdzenie tego urządzenia"],
-  "48914c27b7c236c1": [["host"], " ma starszą wersję T3 Code"],
+  "6f5b6f3f564cbff2": [["host"], " ma starszą wersję Work Hub"],
   "1264a8595d7f54c0": "Zegar tego urządzenia jest źle ustawiony",
-  "7f1fbbeca06af652": [["host"], " nie jest powiązany z Twoim kontem T3 Connect"],
-  "a74cb03733de05dd": "T3 Connect zwróciło błąd",
+  "4dd16a33b9ddb689": [["host"], " nie jest powiązany z Twoim kontem Work Hub Connect"],
+  "ba5b0a4ebbc78716": "Work Hub Connect zwróciło błąd",
   "9cb566bb725d2984": ["Tunel hosta ", ["host"], " jest jeszcze konfigurowany"],
-  "57dea97fc7fb406f": ["T3 Connect nie jest włączone na ", ["host"]],
+  "6d54e93d2c98b0c5": ["Work Hub Connect nie jest włączone na ", ["host"]],
   "ec84381209552a7a": ["Tunel hosta ", ["host"], " jest offline"],
-  "ff7dd3aab2eb7853": ["Tunel działa, ale T3 Code na ", ["host"], " nie odpowiedział"],
-  "d5e292bd317ce0f5": ["T3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "5132d970bd06aeda": ["Tunel działa, ale Work Hub na ", ["host"], " nie odpowiedział"],
+  "ecf2b6a43176d393": ["Work Hub na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu hosta ", ["host"], " nie mógł zostać rozpoznany"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem hosta ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel hosta ", ["host"], " odmówił połączenia"],
   "b55a208cde6310e5": [["host"], " nie odpowiedział na czas"],
   "0e7c41f9168ff3d4": "To urządzenie nie mogło przygotować połączenia",
-  "232d79ff914c910d": "T3 Connect nie zaakceptowało logowania tego urządzenia",
-  "c987a6d0235cc6c4": "To urządzenie nie może połączyć się z T3 Connect",
+  "f91117e554fbbf58": "Work Hub Connect nie zaakceptowało logowania tego urządzenia",
+  "0c5cf6056c933f55": "To urządzenie nie może połączyć się z Work Hub Connect",
   "8f820ec6dbabefd2": ["To urządzenie nie może połączyć się z tunelem hosta ", ["host"]],
-  "5ec39810fe974f5c": ["T3 Connect nie mogło połączyć się z tunelem hosta ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "0bdc021cb93821d7": ["T3 Code na ", ["host"], " nie odpowiedział"],
-  "bb54c41bcdcd711b": [
+  "ea6a3868f24ac149": ["Work Hub Connect nie mogło połączyć się z tunelem hosta ", ["host"]],
+  "789685fb8087b80e": ["Work Hub na ", ["host"], " nie zaakceptował tego urządzenia"],
+  "37906a104737b076": ["Work Hub na ", ["host"], " nie odpowiedział"],
+  "f39ddd96ca25dd22": [
     "Na ",
     ["host"],
-    " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `t3 connect status`."
+    " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `work-hub connect status`."
   ],
-  "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. T3 Code połączy się ponownie samodzielnie.",
-  "6c121f1343c70355": "Odczekaj chwilę. T3 Code spróbuje ponownie samodzielnie.",
-  "50aa3d832d08ed63": "Jeśli nadal czeka, odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
+  "f26510d8de7f3149": "Połącz to urządzenie z internetem. Work Hub połączy się ponownie samodzielnie.",
+  "1b7b02958b7de436": "Odczekaj chwilę. Work Hub spróbuje ponownie samodzielnie.",
+  "2d5472d78f50b1f3": "Jeśli nadal czeka, odśwież lub uruchom ponownie Work Hub na tym urządzeniu.",
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -3330,45 +3402,45 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i zatwierdź to urządzenie."
   ],
-  "f3e316ff9ac84c8f": [
-    "Albo uruchom `t3 auth connect-device approve ",
+  "32418fb9876f5e34": [
+    "Albo uruchom `work-hub auth connect-device approve ",
     ["code"],
     "` na ",
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Zaktualizuj T3 Code na ", ["host"], "."],
+  "37691e8a8aa5fc81": ["Zaktualizuj Work Hub na ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
     ", a następnie spróbuj ponownie."
   ],
-  "959db46811a67482": "Sprawdź, czy to urządzenie jest zalogowane na to samo konto T3 Connect co host.",
-  "08623649139481e8": [
+  "377a416281f4b065": "Sprawdź, czy to urządzenie jest zalogowane na to samo konto Work Hub Connect co host.",
+  "c3545ced93376032": [
     "Na ",
     ["host"],
-    " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
+    " otwórz Ustawienia > Udostępnianie i dostęp i włącz Work Hub Connect."
   ],
-  "5aa542d96a0586e4": "Odczekaj minutę. T3 Code spróbuje ponownie samodzielnie.",
-  "da20a85d67fc4a71": "Odczekaj kilka minut. T3 Code spróbuje ponownie samodzielnie.",
+  "0190c7acc908e952": "Odczekaj minutę. Work Hub spróbuje ponownie samodzielnie.",
+  "e0865fe9b0a4e601": "Odczekaj kilka minut. Work Hub spróbuje ponownie samodzielnie.",
   "e3f82d69d5f4af68": "Jeśli nadal się nie udaje, skopiuj diagnostykę i zgłoś to.",
-  "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim T3 Code."],
+  "e919981f57239602": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim Work Hub."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go lub zezwól na tunel."
   ],
-  "3819e28f9f4791d8": ["Otwórz lub uruchom ponownie T3 Code na ", ["host"], "."],
+  "ca06c3739087101d": ["Otwórz lub uruchom ponownie Work Hub na ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "66be29976146fa46": "Uruchom ponownie T3 Code na tym urządzeniu.",
+  "351c6e90d37e5658": "Uruchom ponownie Work Hub na tym urządzeniu.",
   "a06bdd94d9a766d7": [
     "Jeśli nadal się nie udaje, usuń ",
     ["host"],
     " z tego urządzenia i dodaj go ponownie."
   ],
-  "a300aff809415eee": "Wyloguj się z T3 Connect i zaloguj ponownie.",
+  "c50c0e17ebe40423": "Wyloguj się z Work Hub Connect i zaloguj ponownie.",
   "e074b845dd506894": "Sprawdź połączenie z internetem na tym urządzeniu.",
-  "886730f4461ac81a": "VPN, zapora sieciowa lub blokada reklam na tym urządzeniu może blokować T3 Connect.",
+  "24628212c729bd28": "VPN, zapora sieciowa lub blokada reklam na tym urządzeniu może blokować Work Hub Connect.",
   "78e71c35396e1200": "VPN, zapora sieciowa lub filtr DNS na tym urządzeniu może blokować tunel.",
   "1a91e028fcc66d25": "Spróbuj innej sieci lub dodaj bezpośrednią trasę, na przykład adres Tailscale.",
   "a13e24621d73dee1": [
@@ -3378,11 +3450,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Upewnij się, że na ", ["host"], " działa T3 Code."],
+  "06e63b0ca775e0f0": ["Upewnij się, że na ", ["host"], " działa Work Hub."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli nadal się nie udaje, skopiuj diagnostykę.",
   "d794ec1b0592d85a": "To urządzenie",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code na ", ["host"]],
+  "5505f50ba4bf841e": ["Work Hub na ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -3396,8 +3468,8 @@
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
-  "14c3786a3f156c23": [
-    "Ten adres prowadzi teraz do innej instalacji T3 Code (",
+  "87305fc3b52fba6e": [
+    "Ten adres prowadzi teraz do innej instalacji Work Hub (",
     ["actual"],
     ", nie ",
     ["expected"],
@@ -3426,7 +3498,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code na ", ["host"], " był zbyt zajęty, by odpowiedzieć."],
+  "836ff11ee0c42a73": ["Work Hub na ", ["host"], " był zbyt zajęty, by odpowiedzieć."],
   "8abbb805af80b2a5": "Dane parowania są nieprawidłowe.",
   "f0d1a3ad1f6a872f": [
     "Ten adres prowadzi do ",
@@ -3437,12 +3509,12 @@
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym tokenem bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
   "91944040850cf263": "Etykieta środowiska nie może być pusta.",
-  "b621c5f18bf15dbe": [
-    "Zaktualizuj T3 Code na ",
+  "9c600c2867c7ba47": [
+    "Zaktualizuj Work Hub na ",
     ["host"],
     " ręcznie; nie może zaktualizować się samodzielnie."
   ],
-  "eb5348123c451d7e": [["host"], " nie wrócił na zgodną wersję T3 Code."],
+  "eca40e124f446544": [["host"], " nie wrócił na zgodną wersję Work Hub."],
   "967e098b5f1cd486": "Dostępne",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Łączenie...",
@@ -3463,7 +3535,7 @@
     ", który jest już zapisany. Dodaj go zamiast tego jako trasę z ustawień tego środowiska."
   ],
   "dbd54874f8c4c135": "Kolejność tras musi zawierać każdą zapisaną trasę dokładnie raz.",
-  "29c315e16c5b92cc": "Środowisk T3 Connect nie można tutaj zmienić nazwy.",
+  "17bcf0e75fbb784d": "Środowisk Work Hub Connect nie można tutaj zmienić nazwy.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],
   "da5aa1c1c5cb3638": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem SSH."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -3504,7 +3576,7 @@
   "4f334daae8d6f5fd": "Ta przeglądarka nie może odbierać strumienia WebRTC tego urządzenia.",
   "f1b60a28c714227b": "Ta przeglądarka nie może dekodować strumienia Android (WebCodecs niedostępne).",
   "65dacd78e64ee408": "Ta przeglądarka nie może dekodować strumienia tego urządzenia (WebCodecs niedostępne).",
-  "d3136d981487784d": "Twoje DNS lub zapora sieciowa może blokować T3 Connect. Spróbuj innej sieci, na przykład innego Wi-Fi lub danych komórkowych.",
+  "e989f6d7da22c534": "Twoje DNS lub zapora sieciowa może blokować Work Hub Connect. Spróbuj innej sieci, na przykład innego Wi-Fi lub danych komórkowych.",
   "6fe2a1d2cdd2b639": "Może być przeciążony, uśpiony lub poza siecią.",
   "94bf1f38fc8b649e": [["host"], " nie potwierdził wiadomości w ciągu 60 sekund."],
   "43f8b64a91308514": "Adres URL gita",
@@ -3541,9 +3613,9 @@
   "c0f95819f7b40c4a": "Relay odrzuciło uwierzytelnione żądanie.",
   "d97bd3895f42af39": "Relay odrzuciło wygasły dowód powiązania środowiska.",
   "ef1c3cc4ca798ef0": ["Relay odrzuciło dowód powiązania środowiska (", ["reason"], ")."],
-  "f1d9007e232392b0": "Relay nie ma aktywnego powiązania dla tego środowiska. Jeśli zostało wyrejestrowane z T3 Connect, powiąż je ponownie na tej maszynie.",
-  "8589743dd6d95593": "Tunel T3 Connect tego środowiska jest nadal konfigurowany.",
-  "7ce2293d65777d54": "To środowisko jest powiązane tylko do publikowania aktywności agenta, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect.",
+  "648c4cbcaecf1b2f": "Relay nie ma aktywnego powiązania dla tego środowiska. Jeśli zostało wyrejestrowane z Work Hub Connect, powiąż je ponownie na tej maszynie.",
+  "981f69c0953d492b": "Tunel Work Hub Connect tego środowiska jest nadal konfigurowany.",
+  "87bcc032b7453190": "To środowisko jest powiązane tylko do publikowania aktywności agenta, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz Work Hub Connect.",
   "0185144978496216": ["Relay odrzuciło żądanie połączenia ze środowiskiem (", ["reason"], ")."],
   "7862e9408c2e2094": "Relay odrzuciło żądanie połączenia ze środowiskiem.",
   "a7ae4d73f8f95762": [
@@ -3565,10 +3637,10 @@
     ["reason"],
     ")."
   ],
-  "9d908d3bc33e3492": [
+  "0eb2ab13005bd877": [
     "Relay odmówiło powiązania: to konto ma już maksimum ",
     ["maxTunnels"],
-    " zarządzanych tuneli. Usuń powiązanie jakiegoś środowiska albo powiąż płatne konto T3 Chat w ustawieniach konta T3 Connect w wersji webowej lub desktopowej. Pro podnosi domyślny limit do ",
+    " zarządzanych tuneli. Usuń powiązanie jakiegoś środowiska albo powiąż płatne konto Work Hub w ustawieniach konta Work Hub Connect w wersji webowej lub desktopowej. Pro podnosi domyślny limit do ",
     ["pro"],
     ", a Premier do ",
     ["premier"],
@@ -3584,7 +3656,7 @@
   "95690dfe04bff138": ["Relay napotkało błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczyło limit czasu, zanim zakończyło żądanie (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli nadal się nie udaje, skopiuj Trace ID podczas zgłaszania.",
   "cd1b7f7fe4209f60": ["Relay zwróciło nieoczekiwany HTTP ", ["status"], "."],
-  "9aaa21da01497d8d": "Było offline przez dłuższy czas, więc jego tunel T3 Connect został usunięty. Uruchom T3 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć się ponownie.",
+  "8cbb88255369682d": "Było offline przez dłuższy czas, więc jego tunel Work Hub Connect został usunięty. Uruchom Work Hub na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć się ponownie.",
   "2047a3b7ca77f365": "Nie udało się załadować klucza dowodu DPoP relay.",
   "9516251633488486": "Wymiana tokena dostępu DPoP relay przekroczyła limit czasu.",
   "1860144bdea16f13": "Wyświetlanie listy środowisk relay przekroczyło limit czasu.",
@@ -3598,9 +3670,9 @@
   "fb761922741fe1c4": "Wyrejestrowanie urządzenia mobilnego z relay przekroczyło limit czasu.",
   "3f2f592f75954336": "Rejestracja Live Activity w relay przekroczyła limit czasu.",
   "0cf612f686bb2491": "Pobieranie migawki aktywności agenta z relay przekroczyło limit czasu.",
-  "aac81e62cf8cd19b": "Wyszukiwanie powiązania T3 Chat w relay przekroczyło limit czasu.",
-  "fd16edb8e14be650": "Żądanie powiązania T3 Chat w relay przekroczyło limit czasu.",
-  "3757a7e7e6614061": "Usuwanie powiązania T3 Chat z relay przekroczyło limit czasu.",
+  "88ab41db26af49e3": "Wyszukiwanie powiązania Work Hub w relay przekroczyło limit czasu.",
+  "bdbae54d625415a3": "Żądanie powiązania Work Hub w relay przekroczyło limit czasu.",
+  "a030691defed89f7": "Usuwanie powiązania Work Hub z relay przekroczyło limit czasu.",
   "3972e190f347696f": "Adres URL relay musi być bezwzględnym, bezpiecznym originem HTTPS.",
   "ea5ada135b0ccf17": "Nie udało się wymienić tokena dostępu DPoP relay.",
   "737d3906ffff5cc6": "Nie udało się wymienić tokena dostępu DPoP relay:",
@@ -3626,23 +3698,23 @@
   "ec24a20f52d9a3a9": "Nie udało się zarejestrować Live Activity w relay:",
   "3b970dd08cd01ad7": "Nie udało się odczytać migawki aktywności agenta z relay.",
   "07e22f29bc10acdc": "Nie udało się odczytać migawki aktywności agenta z relay:",
-  "63e5559bcec057a3": "Nie udało się odczytać powiązanego konta T3 Chat.",
-  "023665709a4a8cce": "Nie udało się odczytać powiązanego konta T3 Chat:",
-  "95d4efeeb910db27": "Nie udało się rozpocząć powiązania T3 Chat.",
-  "2a84feba2a5a0f50": "Nie udało się rozpocząć powiązania T3 Chat:",
-  "2574c185a04794cc": "Nie udało się usunąć powiązania konta T3 Chat.",
-  "9aede2e3f482a399": "Nie udało się usunąć powiązania konta T3 Chat:",
+  "a7b2bb6af3e49683": "Nie udało się odczytać powiązanego konta Work Hub.",
+  "3211230830739ddb": "Nie udało się odczytać powiązanego konta Work Hub:",
+  "b8d8a84b37023127": "Nie udało się rozpocząć powiązania Work Hub.",
+  "17e4f40e4559b795": "Nie udało się rozpocząć powiązania Work Hub:",
+  "07114cc8cd19880e": "Nie udało się usunąć powiązania konta Work Hub.",
+  "e5ee934e74b54ba4": "Nie udało się usunąć powiązania konta Work Hub:",
   "732a89aba392f0e2": "Relay przyznało nieoczekiwane zakresy tokena dostępu DPoP.",
   "5f452876d6f22e93": "Nie udało się utworzyć dowodu DPoP tokena relay.",
   "5ccb5d6ac62fb4c4": "Nie udało się utworzyć dowodu DPoP żądania relay.",
-  "6901989f53524711": "Nie udało się uzyskać tokena sesji T3 Connect.",
-  "33a1468c910c1c59": "Przekroczono limit czasu podczas uzyskiwania tokena sesji T3 Connect.",
-  "8d8c6560ae7c6983": "Token sesji T3 Connect jest niedostępny.",
-  "5dcd1920bf4390e5": "Zaloguj się do T3 Connect przed wyrejestrowaniem środowiska.",
-  "90eecee7de5a621f": "Zaloguj się do T3 Connect przed powiązaniem T3 Chat.",
-  "165d0f587b040a74": "Zaloguj się do T3 Connect przed usunięciem powiązania T3 Chat.",
-  "4ab74e5b04bcbbdb": "Zaloguj się do T3 Connect przed załadowaniem danych relay.",
-  "f50c2c167df8c59e": "Nie udało się załadować danych T3 Connect.",
+  "3bdb7ff9d59378ea": "Nie udało się uzyskać tokena sesji Work Hub Connect.",
+  "16d504b29af59db0": "Przekroczono limit czasu podczas uzyskiwania tokena sesji Work Hub Connect.",
+  "7a8b5dea1ad09ef5": "Token sesji Work Hub Connect jest niedostępny.",
+  "62c90160f74f3587": "Zaloguj się do Work Hub Connect przed wyrejestrowaniem środowiska.",
+  "cf00a850d673b214": "Zaloguj się do Work Hub Connect przed powiązaniem Work Hub.",
+  "3a323d49539498bb": "Zaloguj się do Work Hub Connect przed usunięciem powiązania Work Hub.",
+  "5bbac7de0f045d55": "Zaloguj się do Work Hub Connect przed załadowaniem danych relay.",
+  "a4e712a0816dffd9": "Nie udało się załadować danych Work Hub Connect.",
   "3d04fa76db44a4c8": ["To połączenie wymaga ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " nie jest połączony."],
   "0521142bfed308ba": [
@@ -3699,7 +3771,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
-  "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
+  "0ea598b4760faf94": "Nie udało się dotrzeć do tego środowiska przez Work Hub Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
   "faf9a54c3da0cfa0": "Hub urządzeń",
   "dd60f32ec278b01d": "Narzędzia agenta",
@@ -3725,7 +3797,7 @@
   "805d4132c9755233": "Wersje nie zostały sprawdzone. Połącz hosta ponownie i sprawdź wersje.",
   "ee8f10f9673d9aa2": "Aktualizacja oczekuje. Wymagane narzędzia zainstalują się automatycznie przy następnym użyciu. Host musi mieć dostęp do sieci; starsza instalacja nie jest używana jako rozwiązanie zastępcze.",
   "97ecf466ac79272d": "Wymagane narzędzia instalują się automatycznie w razie potrzeby. Sprawdzanie wersji niczego nie instaluje ani nie uruchamia.",
-  "6f99299bcc321604": "Serwer T3 tego środowiska sam wybiera wersje narzędzi urządzenia dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
+  "4c47de4eb0dae2bd": "Serwer Work Hub tego środowiska sam wybiera wersje narzędzi urządzenia dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
   "eb6ece736b73c30b": "Brak podpisującego DPoP do autoryzacji żądania środowiska.",
   "1cc3606699b32265": "Nie udało się utworzyć dowodu autoryzacji żądania środowiska.",
   "80f2e896f90df81a": "Środowisko nie jest połączone.",
@@ -3987,12 +4059,12 @@
   "94e485621988ab44": ["Ścieżka: ", ["path"]],
   "ff56417bdb195448": ["Środowisko: ", ["environment"]],
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
-  "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
-  "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
+  "a5a758f6be8e85d2": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z Work Hub. Sesje dostawców są zachowywane.",
+  "64fc7bd22c7ecc97": "Wszystkie zarchiwizowane wątki zostaną usunięte z Work Hub. Sesje dostawców są zachowywane.",
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
   "0e54bead1984a4c7": "Tego działania nie można cofnąć.",
-  "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie T3 Code.",
+  "26d8c8f90fcf7d9b": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie Work Hub.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
   "d08ccb18ce9f350f": "Połączenie HTTP ze środowiskiem nie jest gotowe.",
@@ -4265,7 +4337,7 @@
   "86fd5e56fce46f08": "Skonfigurowany hook",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
-  "ec72bcb7a2beb08b": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. T3 Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
+  "eb2ba566532688da": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. Work Hub nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
   "1c7d050a23500052": [
     [
       "count",
@@ -5083,87 +5155,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "4e1db2ad550729b0": [
     [
       "status",
       "select",
       {
-        "completed": "Utworzono wątki T3",
-        "declined": "Odrzucono tworzenie wątków T3",
-        "failed": "Nie udało się utworzyć wątków T3",
-        "inProgress": "Tworzenie wątków T3",
-        "other": "Tworzenie wątków T3",
-        "stopped": "Zatrzymano tworzenie wątków T3"
+        "completed": "Utworzono wątki Work Hub",
+        "declined": "Odrzucono tworzenie wątków Work Hub",
+        "failed": "Nie udało się utworzyć wątków Work Hub",
+        "inProgress": "Tworzenie wątków Work Hub",
+        "other": "Tworzenie wątków Work Hub",
+        "stopped": "Zatrzymano tworzenie wątków Work Hub"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "0d03f21aca37531b": [
     [
       "status",
       "select",
       {
-        "completed": "Uruchomiono wątek T3",
-        "declined": "Odrzucono uruchomienie wątku T3",
-        "failed": "Nie udało się uruchomić wątku T3",
-        "inProgress": "Uruchamianie wątku T3",
-        "other": "Uruchamianie wątku T3",
-        "stopped": "Zatrzymano uruchamianie wątku T3"
+        "completed": "Uruchomiono wątek Work Hub",
+        "declined": "Odrzucono uruchomienie wątku Work Hub",
+        "failed": "Nie udało się uruchomić wątku Work Hub",
+        "inProgress": "Uruchamianie wątku Work Hub",
+        "other": "Uruchamianie wątku Work Hub",
+        "stopped": "Zatrzymano uruchamianie wątku Work Hub"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "0992325b2168f701": [
     [
       "status",
       "select",
       {
-        "completed": "Wyświetlono listę wątków T3",
-        "declined": "Odrzucono wyświetlanie listy wątków T3",
-        "failed": "Nie udało się wyświetlić listy wątków T3",
-        "inProgress": "Wyświetlanie listy wątków T3",
-        "other": "Wyświetlanie listy wątków T3",
-        "stopped": "Zatrzymano wyświetlanie listy wątków T3"
+        "completed": "Wyświetlono listę wątków Work Hub",
+        "declined": "Odrzucono wyświetlanie listy wątków Work Hub",
+        "failed": "Nie udało się wyświetlić listy wątków Work Hub",
+        "inProgress": "Wyświetlanie listy wątków Work Hub",
+        "other": "Wyświetlanie listy wątków Work Hub",
+        "stopped": "Zatrzymano wyświetlanie listy wątków Work Hub"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "65bf413194099ae2": [
     [
       "status",
       "select",
       {
-        "completed": "Przeczytano wątek T3",
-        "declined": "Odrzucono czytanie wątku T3",
-        "failed": "Nie udało się przeczytać wątku T3",
-        "inProgress": "Czytanie wątku T3",
-        "other": "Czytanie wątku T3",
-        "stopped": "Zatrzymano czytanie wątku T3"
+        "completed": "Przeczytano wątek Work Hub",
+        "declined": "Odrzucono czytanie wątku Work Hub",
+        "failed": "Nie udało się przeczytać wątku Work Hub",
+        "inProgress": "Czytanie wątku Work Hub",
+        "other": "Czytanie wątku Work Hub",
+        "stopped": "Zatrzymano czytanie wątku Work Hub"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "71da58a5c75b6580": [
     [
       "status",
       "select",
       {
-        "completed": "Wysłano do wątku T3",
-        "declined": "Odrzucono wysyłanie do wątku T3",
-        "failed": "Nie udało się wysłać do wątku T3",
-        "inProgress": "Wysyłanie do wątku T3",
-        "other": "Wysyłanie do wątku T3",
-        "stopped": "Zatrzymano wysyłanie do wątku T3"
+        "completed": "Wysłano do wątku Work Hub",
+        "declined": "Odrzucono wysyłanie do wątku Work Hub",
+        "failed": "Nie udało się wysłać do wątku Work Hub",
+        "inProgress": "Wysyłanie do wątku Work Hub",
+        "other": "Wysyłanie do wątku Work Hub",
+        "stopped": "Zatrzymano wysyłanie do wątku Work Hub"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "69cf50bae0874859": [
     [
       "status",
       "select",
       {
-        "completed": "Oczekiwano na wątek T3",
-        "declined": "Odrzucono oczekiwanie na wątek T3",
-        "failed": "Nie udało się doczekać na wątek T3",
-        "inProgress": "Oczekiwanie na wątek T3",
-        "other": "Oczekiwanie na wątek T3",
-        "stopped": "Zatrzymano oczekiwanie na wątek T3"
+        "completed": "Oczekiwano na wątek Work Hub",
+        "declined": "Odrzucono oczekiwanie na wątek Work Hub",
+        "failed": "Nie udało się doczekać na wątek Work Hub",
+        "inProgress": "Oczekiwanie na wątek Work Hub",
+        "other": "Oczekiwanie na wątek Work Hub",
+        "stopped": "Zatrzymano oczekiwanie na wątek Work Hub"
       }
     ]
   ],
@@ -5195,17 +5267,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "42617a0d0a692e98": [
     [
       "status",
       "select",
       {
-        "completed": "Zażądano przerwania wątku T3",
-        "declined": "Odrzucono przerywanie wątku T3",
-        "failed": "Nie udało się przerwać wątku T3",
-        "inProgress": "Przerywanie wątku T3",
-        "other": "Przerywanie wątku T3",
-        "stopped": "Zatrzymano przerywanie wątku T3"
+        "completed": "Zażądano przerwania wątku Work Hub",
+        "declined": "Odrzucono przerywanie wątku Work Hub",
+        "failed": "Nie udało się przerwać wątku Work Hub",
+        "inProgress": "Przerywanie wątku Work Hub",
+        "other": "Przerywanie wątku Work Hub",
+        "stopped": "Zatrzymano przerywanie wątku Work Hub"
       }
     ]
   ],
@@ -5853,17 +5925,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "1bfca91516ff025e": [
     [
       "status",
       "select",
       {
-        "completed": "Zaktualizowano metadane wątku T3",
-        "declined": "Odrzucono aktualizowanie metadanych wątku T3",
-        "failed": "Nie udało się zaktualizować metadanych wątku T3",
-        "inProgress": "Aktualizowanie metadanych wątku T3",
-        "other": "Aktualizowanie metadanych wątku T3",
-        "stopped": "Zatrzymano aktualizowanie metadanych wątku T3"
+        "completed": "Zaktualizowano metadane wątku Work Hub",
+        "declined": "Odrzucono aktualizowanie metadanych wątku Work Hub",
+        "failed": "Nie udało się zaktualizować metadanych wątku Work Hub",
+        "inProgress": "Aktualizowanie metadanych wątku Work Hub",
+        "other": "Aktualizowanie metadanych wątku Work Hub",
+        "stopped": "Zatrzymano aktualizowanie metadanych wątku Work Hub"
       }
     ]
   ],
@@ -6004,6 +6076,48 @@
         "inProgress": "Ustawianie motywu",
         "other": "Ustawianie motywu",
         "stopped": "Zatrzymano ustawianie motywu"
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono serwery MCP",
+        "declined": "Odrzucono wyświetlanie serwerów MCP",
+        "failed": "Nie udało się wyświetlić serwerów MCP",
+        "inProgress": "Wyświetlanie serwerów MCP",
+        "other": "Wyświetlanie serwerów MCP",
+        "stopped": "Zatrzymano wyświetlanie serwerów MCP"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skonfigurowano serwer MCP",
+        "declined": "Odrzucono konfigurowanie serwera MCP",
+        "failed": "Nie udało się skonfigurować serwera MCP",
+        "inProgress": "Konfigurowanie serwera MCP",
+        "other": "Konfigurowanie serwera MCP",
+        "stopped": "Zatrzymano konfigurowanie serwera MCP"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto serwer MCP",
+        "declined": "Odrzucono usuwanie serwera MCP",
+        "failed": "Nie udało się usunąć serwera MCP",
+        "inProgress": "Usuwanie serwera MCP",
+        "other": "Usuwanie serwera MCP",
+        "stopped": "Zatrzymano usuwanie serwera MCP"
       }
     ]
   ],
@@ -6208,7 +6322,7 @@
   "dd4c9171aa1932db": "Kontekst przekazany",
   "93518930036bf744": "Wątek sforkowany",
   "680804065f42e3a9": "Utworzono wątek",
-  "40a7e6fe2f6fce24": "Opinia dla zespołu T3",
+  "51071dc8966e64a1": "Opinia dla zespołu Work Hub",
   "fd895c390f33d87d": "Przenieś ten wątek",
   "804788512db53b4b": ["Podłącz ", ["target"]],
   "3731506899160dae": "Wywołanie narzędzia",
@@ -6287,9 +6401,9 @@
   "db5c97ba37b447fc": "Wyświetlanie Relay",
   "ab1791be94df42b5": "Sprawdzanie łączności zarządzanego Relay.",
   "c4753af3e09f2b90": "Zarządzanie Relay",
-  "33b60e0f1fb5dd0a": "Aktualizowanie preferencji Relay lub odwiązywanie T3 Connect.",
+  "ea570733b1dd313a": "Aktualizowanie preferencji Relay lub odwiązywanie Work Hub Connect.",
   "131302c65dab486f": "Konfigurowanie Relay (administrator)",
-  "e1b7c11173f4c01a": "Konfigurowanie lub zastępowanie T3 Connect, w tym zaufanego wystawcy poświadczeń parowania.",
+  "b4a0c5161a7c9231": "Konfigurowanie lub zastępowanie Work Hub Connect, w tym zaufanego wystawcy poświadczeń parowania.",
   "b71c623f6b725126": "Połącz się z tym środowiskiem, aby wyświetlić uprawnienia tej sesji.",
   "e15223b5e89cdd51": "To środowisko nie zaakceptowało Twojej sesji. Połącz się ponownie i spróbuj jeszcze raz.",
   "599f8a0035749616": "Nie udało się zweryfikować Twoich uprawnień. Ponawianie automatyczne.",
@@ -6315,19 +6429,19 @@
   "b6696b946a92478c": [["name"], " (konfiguracja, po zakończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
   "88cabe9d3d76aa3c": [["name"], " (po zakończeniu)"],
-  "1d532ae8b2574e59": [
+  "9750647bd106416d": [
     "Ten prompt jest dłuższy niż ",
     ["maxLength"],
-    " znaków, więc T3 Code go nie otworzył."
+    " znaków, więc Work Hub go nie otworzył."
   ],
-  "6c259b0d84925fb1": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. T3 Code go nie otworzył.",
-  "5ce2e1997e265e92": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
+  "0d96209f72834e85": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. Work Hub go nie otworzył.",
+  "7beee274e23c872c": "Ten link wskazuje pull request, którego Work Hub nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
-  "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
-  "f6dd82054d2c8b75": [
+  "98932877b5618dba": "Ten link wskazuje repozytorium, którego Work Hub nie może odczytać.",
+  "e8b1367fb42fff81": [
     "Po zatrzymaniu ",
     ["environment"],
-    " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. T3 żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa."
+    " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. Work Hub żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa."
   ],
   "3dddfb8a85fbfab9": [
     "Po zatrzymaniu ",
@@ -6372,15 +6486,15 @@
   "40c8e225eed10ca7": "Zaktualizuj zaplanowane zadanie",
   "0e50139ae52e8574": "Usuń zaplanowane zadanie",
   "426e688beafeafb5": "Poproś o sekret",
-  "65c6ae1b8c479bd9": "Utwórz wątki T3",
-  "0bf893cf81f4d690": "Uruchom wątek T3",
-  "991645bf3b64de7e": "Wyświetl listę wątków T3",
-  "fd3ad10da61be23e": "Przeczytaj wątek T3",
-  "a4ec28193a956093": "Wyślij do wątku T3",
-  "aff5dac41c1f2c66": "Zaczekaj na wątek T3",
+  "85a565c891c20789": "Utwórz wątki Work Hub",
+  "3515b0a1d3b9fdcf": "Uruchom wątek Work Hub",
+  "a78c029868ccf896": "Wyświetl listę wątków Work Hub",
+  "1e83d024c09440f8": "Przeczytaj wątek Work Hub",
+  "97d07fccd477444e": "Wyślij do wątku Work Hub",
+  "3b779310c5f2275e": "Zaczekaj na wątek Work Hub",
   "6c0f36e93d8e8707": "Zatrzymaj przepływ pracy",
   "ad9eee7524568002": "Zaktualizuj oczekiwania w tle",
-  "19b48fcc52328f1a": "Przerwij wątek T3",
+  "a57f2b9afd33da46": "Przerwij wątek Work Hub",
   "c2df5bdda884d8bc": "Przekaż wątek do worktree git",
   "d27ed5407327d529": "Pobierz stan worktree wątku",
   "fc504215ae399b8d": "Pobierz stan przeglądarki podglądu",
@@ -6427,7 +6541,7 @@
   "b8f026420851a65e": "Przeszukaj treść wątku",
   "5f92fd5ae0997594": "Przeczytaj transfery wątków",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
-  "aabc7679b1936396": "Zaktualizuj metadane wątku T3",
+  "bb791fdbcc0ab408": "Zaktualizuj metadane wątku Work Hub",
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi workspace",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
@@ -6438,6 +6552,9 @@
   "4dd1e2dd1d52ded5": "Zaktualizuj preferencje środowiska",
   "ed540e076c53684e": "Przeczytaj motywy",
   "d2adc348f98c2ee6": "Ustaw motyw",
+  "97c5edf5963a188d": "Wyświetl serwery MCP",
+  "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
+  "8c543c73a3b7c3f5": "Usuń serwer MCP",
   "5d0073f8f89c6872": "Uruchom wątek projektu",
   "4409a4deca3eda41": "Wyświetl listę projektów",
   "f9e808763f69d497": "Przeczytaj projekt",
@@ -6810,7 +6927,7 @@
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
   "33097b99f6ffff3b": "Plik jest niedostępny na tym komputerze.",
   "5e082ee6394012c0": "Nie można przeciągnąć pliku",
-  "e053282fe38fdc95": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji T3 Code.",
+  "ba3de1fda1c14358": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji Work Hub.",
   "5a9071da109c45cb": "Ten plik motywu nie jest prawidłowym formatem JSON.",
   "891e0ec4c7b45484": "Motyw VS Code",
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
@@ -6873,7 +6990,7 @@
     ["port"],
     " działa na innym komputerze, a przekierowanie portów nie jest dla niego teraz dostępne."
   ],
-  "fe1dd442722d35a9": "Nie udało się odczytać stanu linku T3 Connect.",
+  "31fe0eac21f788db": "Nie udało się odczytać stanu linku Work Hub Connect.",
   "1bd3d2043eeca3bf": "Nie udało się otworzyć magazynu kluczy DPoP.",
   "2921b05cd53a6a10": "Nie udało się odczytać klucza DPoP.",
   "5794512fbf5eb6cb": "Nie udało się zapisać klucza DPoP.",
@@ -6885,8 +7002,8 @@
   "71ef516a6e88d519": "Nie udało się wczytać klucza dowodu DPoP.",
   "3f9563182b529c14": "Nie udało się podpisać dowodu DPoP.",
   "ff1dd4ea3170126c": "Nie udało się sprawdzić dostępności klienta relay.",
-  "a70625f38285bc8f": [
-    "T3 Code nie może automatycznie zainstalować klienta relay na ",
+  "7f1ca2ae1d224a0d": [
+    "Work Hub nie może automatycznie zainstalować klienta relay na ",
     ["platform"],
     "-",
     ["arch"],
@@ -6904,32 +7021,32 @@
   "81f6e90eef5f263d": ["Nie udało się uzyskać połączenia ze środowiskiem: ", ["detail"]],
   "6c350cb3d31f0b1f": "Nie udało się odczytać stanu linku chmury środowiska.",
   "e7ed649228ac3e85": ["Nie udało się odczytać stanu linku chmury środowiska: ", ["detail"]],
-  "f99a177868fc0817": "Nie udało się sprawdzić T3 Connect.",
-  "06a651fec1e45057": ["Nie udało się sprawdzić T3 Connect: ", ["detail"]],
+  "c9e9aa1942b72b28": "Nie udało się sprawdzić Work Hub Connect.",
+  "95280ffde659864c": ["Nie udało się sprawdzić Work Hub Connect: ", ["detail"]],
   "b2c710b504122c28": "Nie udało się zaktualizować preferencji chmury środowiska.",
   "8a14edbbeff4ced8": ["Nie udało się zaktualizować preferencji chmury środowiska: ", ["detail"]],
   "fdbd1c065b321168": "Nie udało się odwiązać środowiska od chmury.",
   "c95c7a4b64686703": ["Nie udało się odwiązać środowiska od chmury: ", ["detail"]],
-  "df6ab8940d546eec": "Rozłączono lokalnie, ale T3 Connect nie potwierdziło usunięcia tego środowiska",
+  "5d47d15e0a84ff3d": "Rozłączono lokalnie, ale Work Hub Connect nie potwierdziło usunięcia tego środowiska",
   "49976d69bc531856": ["Nie skonfigurowano ", ["name"], "."],
   "8644905e6409f91f": [["url"], ": niepowodzenie"],
   "f8df23da823ee450": "Nie udało się uzyskać dowodu linku środowiska.",
   "0bb9f236205a2fd7": ["Nie udało się uzyskać dowodu linku środowiska: ", ["detail"]],
   "e2899c8054fbb173": "Nie udało się skonfigurować dostępu relay środowiska.",
   "c378c8beacc25fb8": ["Nie udało się skonfigurować dostępu relay środowiska: ", ["detail"]],
-  "e8ff40bafb2c5f3f": "Upłynął limit czasu T3 Connect. Spróbuj ponownie.",
-  "a5caf3bdb8b7f889": "Nie udało się uzyskać połączenia z T3 Connect. Sprawdź sieć.",
-  "f8dffda1d3226be0": "T3 Connect jest niedostępne. Spróbuj ponownie.",
-  "23b3f2a1a09d7f81": "Nie udało się zaktualizować dostępu T3 Connect.",
+  "a8007fc5a43007d6": "Upłynął limit czasu Work Hub Connect. Spróbuj ponownie.",
+  "3fe61dd55b3d66f0": "Nie udało się uzyskać połączenia z Work Hub Connect. Sprawdź sieć.",
+  "008b766e850a3985": "Work Hub Connect jest niedostępne. Spróbuj ponownie.",
+  "0f12ea35b0d54343": "Nie udało się zaktualizować dostępu Work Hub Connect.",
   "385a9f8ad88f5675": [["message"], " Trace ID: ", ["traceId"]],
-  "ebd5f3f3d85b74f5": "Nie udało się zaktualizować T3 Connect",
+  "f1471603c630664c": "Nie udało się zaktualizować Work Hub Connect",
   "2ca15ba9ec14d00b": "Skopiuj Trace ID",
   "a5f88f29cfa6eec8": "Najpierw wybierz środowisko.",
-  "1bd57949b37ef271": "To połączenie wymaga uprawnienia do wyświetlania i zarządzania ustawieniami T3 Connect.",
-  "5bc460c4c96a778f": "Poczekaj, aż będzie można odczytać bieżące ustawienia T3 Connect.",
-  "835eef455a42162d": "Rozłączono tutaj, ale T3 Connect nadal je wyświetla. Usuń je w sekcji Konto.",
-  "05b23bfec4b2894d": "Zaloguj się do T3 Connect przed włączeniem tego.",
-  "36d30c17a8318d98": "To połączenie wymaga uprawnienia konfiguracji relay, aby skonfigurować T3 Connect.",
+  "1e5876c4396dd2d2": "To połączenie wymaga uprawnienia do wyświetlania i zarządzania ustawieniami Work Hub Connect.",
+  "068b11e0f325ad75": "Poczekaj, aż będzie można odczytać bieżące ustawienia Work Hub Connect.",
+  "cf10aa2b63c17bc8": "Rozłączono tutaj, ale Work Hub Connect nadal je wyświetla. Usuń je w sekcji Konto.",
+  "d0b46fde9ed7cd4c": "Zaloguj się do Work Hub Connect przed włączeniem tego.",
+  "920ae6ff93fb61e6": "To połączenie wymaga uprawnienia konfiguracji relay, aby skonfigurować Work Hub Connect.",
   "4dab407e4b5bb516": "Wybierz folder na drugim komputerze.",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
   "26ae99e654c28a70": "Ten komputer",
@@ -7208,10 +7325,11 @@
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
-  "d8eefaa63f4e7c6d": "Zaktualizuj serwer T3 Code tego środowiska, aby korzystać z czatów bocznych.",
+  "9c8bd88331cff0e8": "Zaktualizuj serwer Work Hub tego środowiska, aby korzystać z czatów bocznych.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
+  "b5c3bd0f05b3cde3": "Czat nie jest teraz gotowy do przyjmowania danych wejściowych.",
   "a4207f6bc2774754": [
     [
       "count",
@@ -7275,7 +7393,7 @@
   "7ad1ff3a368cfe88": "Nowy wątek w...",
   "571ffaa4bc0b1432": "Nowy wątek bez projektu",
   "9a9813c9ac981d18": "Klasyfikuj zgłoszenie",
-  "e11e974339bb75ad": "Agent bada problem z T3 Code i pomaga utworzyć zgłoszenie",
+  "6c114a596a4a5220": "Agent bada problem z Work Hub i pomaga utworzyć zgłoszenie",
   "f6386ab1adfc0f0a": "Znajdź w bieżącym wątku",
   "0a11016604287688": "Znajdź na stronie w przeglądarce",
   "1e4799a24780496c": "Skopiuj link do promptu",
@@ -7293,7 +7411,7 @@
   "5e80a98bcdfca4b7": "Otwórz folder WSL",
   "62b66356b58cb841": "Otwórz pull requesty",
   "6e63446be265174c": "Otwórz zgłoszenia",
-  "c239ef746faef305": "Użyj T3 Code w innej aplikacji (MCP)",
+  "b2a346947311b06f": "Użyj Work Hub w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
@@ -7621,7 +7739,7 @@
   "2c7dd1701c1e4878": "Dostawca nagrał zawartość pliku bez diff.",
   "7af7238975f15a8f": "Wczytywanie kodu...",
   "0b9f7b7a24d4faf3": ["Komputer, ", ["label"]],
-  "6d1ddb14a32cd331": "Środowisko T3 Code",
+  "ee4a7b8861578288": "Środowisko Work Hub",
   "6f06b922ea9c03e7": "Komputer nie jest w tej aplikacji",
   "ad68fc61081a248e": "VM w chmurze",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7955,9 +8073,9 @@
   "809d74fd98dd8b0f": "Checkoutnij gałąź funkcjonalności i kontynuuj",
   "cfb1a85746fe42a4": "Dodawanie gwiazdki…",
   "567b7f461cf778d0": "Dzięki za gwiazdkę!",
-  "db949852ac5b4c41": "To naprawdę pomaga T3 Code rosnąć.",
+  "631b6fbdda7d52fa": "To naprawdę pomaga Work Hub rosnąć.",
   "3c5be802ccc64b05": "Otwórz GitHuba",
-  "dd3a8796f47ecdb8": "Podoba Ci się T3 Code?",
+  "2ed19ebc992f9946": "Podoba Ci się Work Hub?",
   "99020a2649fd8ba8": "Daj nam gwiazdkę na GitHubie, żebyśmy wiedzieli!",
   "0bd1b8f50cb4b363": "Daj gwiazdkę na GitHubie",
   "a9c009ddc444e832": "Zamknij",
@@ -7965,7 +8083,7 @@
   "ae659281075cedc6": "Brak podłączonego komputera",
   "3ad17519c118edf8": "Włącz go ponownie lub podłącz inny komputer.",
   "1fa714c0c7855545": "Twoi agenci działają na Twoim komputerze.",
-  "5ba39b13f1bfe4f5": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom T3 Code tam.",
+  "aa028ce480126b65": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom Work Hub tam.",
   "0e2f68b7c6915c72": "Otwórz Środowiska",
   "6b4bbecf3df324fa": "Ponów logowanie",
   "83be7aade7ff6360": "Zalogowano",
@@ -8332,7 +8450,7 @@
   "d71dae2d1974f886": ["Naciśnij ", ["shortcut"], " ponownie, aby wyjść"],
   "95edd468c7119d8f": "Nie udało się ponownie otworzyć widoku",
   "158a785cabe10dda": "Panel obszaru roboczego",
-  "bd64f274f3a7c225": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej T3 Code.",
+  "856f94b5b491d89d": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej Work Hub.",
   "0391227db64b87f9": "Terminale są dostępne tylko z wątku projektu.",
   "102c7f0fb471514a": "Pliki są dostępne tylko wtedy, gdy projekt jest otwarty.",
   "f50dec606ae09c8d": "Diff jest dostępny tylko dla wątków serwera w repozytoriach Git.",
@@ -8447,8 +8565,8 @@
   "a44c52a5872e5f6a": "Nie udało się skopiować polecenia aktualizacji do schowka.",
   "d301890d58e8e79d": "Clipboard API jest niedostępne podczas kopiowania polecenia ponownego uruchomienia.",
   "2bf4d5fc40e2f0fa": "Nie udało się skopiować polecenia ponownego uruchomienia do schowka.",
-  "5212684812814585": [
-    "Zaktualizować aplikacje desktopowe T3 Code na ",
+  "f69f9abf48bb604d": [
+    "Zaktualizować aplikacje desktopowe Work Hub na ",
     ["servers"],
     "? Zostaną zamknięte i ponownie uruchomione na tych komputerach."
   ],
@@ -8470,8 +8588,8 @@
     "` używając tego samego podpolecenia i opcji. To nie aktualizuje zainstalowanego polecenia t3."
   ],
   "bb3c0629dd10fa7b": "Nie udało się skopiować polecenia aktualizacji",
-  "1b9a7ec8537ef018": [
-    "Zaktualizować aplikację desktopową T3 Code, która uruchamia ",
+  "943082e948090610": [
+    "Zaktualizować aplikację desktopową Work Hub, która uruchamia ",
     ["serverLabel"],
     "? Zostanie zamknięta i ponownie uruchomiona na tym komputerze."
   ],
@@ -9269,9 +9387,9 @@
   "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
   "37f1cbba3275d771": "Ta instalacja używa poprawnej architektury.",
-  "0a9ab095e055f9f1": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
-  "f7fa423b8e364a86": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
-  "8f474b265b1c1c18": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Następna aktualizacja aplikacji zastąpi ją natywną wersją Apple Silicon.",
+  "ea6e53b993d5174d": "Ten Mac ma Apple Silicon, ale Work Hub nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
+  "5b6efcdab524fc51": "Ten Mac ma Apple Silicon, ale Work Hub nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
+  "779c02ad0a478b9b": "Ten Mac ma Apple Silicon, ale Work Hub nadal uruchamia wersję Intel pod Rosettą. Następna aktualizacja aplikacji zastąpi ją natywną wersją Apple Silicon.",
   "58403ab5a809153d": [
     "Aktualizacja ",
     ["version"],
@@ -9300,12 +9418,12 @@
   "da7dbb06eb0521bc": "Aktualne",
   "1d45e88138b4a837": "Aktualizacja gotowa do pobrania",
   "f44a122983fb1952": "Aktualizacja gotowa do instalacji",
-  "3ac5c5f3a546423a": [
+  "c07c8617851d8c8c": [
     "Zainstalować aktualizację ",
     ["version"],
-    " i ponownie uruchomić T3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
+    " i ponownie uruchomić Work Hub?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
   ],
-  "3675d866837f3ca0": "Zainstalować aktualizację i ponownie uruchomić T3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
+  "6e9318917bd8a116": "Zainstalować aktualizację i ponownie uruchomić Work Hub?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
   "592fa6b64e637926": "Automatyczne aktualizacje nie są dostępne w tej wersji.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "785d723afe13e35d": "Sprawdź aktualizacje",
@@ -9444,20 +9562,20 @@
     ["label"],
     ", innego komputera. Dodaj go zamiast tego jako osobne środowisko."
   ],
-  "5931f5f876e1383d": [
+  "1a28224b9973dbd2": [
     ["label"],
-    " uruchamia T3 Code ",
+    " uruchamia Work Hub ",
     ["serverVersion"],
     ", ale ten desktop to ",
     ["appVersion"],
-    " i tamten serwer nie mógł przyjąć parowania. Uruchom ponownie serwer T3 na ",
+    " i tamten serwer nie mógł przyjąć parowania. Uruchom ponownie serwer Work Hub na ",
     ["label"],
     ", aby działał w wersji ",
     ["appVersion"],
     ", a następnie ponów."
   ],
-  "c491de1edb2de01a": "Zaloguj się do T3 Connect, aby połączyć to środowisko.",
-  "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna.",
+  "ef8ddec04c4a2ab1": "Zaloguj się do Work Hub Connect, aby połączyć to środowisko.",
+  "200b9c51d9613ecf": "Sesja Work Hub Connect jest niedostępna.",
   "584160a2f4e6cbc8": ["Nie udało się wczytać podstawowego poświadczenia desktopa: ", ["cause"]],
   "a35015b99f6767d7": "Środowiska SSH są dostępne tylko w aplikacji desktopowej.",
   "56bf3393b6277ba5": ["Nie udało się rozłączyć środowiska SSH: ", ["cause"]],
@@ -9649,7 +9767,7 @@
     ["error"],
     " Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie."
   ],
-  "d2c9a067a5175e4c": "T3 Code nie mógł dodać projektu.",
+  "e8f100892254a203": "Work Hub nie mógł dodać projektu.",
   "fb68ae7ea4686b5e": "Połącz wybrane środowisko i spróbuj ponownie.",
   "12c17fc60b42a941": ["Połącz ", ["environment"], " i spróbuj ponownie."],
   "03a98c96b3759e56": [["title"], " na bieżącym środowisku"],
@@ -9688,7 +9806,7 @@
     ["command"],
     " w terminalu na tym komputerze."
   ],
-  "540d71acaee1e158": "T3 Code nie mógł otworzyć nowego wątku.",
+  "36cd2021014ade85": "Work Hub nie mógł otworzyć nowego wątku.",
   "6e01e12de3f3f856": "Ten komputer nie może rozpoczynać wątków bez projektu.",
   "2154e532c4f5d9e7": "Rozpoczynanie triażu…",
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
@@ -9924,7 +10042,7 @@
     " aby zmienić jego ustawienia."
   ],
   "886648d451e3a22e": "Podgląd tylko na desktopie",
-  "5941315e5a7107f4": "Otwórz T3 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
+  "35349c7c05d695b3": "Otwórz Work Hub w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -10007,12 +10125,12 @@
   "47ab21883dc618d5": "Otwórz tę stronę w osobnym oknie",
   "9da717fbc5b08a6d": "Dla Twojego bezpieczeństwa logowania agentów nie mogą być zatwierdzane wewnątrz innej strony.",
   "292e4d639a9c548c": "Nie udało się wczytać logowania",
-  "a8a2b3f10923f3d5": "Logowanie T3 Connect nie zostało wczytane. Sprawdź połączenie, a następnie spróbuj ponownie.",
+  "7b2786b8e486f009": "Logowanie Work Hub Connect nie zostało wczytane. Sprawdź połączenie, a następnie spróbuj ponownie.",
   "8083855caa76e0e9": "Logowanie agenta",
-  "d932b7ebd3eaf0d5": "Łączenie z T3 Connect",
+  "cc9437b1b2b5419d": "Łączenie z Work Hub Connect",
   "c676da8becd21c5a": "Chwila, Twoje konto się wczytuje.",
   "d6c43dfe20214413": "Zaloguj się, aby zatwierdzić",
-  "28febb238a1a8954": "Zaloguj się do T3 Connect kontem, z którym powiązane jest to środowisko.",
+  "c6171ef2d3a1d17b": "Zaloguj się do Work Hub Connect kontem, z którym powiązane jest to środowisko.",
   "f1002e7e5d33605c": "Użyj zamiast tego kodu logowania",
   "5913b58cf86d9b58": "Użyj innego konta",
   "cbb0ab0547a749c5": "Tylko odczyt",
@@ -10099,13 +10217,13 @@
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
   "e9f4b93c4ec30453": "Kod logowania",
-  "33194f3e1b80f838": [
-    "Uzyskaj go w opcji Użyj T3 Code w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
+  "f7694dd04b6d59c7": [
+    "Uzyskaj go w opcji Użyj Work Hub w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "work-hub auth pairing create"
     },
     " na tym komputerze."
   ],
@@ -10630,12 +10748,14 @@
   "2b36dc7c5be8ad4e": "Następne multimedia",
   "49e543f73bb88d18": "Połącz ponownie z tym środowiskiem i otwórz multimedia ponownie.",
   "d6b607cda6d4b09c": "Środowisko zwróciło nieprawidłowy adres URL multimediów.",
-  "4e0710d19dfc2e7e": "Wysłać ten raport zespołowi T3?",
+  "847c355c3583c2f4": "Wysłać ten raport zespołowi Work Hub?",
   "87d0ae0723ba75d1": "To wszystko, co opuszcza Twój komputer. Nic nie zostanie wysłane, dopóki nie naciśniesz Wyślij.",
   "bf19826f81484328": "Dołącz rozmowę",
   "ddb7e6f8ce99e657": "Tylko ktoś, kto może uruchamiać agentów na tym komputerze, może go wysłać lub odrzucić.",
   "03c1eb603c112f47": "Nie wysyłaj",
   "653405e4ed498d9f": "Wyślij",
+  "a2d36524ccd2b5fb": ["Wiersze ", ["lineStart"], "–", ["lineEnd"]],
+  "f63fb71a692af97e": "Zawartość pliku",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -10869,8 +10989,10 @@
     },
     " "
   ],
-  "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "247271111f0b1553": ["Zaloguj się do ", ["server"]],
+  "03266c0790a8be16": ["Zalogowano do ", ["server"]],
+  "0bd103e02a307f74": [["server"], " wymaga zalogowania w Work Hub"],
+  "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
   "2281dc87b05d4a4c": "Rozpoczynanie logowania…",
   "f91296e641fed934": "Otwórz stronę logowania",
@@ -11166,13 +11288,13 @@
   "0a390286be34ef82": "Zapisywanie",
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
   "49414ffb9aed57ab": "Usuń z kolejki",
-  "de5c52c3f47ff209": "Wysłane przez T3 Code",
+  "cb40220846b11bd4": "Wysłane przez Work Hub",
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
-  "41a63028636d3638": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać pull requesty.",
+  "e8d4cb16c29680f3": "Zaktualizuj serwer Work Hub tego środowiska, aby przeglądać pull requesty.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
-  "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
+  "b5dadc95ea6e5ec2": "Zaktualizuj serwer Work Hub tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
@@ -11206,7 +11328,6 @@
   "80c1884a08d542b2": "przerwane",
   "a004925201ea5f96": ["Fragment terminala, ", ["label"]],
   "f983c86e40757526": ["Wiersz ", ["lineStart"]],
-  "a2d36524ccd2b5fb": ["Wiersze ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Przechwycone wyjście terminala",
   "557a3ede45db441c": ["Fragment terminala, ", ["label"], ", wygasł"],
   "ebd68575d384a0ee": [
@@ -11353,7 +11474,7 @@
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "b4d3e3d43fd03323": "Dysk",
   "76e2fbdd0af19a6b": ["Wolne: ", ["free"]],
-  "b1f5101e4ce5006d": "Miejsce, w którym T3 Code trzyma dane i worktree",
+  "71af874b6231dc41": "Miejsce, w którym Work Hub trzyma dane i worktree",
   "8ab1235557b08956": "Wybierz, co pokazywać",
   "f3e7ef7251a8e6f4": "Dodano do kompozytora",
   "14f9582ca9470f21": "Zadanie jest w kompozytorze. Przejrzyj je i wyślij.",
@@ -11910,7 +12031,7 @@
   "75cdbffdefbbae3a": "Tryb ultraszybki włączony",
   "79c3a186139f8c86": "Tryb szybki włączony",
   "a772b49a38a3db40": "Co poszło nie tak?",
-  "0cb5a221e9e13a4e": "Agent czyta tutaj logi i kod T3 Code i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
+  "c69348847f9dfbc4": "Agent czyta tutaj logi i kod Work Hub i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
   "b29e1856c4aab31f": "Ten komputer",
   "275a97b4af3c6482": "Skopiuj polecenie, do terminala",
   "e7588632064e0364": "Skopiowano",
@@ -12518,7 +12639,7 @@
   "491887c4084c9d9a": "Nie udało się rozłączyć serwera",
   "edf6969e56e3b571": "Nie udało się rozłączyć.",
   "bc57fdef2cf44507": ["serwer ", ["environment"]],
-  "b83f5703f97a76a1": "serwer",
+  "2e29a077158c54ae": "serwer",
   "d64269d2c1506700": "Ukryj wątki tego serwera. Włącz go ponownie w Środowiskach.",
   "b06850d51cab5711": [["environment"], " czeka na zatwierdzenie tego urządzenia"],
   "a6528cf818473317": [["environment"], " ponownie się łączy"],
@@ -12567,11 +12688,11 @@
   "5f22769ea6e0ca23": "Klienci mobilni",
   "e3fdf96d0915cc82": "Urządzenia mobilne, które otrzymują powiadomienia z Twoich środowisk.",
   "fe4e834cd36123fe": "Brak klientów mobilnych",
-  "3260726e13a6882b": "Zainstaluj T3 Code na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
+  "a6581730f3c2dba5": "Zainstaluj Work Hub na telefonie i zaloguj się do Work Hub Connect, aby otrzymywać powiadomienia push i Live Activities.",
   "de111af2fe5653a6": "Nie udało się wczytać klientów mobilnych",
-  "789f6d23627d33da": "Ustawienia T3 Connect",
-  "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
-  "fba00de8e861f8c1": "Ustawienia T3 Connect",
+  "8d32b1cb640a40e1": "Ustawienia Work Hub Connect",
+  "225a3236fd4b282c": "Nie ma go już na Twoim koncie Work Hub Connect.",
+  "1593931420980bd1": "Ustawienia Work Hub Connect",
   "9bcc27e193d36027": [
     "Usunąć ",
     {
@@ -12581,17 +12702,16 @@
     " z tego urządzenia?"
   ],
   "e4881cc289fa945c": "To usuwa tutaj jego parowanie, poświadczenia i zbuforowane wątki.",
-  "eb464eca3db75e1b": [
-    "Pozostaje na Twoim koncie T3 Connect i zachowuje swoje miejsce hosta. Wyrejestruj go w",
-    " ",
+  "c9b794c0d111e48e": [
+    "It stays on your Work Hub Connect account and keeps its host space. Deregister it in ",
     {
       "i": 1,
       "v": "v"
     },
-    " aby go zwolnić."
+    " to free it."
   ],
-  "2addce828118b02b": [
-    "To nie zmienia Twojego konta T3 Connect. Aby wyrejestrować go tam, użyj",
+  "1670021bfb839092": [
+    "To nie zmienia Twojego konta Work Hub Connect. Aby wyrejestrować go tam, użyj",
     " ",
     {
       "i": 1,
@@ -12600,19 +12720,19 @@
     "."
   ],
   "3bd17825c03a079e": "Usuń z tego urządzenia",
-  "16a86ee8ddca9ea4": [
-    "Powiąż płatne konto T3 Chat, aby mieć więcej tuneli T3 Connect: do ",
+  "ed9d5207c7c09d85": [
+    "Powiąż płatne konto Work Hub, aby mieć więcej tuneli Work Hub Connect: do ",
     ["pro"],
     " z Pro, ",
     ["premier"],
     " z Premier."
   ],
   "b585750ca136f35d": "Niepowiązane",
-  "9a17753b519411c1": "Powiązanie potwierdzisz na t3.chat.",
+  "da78cd3319c8a33c": "Powiązanie potwierdzisz na chat.work-hub.example.",
   "1cfb37b6d2f91c9e": "Odwiązywanie…",
   "924e0352121dc0b3": "Odwiąż",
   "e544353b2d8a5979": "Otwieranie…",
-  "7a4db055ee56bc24": "Powiąż T3 Chat",
+  "2acc8f011d7fce4d": "Powiąż Work Hub",
   "047c980f665d118c": [
     "Premier · do ",
     {
@@ -12621,7 +12741,7 @@
     },
     " tuneli"
   ],
-  "4b8588ed7561704f": [
+  "5236b2ff657defc9": [
     "Pro · do ",
     {
       "i": 1,
@@ -12632,7 +12752,7 @@
     {
       "t": "a",
       "i": 2,
-      "c": "Ulepsz w T3 Chat"
+      "c": "Ulepsz w Work Hub"
     },
     " ",
     "do Premier za ",
@@ -12642,29 +12762,29 @@
     },
     "."
   ],
-  "b50f44cd6c5c9bfa": [
+  "443fad9841a5a509": [
     {
       "t": "a",
       "i": 1,
-      "c": "Ulepsz w T3 Chat"
+      "c": "Ulepsz w Work Hub"
     },
     " ",
     "po więcej tuneli"
   ],
-  "c62b030942233a2e": "Nie udało się wczytać powiązania T3 Chat",
-  "2b1386a3500f4e07": "Ten serwer T3 Connect nie obsługuje powiązania z T3 Chat.",
-  "ac298836b1483a1a": [
+  "45d5e56c8fed73af": "Nie udało się wczytać powiązania Work Hub",
+  "a7e4b2c7b1cb546a": "Ten serwer Work Hub Connect nie obsługuje powiązania z Work Hub.",
+  "4e1446b758f1f2d4": [
     "Potwierdź na",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "t3.chat"
+      "c": "chat.work-hub.example"
     },
     ", a potem wybierz Odśwież."
   ],
-  "cf09d31e268af127": "Ponów T3 Connect",
-  "6fa695d3a822bb9e": "Zaloguj się do T3 Connect",
+  "bbca543a0ffb4cb2": "Ponów Work Hub Connect",
+  "104ddb56bec09050": "Zaloguj się do Work Hub Connect",
   "e6c774f715d65012": "Data powiązania niedostępna",
   "94faa9bf76c95da8": ["Powiązano ", ["date"]],
   "d72c13c30407b66f": "Zarządzany tunel",
@@ -12673,7 +12793,7 @@
   "531e92cd18322177": "Wyrejestrowywanie…",
   "69ab232e17f6e4b2": "Wyrejestruj",
   "5edb5dd2581f34f0": "Serwer wyrejestrowany",
-  "e9942aa9c39c7e16": "Dostęp T3 Connect został cofnięty, a miejsce hosta jest teraz dostępne.",
+  "b29815b3afa7ccd6": "Dostęp Work Hub Connect został cofnięty, a miejsce hosta jest teraz dostępne.",
   "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
   "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
   "e8205a3b0f0edb04": "Środowiska zarejestrowane na Twoim koncie. Połączenia na tym urządzeniu zarządzane są w Ustawieniach.",
@@ -12687,25 +12807,25 @@
     },
     "” zostanie usunięte z tego konta."
   ],
-  "f5dfd8cd69fc27fd": "Dostęp T3 Connect zostanie cofnięty, każdy zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Lokalne połączenia na Twoich urządzeniach nie zostaną zmienione.",
-  "7364ee75aca1673d": "Ulepsz w T3 Chat",
-  "aba7671e39196e96": "Nie udało się wczytać środowisk T3 Connect",
+  "df16300694e81599": "Dostęp Work Hub Connect zostanie cofnięty, każdy zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Lokalne połączenia na Twoich urządzeniach nie zostaną zmienione.",
+  "ceb543fc4cb986da": "Ulepsz w Work Hub",
+  "a021c2b4c61eb856": "Nie udało się wczytać środowisk Work Hub Connect",
   "6e9c36110fff2893": "Wczytywanie środowisk…",
-  "9a436356fa2081b5": "Brak środowisk T3 Connect",
-  "a781423e2493c002": "Powiąż środowisko z jego lokalnych Ustawień, aby było dostępne przez T3 Connect.",
+  "a8975d4c7fc0ae94": "Brak środowisk Work Hub Connect",
+  "7df5a822333d2226": "Powiąż środowisko z jego lokalnych Ustawień, aby było dostępne przez Work Hub Connect.",
   "48beca36dbecf6fa": "Nie udało się rozpocząć powiązania",
-  "242daa80a976a113": "Nie udało się odwiązać T3 Chat",
-  "afae21a9147c094f": "Trasa T3 Connect dodana",
+  "f794a5d44a65a39e": "Nie udało się odwiązać Work Hub",
+  "e1c39de4628c5d06": "Trasa Work Hub Connect dodana",
   "3012aa4f77a3c1cb": "Środowisko dodane",
-  "156c6b6e6375a621": [
+  "15d58eaeb28a2e44": [
     ["environment"],
-    " przechodzi na T3 Connect, gdy jego pozostałe trasy są nieosiągalne."
+    " przechodzi na Work Hub Connect, gdy jego pozostałe trasy są nieosiągalne."
   ],
-  "a6a6f858f8f062a2": ["Łączenie z ", ["environment"], " przez T3 Connect."],
-  "a66adbf37d8ff53b": "Nie udało się połączyć środowiska T3 Connect.",
+  "22560a22721a9d6b": ["Łączenie z ", ["environment"], " przez Work Hub Connect."],
+  "9ff99ae29e4b7882": "Nie udało się połączyć środowiska Work Hub Connect.",
   "2b8428279389cdb2": "Nie udało się połączyć środowiska",
   "a96f5ab812199261": "Wygląda na to, że jesteś offline.",
-  "8085d385a04ac120": "Zapisano bez T3 Connect",
+  "f74ab10f4288a066": "Zapisano bez Work Hub Connect",
   "3f8d665962f5a2a4": "Nie dodano",
   "129078f5268de503": "Relay online",
   "05ef30f104d234b1": "Relay offline",
@@ -12720,24 +12840,24 @@
   "c246e33dafd359cc": "Dodaj",
   "6e9c8c936d00accd": "Prośba o autoryzację",
   "574d77de110f6229": "Ten link połączenia jest niekompletny",
-  "44a4ac4b96c80f53": "W tym linku brakuje prośby o autoryzację. Uruchom ponownie \\`t3 connect\\` w terminalu i otwórz świeżo wypisany adres URL.",
+  "1e85266830c247f1": "W tym linku brakuje prośby o autoryzację. Uruchom ponownie \\`work-hub connect\\` w terminalu i otwórz świeżo wypisany adres URL.",
   "07f8d431b51259fc": "Autoryzacja w przeglądarce",
   "4875506ed308b0d1": "Łączenie Twojego terminala",
-  "1bde34f41322fad2": "Przekierowanie, aby autoryzować T3 Connect dla Twojego CLI…",
-  "b46b0a7d4c171cdd": "Zaloguj się, aby kontynuować autoryzację T3 Connect dla Twojego CLI.",
+  "2e10a363a5a158d4": "Przekierowanie, aby autoryzować Work Hub Connect dla Twojego CLI…",
+  "59d7cc81496d8f6e": "Zaloguj się, aby kontynuować autoryzację Work Hub Connect dla Twojego CLI.",
   "b3a5fbbe45a4bf16": "Publikuj",
   "08f25beb431e8577": "Połącz urządzenia",
-  "b0ad338a0a19ec63": "T3 Connect włączone",
-  "550072068803281e": "To środowisko jest dostępne dla Twoich pozostałych urządzeń przez T3 Connect.",
+  "e8e78acd556f38ce": "Work Hub Connect włączone",
+  "f52b5644ac703ac0": "To środowisko jest dostępne dla Twoich pozostałych urządzeń przez Work Hub Connect.",
   "383fb443fa6bb964": "To środowisko publikuje aktywność agenta do Twoich klientów mobilnych.",
-  "0dfb79192e603a95": "Skonfiguruj T3 Connect",
+  "2a379e96b84b3730": "Skonfiguruj Work Hub Connect",
   "087be4f220cd9c0d": "Włączanie…",
   "f60a8d6d329437a6": "Publikuj to środowisko",
-  "f2b1b2f5a90c10f5": "Udostępnij to środowisko pozostałym urządzeniom przez T3 Connect.",
+  "5595c07f7259cc5f": "Udostępnij to środowisko pozostałym urządzeniom przez Work Hub Connect.",
   "33a5b339776a29de": "Publikuj aktywność agenta",
   "61b9f342dda10bd9": "Wysyłaj aktywność z tego środowiska do klientów mobilnych dla powiadomień push i Live Activities.",
   "597e777d938cc3f1": "Wymagaj zatwierdzenia nowych urządzeń",
-  "24cb12984b89efcc": "Urządzenia, które logują się na Twoje konto T3 Connect, czekają, aż ktoś już połączony tutaj je zatwierdzi.",
+  "08427ce89a6955bf": "Urządzenia, które logują się na Twoje konto Work Hub Connect, czekają, aż ktoś już połączony tutaj je zatwierdzi.",
   "830c0d59f168e295": "Połącz swoje urządzenia w siatkę. Opublikuj to środowisko i podłącz pozostałe, wszystko w jednym miejscu.",
   "caaf2ca5395728f5": "Nie pokazuj tego ponownie",
   "fb4516dffeebe159": "Gotowe",
@@ -12750,14 +12870,14 @@
   "cc1b93a186ef9ecd": "Walidowanie pliku wykonywalnego",
   "3d8d39f959fa89d0": "Aktywowanie instalacji",
   "3b60fb128c3c1e17": "Zainstalować klienta relay?",
-  "cf6558acffa20924": "T3 Code przygotowuje to środowisko do bezpiecznego dostępu przez T3 Connect.",
-  "c9916e8ceda11dc2": "T3 Code potrzebuje klienta relay, aby udostępnić to środowisko przez T3 Connect.",
+  "f462be2b78d57cdc": "Work Hub przygotowuje to środowisko do bezpiecznego dostępu przez Work Hub Connect.",
+  "64993ff4ca1e2449": "Work Hub potrzebuje klienta relay, aby udostępnić to środowisko przez Work Hub Connect.",
   "6ea64dac7a097177": [["step"], " z ", ["total"]],
   "8ad71d41ce8a808e": "Postęp instalacji klienta relay",
-  "2eadb8e0944eeee6": "Trzymaj T3 Code otwarte podczas instalacji klienta relay.",
+  "53e170c544d74b03": "Trzymaj Work Hub otwarte podczas instalacji klienta relay.",
   "0932e0330e2f409d": "Zarządzany klient relay",
-  "09e245b0d699fee4": [
-    "T3 Code pobierze i zainstaluje wersję",
+  "dd8104a970a56bfe": [
+    "Work Hub pobierze i zainstaluje wersję",
     " ",
     {
       "i": 1,
@@ -12766,27 +12886,27 @@
     " lokalnie."
   ],
   "f042fc0f38af7e57": "Pobierz i zainstaluj",
-  "07aba5247a9f1d38": [
-    "Powiąż T3 Chat Pro, aby mieć do ",
+  "44f012a847bb3394": [
+    "Powiąż Work Hub Pro, aby mieć do ",
     ["pro"],
     " tuneli, albo Premier, aby mieć do ",
     ["premier"],
     "."
   ],
-  "7904c3b668421c07": [
-    "Ulepsz do T3 Chat Pro, aby mieć do ",
+  "57ab97ea26fc9d5a": [
+    "Ulepsz do Work Hub Pro, aby mieć do ",
     ["pro"],
     " tuneli, albo do Premier, aby mieć do ",
     ["premier"],
     "."
   ],
-  "7fec460e56c58317": ["Ulepsz do T3 Chat Premier, aby mieć do ", ["premier"], " tuneli."],
+  "a162c129d418e96d": ["Ulepsz do Work Hub Premier, aby mieć do ", ["premier"], " tuneli."],
   "72ed38b42795f9db": [["used"], " z ", ["limit"], " tuneli w użyciu"],
-  "40dbbd6107c419b3": "Tunele T3 Connect w użyciu",
-  "be7772d0ebb06b2d": "Przejdź na Tailscale albo zdobądź więcej tuneli, powiązując swoją subskrypcję T3 Chat (przepraszamy!)",
-  "a774184c3c531c9b": "Przejdź na Tailscale albo zdobądź więcej tuneli, ulepszając swoją subskrypcję T3 Chat (przepraszamy!)",
+  "8d6e6818b8e744de": "Tunele Work Hub Connect w użyciu",
+  "fdc7abfbc6e72645": "Przejdź na Tailscale albo zdobądź więcej tuneli, powiązując swoją subskrypcję Work Hub (przepraszamy!)",
+  "bc7647090c79aefe": "Przejdź na Tailscale albo zdobądź więcej tuneli, ulepszając swoją subskrypcję Work Hub (przepraszamy!)",
   "a9a310f1ecb28055": "Przejdź na Tailscale albo wyrejestruj środowisko, z którego już nie korzystasz (przepraszamy!)",
-  "2e8204f5adb9ab51": "Powiąż T3 Chat",
+  "01d2639f997b89c1": "Powiąż Work Hub",
   "15d0b952ce2b6cf7": "Zarządzaj tunelami",
   "2851d4a61427a90d": "Skończyły Ci się tunele (kosztują nas pieniądze).",
   "923433741e1c10a2": "Połączono",
@@ -12809,7 +12929,7 @@
   "be40f211fbbc30c2": "Monit weryfikacji SSH nie powiódł się.",
   "525b4957642458df": "Ten monit weryfikacji SSH wygasł. Spróbuj połączyć się ponownie.",
   "f76ea65218a25f9f": "Wymagana weryfikacja SSH",
-  "cfbb06329c48922a": [
+  "55772b1bf144e27b": [
     "Wpisz hasło lub kod weryfikacyjny wymagany przez",
     " ",
     {
@@ -12820,7 +12940,7 @@
         "v": "v"
       }
     },
-    ". T3 Code przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. T3 Code nie zapisuje jej na dysk."
+    ". Work Hub przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. Work Hub nie zapisuje jej na dysk."
   ],
   "1c26f62937f27d39": "Klucze SSH mogą zastąpić hasło, ale Twój serwer może nadal wymagać kodu weryfikacyjnego.",
   "542ef10ed251b050": "Polecenie składania przekroczyło czas oczekiwania.",
@@ -13105,7 +13225,6 @@
   "6c987c36a20ce867": "Spróbuj ponownie.",
   "e274c08be3f8a92b": "Nie udało się wczytać pliku audio.",
   "54e576947cb7f528": "Nie udało się wczytać wideo.",
-  "cc9dd50b81f36873": "Nie udało się wczytać obrazu.",
   "516b62bc2668a2d5": "Załącznik",
   "2986641f41a54a69": "Wyłącz zawijanie wierszy",
   "cd5b9b44450869c0": "Włącz zawijanie wierszy",
@@ -13234,7 +13353,6 @@
   "9b06e8601b5b3727": "Skopiuj wzmiankę",
   "b0e67819483ba238": "Nie udało się skopiować wzmianki",
   "95acc5776c80a51d": "Otwórz czat dla tego projektu i spróbuj ponownie.",
-  "b5c3bd0f05b3cde3": "Czat nie jest teraz gotowy do przyjmowania danych wejściowych.",
   "da538f16f19de0d3": "Wczytywanie…",
   "4a60f865b23293c1": ["Szukaj plików ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Kliknij, aby ponowić próbę."],
@@ -13246,6 +13364,7 @@
   "6e121d73fc197357": "Zmień rozmiar eksploratora plików",
   "d4f11bddd5433567": "Hasło pliku",
   "51cbb1c3dc221ce0": "Odblokuj",
+  "d3712f31ab236465": "Ten plik jest niedostępny.",
   "7cf00bd57f039338": "Plik",
   "d78cfeb7477ba03b": "To połączenie nie może odczytać plików hosta.",
   "9fff0b93f46f5dc7": "Otwórz plik w przeglądarce podglądu",
@@ -13279,7 +13398,6 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "Zawartość pliku",
   "ae286e68c57057fb": "Nie udało się odczytać pliku",
   "ef170ae189520528": "Nie udało się wczytać podglądu pliku.",
   "bc03e11dd5872fd5": "Nie udało się wczytać obrazu obszaru roboczego.",
@@ -13369,7 +13487,6 @@
   ],
   "d999fe8cc29e31e4": "Tylko zapisane wyniki. Kod nigdy nie jest wykonywany.",
   "c0dcfa827c8c6fc1": "Ten notatnik jest pusty.",
-  "f1437ead1647b865": "Nie udało się wczytać pliku. Zamknij go i spróbuj ponownie.",
   "a58519defb2dad1b": "Podgląd tego dokumentu trwał zbyt długo. Otwórz go w innej aplikacji.",
   "5ae735fc2dd948da": "Nie udało się wczytać przeglądarki plików Office. Zamknij plik i spróbuj ponownie.",
   "59328be299fd24dc": [["error"], " Zapisz go lub otwórz w innej aplikacji."],
@@ -13445,6 +13562,7 @@
   "d97b3b273277772c": "Dopasuj obraz",
   "ad44ecf88755e999": "Rzeczywisty rozmiar obrazu",
   "e45372c7581bd054": ["Powiększenie ", ["name"]],
+  "cc9dd50b81f36873": "Nie udało się wczytać obrazu.",
   "7d1e0ed3a3316d2c": "Przeszukiwanie plików obszaru roboczego…",
   "a0badd802045c16c": "Indeksowanie plików obszaru roboczego…",
   "496930dfc50ced50": "Brak pasujących plików.",
@@ -13465,8 +13583,8 @@
   "18f26fa9b4f77e2a": "Nie udało się uzyskać dostępu do folderu obszaru roboczego.",
   "623482ca8f86ccef": "Nie udało się uzyskać dostępu do pliku lub go odczytać. Może on nie istnieć lub być niedostępny.",
   "ae5369a4ed8ad286": "Wczytywanie pliku",
-  "d3712f31ab236465": "Ten plik jest niedostępny.",
   "e94ce5cca0d498b3": "Wczytaj mimo to",
+  "f1437ead1647b865": "Nie udało się wczytać pliku. Zamknij go i spróbuj ponownie.",
   "ff043b6f11a3c75e": "Ten plik jest zbyt duży do podglądu.",
   "f4e1658ddcf4dca4": "Nie udało się wyświetlić podglądu tego pliku.",
   "cdf83c4264ef2b11": "Nie udało się przeanalizować tego pliku.",
@@ -13767,7 +13885,7 @@
   "e97ae06dbdd1bb66": "Dostęp",
   "11940688ec3a7047": "Połącz",
   "f5ccb1b5c018dcf4": "Najpierw połącz się ze środowiskiem.",
-  "035b7343f23df8b2": "T3 Connect nie jest dostępne w tej kompilacji.",
+  "fad600819a2c3af4": "Work Hub Connect nie jest dostępne w tej kompilacji.",
   "3086b6040d9dca6a": "Co może aplikacja?",
   "b3ef59c48894e675": ["Co może ", ["app"], "?"],
   "d3be0244005cb3ff": "Uruchamia polecenia i edytuje pliki bez pytania",
@@ -13777,24 +13895,24 @@
     "."
   ],
   "cf4ca2ac7999d102": ["To urządzenie nie może tego przyznać w ", ["environment"], "."],
-  "c93c25f45e6809ae": ["T3 Connect w ", ["environment"], " jest offline"],
-  "9a99e1e22d33fb41": ["Nie można sprawdzić T3 Connect w ", ["environment"]],
-  "e1c4765720caf75a": "Zaloguj się do T3 Connect",
+  "7018afce15ccb763": ["Work Hub Connect w ", ["environment"], " jest offline"],
+  "270bf68932556206": ["Nie można sprawdzić Work Hub Connect w ", ["environment"]],
+  "0f0eaf1cd5325dc0": "Zaloguj się do Work Hub Connect",
   "4f22714726648d59": [
     "Aplikacje takie jak Poke i Claude działają w chmurze. Potrzebują publicznego adresu, aby dotrzeć do ",
     ["environment"],
     "."
   ],
-  "411a35d2618dc960": [
-    "T3 Connect przydziela ",
+  "ee69cb588f6c48de": [
+    "Work Hub Connect przydziela ",
     ["environment"],
     " ten adres. Każda aplikacja nadal wymaga Twojej zgody."
   ],
   "0433d09e488ada99": ["Najpierw połącz się z ", ["environment"], "."],
-  "dfeb121b3d5b58c6": ["Zaktualizuj T3 Code w ", ["environment"]],
+  "f38b22842b093b15": ["Zaktualizuj Work Hub w ", ["environment"]],
   "77270e69fabec88c": ["To urządzenie wymaga uprawnienia Podgląd relay w ", ["environment"], "."],
   "a9698336bd4db2c3": ["Poprawka: ", ["fix"]],
-  "36416b5a3acb3ea3": ["Włącz T3 Connect dla ", ["environment"]],
+  "ed4b06bb1991c726": ["Włącz Work Hub Connect dla ", ["environment"]],
   "764176096fdf8d5b": [
     ["environment"],
     " otrzymuje publiczny adres https, bez konfiguracji routera."
@@ -13802,11 +13920,11 @@
   "8997cba2abc2b94f": "Mogą go używać tylko aplikacje, które zatwierdzisz. Możesz go wyłączyć w Ustawieniach.",
   "e0ba31a8b02bd1a8": "Włącz",
   "92fb7ae87f357ba8": "Zarządzaj tunelami",
-  "f035d15b725e7af5": "Gdy aplikacja otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem T3 Connect.",
-  "815797a8ec35954c": [
+  "b2a10d52ec02ad2e": "Gdy aplikacja otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem Work Hub Connect.",
+  "5f39646e3faf5b01": [
     "Gdy ",
     ["app"],
-    " otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem T3 Connect."
+    " otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem Work Hub Connect."
   ],
   "c9891dc3d7c338f5": "Adres URL",
   "1f2cb8dd96ddd135": "Wiadomość",
@@ -13827,10 +13945,10 @@
   "a25aa3b0fd78e5ae": ["Kopiuj ", ["label"]],
   "af036929f69c9eca": ["Powiązane: ", ["environments"]],
   "9ec433045537acfc": "Sprawdź ponownie",
-  "88f60e3d23ebcdd8": "Sprawdzanie T3 Connect…",
-  "5492129175e04f8d": "Konto T3 Connect wykorzystało już wszystkie tunele.",
-  "303d2bfe3f92dfd1": [
-    "Zrestartuj T3 Code w ",
+  "45103b60be429164": "Sprawdzanie Work Hub Connect…",
+  "dfa1d0d761a47561": "Konto Work Hub Connect wykorzystało już wszystkie tunele.",
+  "38f7f56d50f33a75": [
+    "Zrestartuj Work Hub w ",
     {
       "i": 1,
       "v": "v"
@@ -13879,7 +13997,7 @@
   "aad799ddb3be5d22": "Skopiowano adres URL",
   "066001599b487d19": ["Skopiuj wiadomość i otwórz ", ["app"]],
   "f4b1dbf0f214c2f8": "Skopiowano wiadomość",
-  "1049e069e412a33c": "Nie udało się połączyć z T3 Connect.",
+  "85f9c6e5ed58d0d6": "Nie udało się połączyć z Work Hub Connect.",
   "78a3e2dfa09aa9e0": "Te multimedia są niedostępne. Spróbuj ponownie otworzyć podgląd.",
   "8d312dd412580772": "Połącz się ponownie z tym środowiskiem i spróbuj ponownie.",
   "8a46b319e4725444": "Kopiowanie obrazów jest niedostępne. Użyj bezpiecznego połączenia przeglądarki lub zapisz obraz.",
@@ -13924,7 +14042,7 @@
   "4c55f95d7bf70897": "Nie udało się odczytać ustawień",
   "a88b5d1676f9a308": "Nadal trwa łączenie",
   "a57764994115b134": "Nie udało się wczytać zapisanych ustawień.",
-  "ea18b97c64846a15": "T3 Code nie mógł potwierdzić tego obszaru roboczego.",
+  "2233db849873e0b1": "Work Hub nie mógł potwierdzić tego obszaru roboczego.",
   "cc423ba542c74378": "Przeładuj",
   "d3552539c76d387a": "Osiągnięto limit skanowania. Niektóre projekty lub rozmowy mogą nie zostać uwzględnione.",
   "27e2c59b9e59f246": "To połączenie nie może importować projektów ani historii wątków.",
@@ -14017,9 +14135,9 @@
   ],
   "7f07dbeb56cf7789": ["Nie udało się ponownie sprawdzić projektów. ", ["error"]],
   "37594e7aadec2c39": "Telefon",
-  "a561dea696a57dbd": "Aplikacja T3 Code na iPhone'a i Androida",
-  "d555ef79e7e50037": "Sprawdź T3 Connect",
-  "13cf23e550bff7c3": "T3 Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
+  "003a9041770f9765": "Aplikacja Work Hub na iPhone'a i Androida",
+  "b0388a1fc207bb1d": "Sprawdź Work Hub Connect",
+  "5876e0f4771e5a41": "Work Hub Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
   "2a87380f9cfca8b4": "Zalogowano. Udostępnij ten komputer, aby aplikacja miała do niego dostęp.",
   "1f756cddcf5cbbd2": "Nie udało się zapisać konfiguracji Codex",
   "cbd74fb932556cd7": "Sprawdź polecenie, a następnie naciśnij Enter, aby je uruchomić.",
@@ -14092,7 +14210,7 @@
     ]
   ],
   "e91952ce5869d80c": "teraz",
-  "edf393ff951b533a": "Witamy w T3 Code",
+  "2dc03df26dc3319d": "Witamy w Work Hub",
   "85e54785ad23f0a9": [
     "Konfigurowanie",
     " ",
@@ -14108,8 +14226,8 @@
   ],
   "216ab7514aea1d61": "Rozpocznij bez agenta",
   "501ce2d99da8bfd1": "Aby rozpocząć, skonfiguruj jednego agenta.",
-  "b089e0792d542bed": [
-    "T3 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
+  "54c6b3a866a4faca": [
+    "Work Hub zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
     " ",
     {
       "t": "a",
@@ -14141,8 +14259,8 @@
   "41c978af6006ea19": "Więcej agentów w rejestrze ACP",
   "2e2db5059c528f47": "Przeglądaj",
   "53d6f3510e1d2505": "Zaimportuj swoje projekty",
-  "01c6bbc1f4d6794d": [
-    "T3 Code może odczytać historię sesji ",
+  "d435600f16a91d0a": [
+    "Work Hub może odczytać historię sesji ",
     {
       "i": 1,
       "v": "v"
@@ -14167,12 +14285,12 @@
     },
     " "
   ],
-  "0070a15f6b693068": "Korzystaj z T3 Code na telefonie",
+  "de5025f714ab03db": "Korzystaj z Work Hub na telefonie",
   "37c66042ce1906da": "Zeskanuj telefonem, aby pobrać aplikację.",
-  "1b4364ef89b07f35": "Nie udało się sprawdzić T3 Connect.",
+  "0ee35890bb888232": "Nie udało się sprawdzić Work Hub Connect.",
   "7b10d40dd15938e5": "Twój telefon ma dostęp do tego komputera. Zaloguj się do aplikacji tym samym kontem.",
-  "8330812e7b81f020": "T3 Connect jest włączone dla tego komputera. Zaloguj się do aplikacji tym samym kontem.",
-  "b625d6ba3be34a56": "Zaloguj się do T3 Connect tutaj, a następnie w aplikacji tym samym kontem.",
+  "2a77fcce2fc95b3e": "Work Hub Connect jest włączone dla tego komputera. Zaloguj się do aplikacji tym samym kontem.",
+  "250b1a1ac6dd5198": "Zaloguj się do Work Hub Connect tutaj, a następnie w aplikacji tym samym kontem.",
   "2eb756ce7da7d95d": "Gotowe",
   "fc05a3512bf05489": "Sprawdzanie…",
   "8ea6b18a95b11d41": [
@@ -14272,7 +14390,7 @@
   ],
   "ea8745cfdf25286d": "Wyczyść pliki cookie",
   "2f7b5572591cd41e": "Wyczyść pamięć podręczną",
-  "08f60905277199d4": "Podgląd jest dostępny tylko w aplikacji komputerowej T3 Code.",
+  "d738b039c0f94eea": "Podgląd jest dostępny tylko w aplikacji komputerowej Work Hub.",
   "4c3c081c81a78125": "Sparuj tego klienta ponownie z dostępem do podglądu, aby sterować podglądami przeglądarki.",
   "62b5ae473fdf126c": ["Usuń ", ["url"], " z historii"],
   "88520f583bd9918c": "Ukryj szczegóły",
@@ -14341,7 +14459,7 @@
   "b0a1af4e89b4e8f3": "Nie udało się przechwycić wybranego elementu",
   "41ac21fdaa637d6d": "Adnotacja została zachowana bez zrzutu ekranu.",
   "9549a160004549ab": "Strona się nie wczytała. Wybieranie jest niedostępne do czasu wyrenderowania strony",
-  "770d6036de8dbcb7": "Ta karta jest otwarta w aplikacji komputerowej T3 Code.",
+  "ce31ff15f67fcf0a": "Ta karta jest otwarta w aplikacji komputerowej Work Hub.",
   "f106196e1bc1a00a": "Nie udało się odpiąć podglądu",
   "0e3e43dd1a4b9723": "Pływający podgląd przeglądarki",
   "8e68e7854bab1b9f": "Zamknij odpięty podgląd",
@@ -14372,25 +14490,29 @@
   "38227f5b6b4c543f": "Otwórz ten prompt",
   "167cf684e9d85641": "Otwiera się jako wersja robocza. Nic nie zostanie uruchomione, dopóki nie naciśniesz Wyślij.",
   "7c0f0bd5e505a698": "Otwórz ten wątek",
-  "f66c1ed8d17e4dd5": "Otwiera się w T3 Code, jeśli jesteś połączony z komputerem, na którym działa.",
+  "aa22224c26a50e77": "Otwiera się w Work Hub, jeśli jesteś połączony z komputerem, na którym działa.",
   "cbc73ea0c2e9b6cb": "Otwiera jeden z Twoich wątków.",
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Repozytorium ", ["repository"]],
   "cd186c9e57ca07aa": ["Model ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "02714ffd23d21208": [
     [
       "count",
       "plural",
       {
-        "few": ["T3 Code usunęło ", ["count"], " ukryte znaki. Przeczytaj prompt przed wysłaniem."],
+        "few": [
+          "Work Hub usunęło ",
+          ["count"],
+          " ukryte znaki. Przeczytaj prompt przed wysłaniem."
+        ],
         "many": [
-          "T3 Code usunęło ",
+          "Work Hub usunęło ",
           ["count"],
           " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
         ],
-        "one": ["T3 Code usunęło ", ["count"], " ukryty znak. Przeczytaj prompt przed wysłaniem."],
+        "one": ["Work Hub usunęło ", ["count"], " ukryty znak. Przeczytaj prompt przed wysłaniem."],
         "other": [
-          "T3 Code usunęło ",
+          "Work Hub usunęło ",
           ["count"],
           " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
         ]
@@ -14401,7 +14523,7 @@
   "60abb7032bfcfda5": "Otwórz w aplikacji komputerowej",
   "74da45ffb53c3ab1": "Ten prompt zawierał ukryte znaki, może być złośliwy",
   "2053d7c11214c657": "Kontynuuj tutaj",
-  "5765f408ae142259": "Pobierz T3 Code",
+  "3237ca679a03c5c5": "Pobierz Work Hub",
   "d2e48075c05360e5": "Zapamiętaj mój wybór",
   "f3498c9e655a4498": [
     "Ten link prosi o ",
@@ -14416,7 +14538,7 @@
     " tutaj nie oferuje, więc użyto jego domyślnego modelu."
   ],
   "4b20f4873b1cf837": "Żaden z Twoich komputerów nie może teraz rozpocząć wątku bez projektu.",
-  "fb8af8e37b486a3b": "Ten komputer nie może klonować z linku. Zaktualizuj na nim T3 Code lub sklonuj repozytorium z palety poleceń.",
+  "6d46a076ae5f99cf": "Ten komputer nie może klonować z linku. Zaktualizuj na nim Work Hub lub sklonuj repozytorium z palety poleceń.",
   "d15324f768b3e25e": "Klonowanie rozpoczęło się, ale projekt się nie pojawił.",
   "59be9c259fa76f57": ["Klonowanie ", ["repository"]],
   "1fe57bd1a1dcff23": "Otwórz ten link ponownie po zakończeniu klonowania.",
@@ -16293,7 +16415,7 @@
   "a29603c0eaad2794": "Szukaj pull requestów albo label:bug",
   "15ee8bc75c1646fe": "Najpierw wybierz pull request",
   "73b5306b70c02abc": "Wczytywanie pull requestów…",
-  "7b70b87449bbc2ac": "Zaktualizuj swoje serwery T3 Code, aby przeglądać pull requesty.",
+  "14002ffedf70ba1f": "Zaktualizuj swoje serwery Work Hub, aby przeglądać pull requesty.",
   "afacf4f25b6a2a2a": [["error"], " Pokazuję ostatnio wczytane pull requesty."],
   "0dbb6316a2cd3f42": "Aktualizowanie pull requestów",
   "46980a32845968e2": "Wczytywanie kolejnych",
@@ -16726,7 +16848,7 @@
   "20f3cb39c1f669d7": "Nie udało się wyłączyć dostawcy ACP",
   "47d6ece51d3ebbb2": "Nie udało się wylogować z agenta ACP",
   "d625821545e3ae43": "Sesje natywne",
-  "d92270ccb20ba9fd": "Wznawiaj rozmowy agenta jako wątki T3.",
+  "becd84ac1d9c69ab": "Wznawiaj rozmowy agenta jako wątki Work Hub.",
   "e516960215bf709e": "Dodaj projekt przed importowaniem sesji.",
   "8b3cdd5bc557db66": "Wylogowywanie",
   "5271f62a8c9e39ef": "Wyloguj się",
@@ -16781,18 +16903,18 @@
   "5cfe84c84ebab779": ["Połącz z ", ["environment"]],
   "92d06a062c5b5236": "Dodaj środowisko",
   "57523972fdd8efe5": "Sparuj ten komputer ponownie przez inny adres, na przykład jego nazwę Tailscale. Dołączy do istniejących tras zamiast dodawać drugi komputer.",
-  "063bcb497a48e505": [
+  "0ac1e84e7930db4c": [
     "Utwórz kod parowania na ",
     ["environment"],
-    ", w jego Ustawienia → Udostępnianie i dostęp albo poleceniem `t3 auth pairing create`, i wprowadź go tutaj."
+    ", w jego Ustawienia → Udostępnianie i dostęp albo poleceniem `work-hub auth pairing create`, i wprowadź go tutaj."
   ],
   "b8202934a70c3f04": "Sparuj inne środowisko z tym klientem.",
   "6376c778fad07067": "Wprowadź host backendu i kod parowania.",
   "b9ef8b708adba03c": "Użyj lokalnej konfiguracji SSH, agenta i tuneli dla backendu.",
   "e147ee6a5a38e6cd": "Host",
   "5e11277c0af743da": "Wklej tutaj pełny adres URL parowania, aby wypełnić oba pola automatycznie.",
-  "4573320c3e8ab4b7": "Ten komputer jest na Twoim koncie T3 Connect. Użyj go jako trasy zapasowej.",
-  "7a790e431eace2aa": "Dodaj T3 Connect",
+  "d6082deecf64f6e4": "Ten komputer jest na Twoim koncie Work Hub Connect. Użyj go jako trasy zapasowej.",
+  "50ab9d2a98a117ed": "Dodaj Work Hub Connect",
   "5cb52026e1ff75f1": "Host SSH lub alias",
   "41f365a84e96f8ec": "Wczytywanie hostów…",
   "1c39480bc32ff60c": [
@@ -17102,8 +17224,8 @@
     ["browser"],
     " na potrzeby tego importu."
   ],
-  "77251d338cdf52b3": "Dostęp jest nadal wymagany. Zamknij i otwórz ponownie T3 Code, jeśli właśnie na to zezwoliłeś, a następnie ponów import.",
-  "21e392c4f60f319d": "Jeśli dostęp nie zaktualizuje się po zezwoleniu, zamknij i otwórz ponownie T3 Code, a następnie ponów import.",
+  "fbd627ce96b944ca": "Dostęp jest nadal wymagany. Zamknij i otwórz ponownie Work Hub, jeśli właśnie na to zezwoliłeś, a następnie ponów import.",
+  "dcc660bc821d2c62": "Jeśli dostęp nie zaktualizuje się po zezwoleniu, zamknij i otwórz ponownie Work Hub, a następnie ponów import.",
   "e4955b221bd7c8ed": "Osiągnięto limit profili. Wybierz istniejący profil, do którego chcesz zaimportować.",
   "85ad4f28189b521f": "Z",
   "d61bde17529b8cf1": "Do",
@@ -17202,21 +17324,21 @@
     " jest otwarta, więc jej pliki cookie nie mogą być jeszcze odczytane. Zamknij ją, a następnie kontynuuj."
   ],
   "33e46d95a6e43975": "Zamknąłem ją",
-  "9623c035979e93f8": [
-    "Pozwól T3 Code odczytać pliki cookie ",
+  "d253b61f6eac3289": [
+    "Pozwól Work Hub odczytać pliki cookie ",
     {
       "i": 1,
       "v": "v"
     },
     ""
   ],
-  "a3129436abe86cbd": [
+  "4b11a1103210f02d": [
     "Aby zaimportować pliki cookie z ",
     {
       "i": 1,
       "v": "v"
     },
-    ", T3 Code potrzebuje pełnego dostępu do dysku. Włącz go w ustawieniach systemowych, a potem wróć, aby dokończyć import. Możesz cofnąć dostęp po zakończeniu importu."
+    ", Work Hub potrzebuje pełnego dostępu do dysku. Włącz go w ustawieniach systemowych, a potem wróć, aby dokończyć import. Możesz cofnąć dostęp po zakończeniu importu."
   ],
   "defcbc970d66a405": [
     "Importuj z ",
@@ -17267,7 +17389,7 @@
   "23c1cb8450787fa4": "Przygotowywanie zmian…",
   "e5303c69b96c06dc": "Przejrzyj zmiany",
   "c2ab637b0bf64772": "Łączenie z Twoim pulpitem…",
-  "a0b6b4d806b5ec1a": "Uruchom ponownie T3 Code, aby dokończyć podłączanie skrótu.",
+  "38aea1538579e8c2": "Uruchom ponownie Work Hub, aby dokończyć podłączanie skrótu.",
   "85474a0da7454f91": "Użyj pliku ustawień skrótów Twojego pulpitu. Niestandardowy parametr --config albo NIRI_CONFIG może zmienić jego położenie.",
   "b62fb1454a000d47": "Użyj pliku ustawień skrótów Twojego pulpitu. W Omarchy użyj własnego pliku powiązań, nie jego domyślnych.",
   "1fea9b88e86bfcea": ["Kopia zapasowa: ", ["path"]],
@@ -17281,10 +17403,10 @@
   "256a718904049152": "Skrót",
   "8e69f303e7e62311": "Naciśnij swój skrót. Esc anuluje.",
   "8ab8ef3dc5c9ccbe": "Tylko te zmiany zostaną zapisane. Zachowamy kopię zapasową.",
-  "95e47bf4ef6fd9ca": "Pozwól T3 Code odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
+  "bfeebf2ccc19a88f": "Pozwól Work Hub odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
   "0f3ce8b38a3b806f": "Rozwiązywanie problemów",
   "b472a7b2482b54bf": "Plik ustawień",
-  "09015c1f17899798": "T3 Code odczytuje też wszystkie pliki dołączone przez ten plik.",
+  "8247610cf2879adb": "Work Hub odczytuje też wszystkie pliki dołączone przez ten plik.",
   "527020f2ae8b43af": [
     "Powiązane z ",
     {
@@ -17297,8 +17419,8 @@
   "e1fcc4b74faaae02": "Usuń skrót…",
   "efa55bbb1d3aa45e": "Przejrzyj zmiany",
   "3e02b74615e20d82": "Konfiguracja ręczna",
-  "5d5c589966c37d41": [
-    "Wyłącz przechwytywanie w T3 Code, aby to zatrzymać. Usuń skrót z ",
+  "8a5102b019cff8d9": [
+    "Wyłącz przechwytywanie w Work Hub, aby to zatrzymać. Usuń skrót z ",
     {
       "i": 1,
       "v": "v"
@@ -17314,7 +17436,7 @@
   "647aa17e2ff223b1": "Usuń połączenie",
   "182883a609f139c2": "Kontynuuj z ChatGPT",
   "6b9b6ebc5d641bc1": "Twój plan ChatGPT jest połączony",
-  "8eadb8b01f860f30": "Kwalifikujące się użycie w T3 Code korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
+  "fd88140e463cb2e8": "Kwalifikujące się użycie w Work Hub korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -17329,12 +17451,12 @@
   "e2965944edd98775": "Nie udało się zainstalować t3",
   "53d25c6a8148e181": "Nie udało się usunąć t3",
   "c5e4d388ae5d901d": "Nie udało się dodać t3 do PATH",
-  "c194e14b8355cfd1": [
+  "0833a8b6a62aa847": [
     "Inne t3 w ",
     ["path"],
-    " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji T3 Code."
+    " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji Work Hub."
   ],
-  "003d296d65c98d09": "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala.",
+  "45b9ca55879c25f8": "Uruchamiaj CLI Work Hub jako `work-hub` z dowolnego terminala.",
   "497204e7b2dfae2d": [
     "Zainstalowano w ",
     ["path"],
@@ -17355,7 +17477,7 @@
   "06d1d1d6663b2bf2": [
     "Zainstalowano w ",
     ["path"],
-    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."
+    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `work-hub`."
   ],
   "9fcba6ab75be131d": "Usuń",
   "5a7141d30e272792": "Zainstaluj",
@@ -17464,10 +17586,10 @@
   "73e395d4cb08ad28": "Instalowanie Codex.",
   "2d911c334e9f2a0d": "Sprawdzanie Codex.",
   "cbbe7293960a5d6f": ["Twój zainstalowany Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Zarządzany przez T3 Code · v", ["version"], "."],
+  "f704acbfa8011b01": ["Zarządzany przez Work Hub · v", ["version"], "."],
   "ce84e0c74d921247": "Używa zainstalowanego przez Ciebie Codex.",
-  "971ac9e4c3a1fbad": "Zarządzany przez T3 Code.",
-  "76b43259ce12e1d7": "T3 Code pobiera Codex i zarządza nim za Ciebie.",
+  "b307193c7f8ef85a": "Zarządzany przez Work Hub.",
+  "e74d4f143ab0b5f6": "Work Hub pobiera Codex i zarządza nim za Ciebie.",
   "66f98835467ce801": "Kończenie logowania...",
   "222f13f4adfb81ed": ["Kontynuuj jako ", ["email"], " na OpenAI."],
   "ba40572040ee5f0f": "Dokończ logowanie w przeglądarce.",
@@ -17487,7 +17609,7 @@
   "9556324c52e143d4": "Konfiguracja Codex",
   "564d9e9e3de4ea8d": "Nie udało się odczytać stanu konfiguracji Codex. Połącz ponownie i spróbuj jeszcze raz.",
   "9a12ec418f919ea5": "Ścieżka pliku binarnego",
-  "1e1898a41b16669f": "Wybrany przez T3 Code.",
+  "96af17501173e81a": "Wybrany przez Work Hub.",
   "5154ad8f04662671": "Ścieżka pliku binarnego Codex",
   "3dade534f028d632": "Nie udało się odczytać ścieżki środowiska uruchomieniowego",
   "9fe8ab688d5a67b8": "Ścieżka CODEX_HOME",
@@ -17513,15 +17635,15 @@
   "71adc93e24141120": "Sprawdzanie...",
   "adb02e7b08c65a4a": "Kontynuuj z ChatGPT",
   "ad6392ce4488c5dc": "Użyj istniejącego CLI",
-  "631ca7968ee42f73": "Jeśli logowanie nie wraca do T3 Code, wklej adres URL z końcowej strony localhost.",
+  "4ac9615fc815d043": "Jeśli logowanie nie wraca do Work Hub, wklej adres URL z końcowej strony localhost.",
   "90f46dbf8782cfde": "Połącz",
   "2c2103f711ffceb5": "Wypróbuj logowanie w przeglądarce",
   "f2400365e53495c3": "Inne sposoby połączenia",
-  "90ad13e5c4703e22": "Użyj T3 na komputerze do automatycznego powrotu",
+  "5b6e6fd19e7711de": "Użyj Work Hub na komputerze do automatycznego powrotu",
   "ee07cdc25d1562d0": "Zaktualizuj Codex",
   "c4e68ca143d1cb28": "Zmień konto",
   "d356add77d113720": "Rozłącz",
-  "a7c971fa72a5be93": "Urządzenia T3 Connect",
+  "09469607a8a69f31": "Urządzenia Work Hub Connect",
   "9cadf972da80c2d7": ["Unieważnić ", ["name"], "?"],
   "495adccdce09ec07": "Nie udało się unieważnić urządzenia",
   "485d8d60c22f0aaa": [
@@ -17552,7 +17674,7 @@
       "v": "v"
     }
   ],
-  "220872060b083701": "Żadne urządzenie nie połączyło się jeszcze przez T3 Connect.",
+  "d1fba817a3c29551": "Żadne urządzenie nie połączyło się jeszcze przez Work Hub Connect.",
   "4de11659532e840c": "Niepowodzenie",
   "1bd6cbce8aeaade3": "Nie sprawdzono",
   "7c40c7c6662797ee": "API schowka jest niedostępne podczas kopiowania diagnostyki połączenia.",
@@ -17660,7 +17782,7 @@
   "4b3ae2362abf9fda": "Backend WSL",
   "40054beb65cb31c5": "(domyślnie)",
   "d239ed7c6e542da6": "Tylko WSL",
-  "b9afdfa7a2a0bdc8": "Uruchamia tylko backend WSL. T3 Code uruchamia się ponownie po zmianie.",
+  "30c2914521a7c443": "Uruchamia tylko backend WSL. Work Hub uruchamia się ponownie po zmianie.",
   "ba3bf51fa2a6ae22": "Uruchamiaj tylko WSL",
   "6a8d63ab52d247dd": "Użyj Tailscale Serve, aby udostępnić ten backend przez adres URL HTTPS MagicDNS.",
   "98d6a6eacdf5ff2b": "Włącz Tailscale HTTPS",
@@ -17687,8 +17809,8 @@
   "a353886ba6693ab7": "Autoryzowani klienci",
   "320abbac2c297ca3": "Włączyć dostęp do sieci?",
   "e3f8e8aa11137a18": "Wyłączyć dostęp do sieci?",
-  "3b8f7de77090e308": "Pozwól swoim innym urządzeniom łączyć się z T3 Code przez sieć. Sparuj urządzenia, aby nadać im dostęp. T3 Code uruchomi się ponownie.",
-  "c54e82dfb776c756": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, takie jak T3 Connect czy Tailscale HTTPS, będą nadal działać. T3 Code uruchomi się ponownie.",
+  "6430064d4de1b3f0": "Pozwól swoim innym urządzeniom łączyć się z Work Hub przez sieć. Sparuj urządzenia, aby nadać im dostęp. Work Hub uruchomi się ponownie.",
+  "a7d8e9b587faae35": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, takie jak Work Hub Connect czy Tailscale HTTPS, będą nadal działać. Work Hub uruchomi się ponownie.",
   "cbe80eca0e698d0a": "Uruchom ponownie i włącz",
   "2628614d596fcd69": "Uruchom ponownie i wyłącz",
   "a2d5eb6f5a1d67ea": "Wyłączyć WSL i przełączyć z powrotem na Windows?",
@@ -17697,12 +17819,12 @@
   "25514bc3306419ab": "Uruchom backend WSL",
   "05274816cd0b8669": "Uruchamiać tylko backend WSL?",
   "c3e67c8230a47a12": "Włączyć ponownie backend Windows?",
-  "3cc29418bc44d000": "T3 Code uruchomi się ponownie na backendzie Windows. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji i będą znów dostępne po ponownym włączeniu WSL.",
-  "fe18ba9e7509e759": "Backend WSL zatrzyma się. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji, ale będą niedostępne w T3 Code do czasu ponownego włączenia WSL.",
-  "fbf7274fe7a1fbfe": "T3 Code uruchomi ponownie backend WSL na nowej dystrybucji. Sesje działające na obecnej dystrybucji zostaną przerwane.",
+  "359c41cccdeb9ebe": "Work Hub uruchomi się ponownie na backendzie Windows. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji i będą znów dostępne po ponownym włączeniu WSL.",
+  "587d790ad23d16f3": "Backend WSL zatrzyma się. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji, ale będą niedostępne w Work Hub do czasu ponownego włączenia WSL.",
+  "398045b67aa3a42b": "Work Hub uruchomi ponownie backend WSL na nowej dystrybucji. Sesje działające na obecnej dystrybucji zostaną przerwane.",
   "bf5ef5a44a36a059": "Uruchomić backend WSL obok Windows, czy zatrzymać backend Windows i używać tylko WSL? Możesz to później zmienić w Ustawieniach.",
-  "0255a98cce960cf6": "T3 Code uruchomi się ponownie i wystartuje tylko backend WSL. Twoje projekty po stronie Windows będą niedostępne, dopóki tego nie wyłączysz.",
-  "1014abcc6eb046f1": "T3 Code uruchomi się ponownie i przywróci backend Windows obok WSL.",
+  "329448fae5dd9932": "Work Hub uruchomi się ponownie i wystartuje tylko backend WSL. Twoje projekty po stronie Windows będą niedostępne, dopóki tego nie wyłączysz.",
+  "5ecb32ec6af7e273": "Work Hub uruchomi się ponownie i przywróci backend Windows obok WSL.",
   "033c5775e5fb5b00": "Używaj tylko WSL",
   "c920939b5c6dd8af": "Uruchom oba backendy",
   "81c78109f4ae0e38": "Przełącz na Windows",
@@ -17731,10 +17853,10 @@
   "5efa21c55ba2ac54": "To połączenie może tworzyć linki dostępu, ale nie może wyświetlać autoryzowanych klientów.",
   "40335d08877bc746": "Zastosowywanie…",
   "84fc63fcbcce915e": "Wyłączyć Tailscale HTTPS?",
-  "ffc4349140138783": "T3 Code uruchomi ponownie lokalny backend bez Tailscale Serve.",
+  "a82dfc311e0a731c": "Work Hub uruchomi ponownie lokalny backend bez Tailscale Serve.",
   "336b538d6e55ed78": "Ponowne uruchamianie…",
   "cd7ad8d91a063d09": "Skonfigurować Tailscale HTTPS?",
-  "fba4061567111460": "T3 Code uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
+  "bd847637c19062b0": "Work Hub uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Podaj port z zakresu od 1 do 65535.",
   "82af9c66caf2f40c": "Punkt końcowy HTTPS",
@@ -17766,10 +17888,10 @@
   "60edca873aeab5aa": "Te bazy danych wciąż zajmują przestrzeń zwolnioną przez czyszczenie historii. Uruchom polecenie na każdym komputerze, aby ją odzyskać. To uruchamia ponownie usługę w tle. Najpierw zamknij aplikację na komputerze, jeśli hostuje to środowisko.",
   "63e94f9165c2d8be": [["amount"], " w ", ["environment"]],
   "5e566004b35a229c": ["Odzyskiwanie ", ["amount"], " w ", ["environment"]],
-  "b1212aaa86cd9e37": ["T3 Code tam restartuje i wraca za około ", ["minutes"], " min."],
+  "4e349effbaec9479": ["Work Hub tam restartuje i wraca za około ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Nie udało się odzyskać przestrzeni w ", ["environment"]],
-  "ef19ce3a31623053": [
-    "Uruchamia T3 Code tam ponownie. Będzie offline przez około ",
+  "73b934d6d0761a93": [
+    "Uruchamia Work Hub tam ponownie. Będzie offline przez około ",
     ["minutes"],
     " min."
   ],
@@ -17789,8 +17911,8 @@
     },
     "?"
   ],
-  "40864ced7f2450e1": [
-    "T3 Code na ",
+  "aa1de9fea2336c87": [
+    "Work Hub na ",
     {
       "i": 1,
       "v": "v"
@@ -17907,7 +18029,7 @@
   "e2ac02a6e1c73828": ["Nie udało się wysłać ", ["signal"], "."],
   "ce6972cd8f367f64": ["Nie udało się wysłać ", ["signal"]],
   "ffdd21efa04271ce": "Proces już zakończył działanie",
-  "9dc8e988e685158a": "Ten proces nie jest procesem potomnym T3 Server. Mógł już zakończyć działanie.",
+  "64b22174c845c8d8": "Ten proces nie jest procesem potomnym Work Hub Server. Mógł już zakończyć działanie.",
   "ed33043f6024489c": "Połącz środowisko, aby zobaczyć diagnostykę.",
   "09dcfad3da6317c4": "Sprawdzanie dostępu do diagnostyki…",
   "3eb589386105b027": "Aktywne procesy",
@@ -17922,7 +18044,7 @@
   "d489f6ab9a0ef0cd": "Historia zasobów",
   "2f19f17367b3ab23": "Odśwież historię zasobów",
   "cb4cf9fd738f6d4d": "Czas CPU",
-  "4721d7f4ca1f7953": "Przybliżony aktywny czas CPU głównego procesu serwera T3 i jego procesów potomnych w wybranym oknie. Rośnie tylko wtedy, gdy próbkowane procesy używają CPU, a starsze próbki wychodzą wraz z przesuwaniem okna.",
+  "e8c134a208ff4652": "Przybliżony aktywny czas CPU głównego procesu serwera Work Hub i jego procesów potomnych w wybranym oknie. Rośnie tylko wtedy, gdy próbkowane procesy używają CPU, a starsze próbki wychodzą wraz z przesuwaniem okna.",
   "683c45c1912cd9de": "Próbki",
   "c3b9d0afcb711282": "Próbki procesów trzymane w pamięci przez serwer. Serwer zbiera próbki tylko podczas otwartej diagnostyki, a dane resetują się po ponownym uruchomieniu serwera.",
   "6fc1033f8bf7f4ed": "Interwał",
@@ -18150,9 +18272,9 @@
       }
     ]
   ],
-  "63227b6956602b1e": [
+  "19667a38de7351b2": [
     ["label"],
-    ", na Twoim koncie T3 Connect, niedodany do tej aplikacji. ",
+    ", na Twoim koncie Work Hub Connect, niedodany do tej aplikacji. ",
     ["status"]
   ],
   "386326d53cb75a3d": [["status"], ". Powiązania nieznane"],
@@ -18426,9 +18548,9 @@
   "82af8a0e0d14fc69": "Niestandardowy adres URL wyszukiwania",
   "31d7676b713825e4": "Użyj %s tam, gdzie mają trafić szukane hasła.",
   "a34a786b38317a5a": "Podaj adres http lub https zawierający %s. Do tego czasu wyszukiwania używają DuckDuckGo.",
-  "990d57f287b68a18": "Kliknięcie linku pull request otwiera go w T3 Code. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
-  "7db68e9926f245ec": "Resetuj otwieranie pull requestów w T3 Code do wartości domyślnej",
-  "90aa1603550454ad": "Otwieraj pull requesty w T3 Code",
+  "e6839206626124f5": "Kliknięcie linku pull request otwiera go w Work Hub. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
+  "78e0d53ab62e2755": "Resetuj otwieranie pull requestów w Work Hub do wartości domyślnej",
+  "813516dfd086a557": "Otwieraj pull requesty w Work Hub",
   "62017ef7b25bf4cd": "Ustawienia urządzenia niezapisane na wszystkich środowiskach",
   "1fa14cc049b3d8bc": ["Nie udało się zaktualizować ", ["environments"], "."],
   "b54d5742ca89d371": "Aktualizuj",
@@ -18649,7 +18771,7 @@
   "0d1271defa812dae": "Otwórz keybindings.json",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
-  "64b7e0256ef5677d": "T3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
+  "19e82d94bc6cfb31": "Work Hub nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
   "be1f3ea0fa490562": "Gdy oba warunki mogą wystąpić, wygrywa najnowszy pasujący skrót.",
   "bc73d7a0c9ccc021": "Popraw powyższe wyrażenie, aby dalej edytować wizualnie.",
   "7189314b73d9fe61": "Nieprzypisany",
@@ -18660,18 +18782,18 @@
   "30744965b7824336": "Wyłączone",
   "67b629d0f2dcabdb": "Kiedy o to poproszę",
   "7649181bd2173f19": "Automatyczne",
-  "a0027242afc82925": "Agenci nie wysyłają zespołowi T3 żadnych informacji zwrotnych.",
-  "a5660eb857f3a3e2": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o T3 Code i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
-  "f3bab99c3035d8e4": "Agenci zgłaszają też samodzielnie napotkane problemy z T3 Code, na przykład narzędzie T3, które zawiodło.",
+  "0c26d90e9b7d1293": "Agenci nie wysyłają zespołowi Work Hub żadnych informacji zwrotnych.",
+  "6a55c199a79ea2d1": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o Work Hub i wysyłają go zespołowi Work Hub, jeśli wyrazisz zgodę.",
+  "a5969cbc508b1445": "Agenci zgłaszają też samodzielnie napotkane problemy z Work Hub, na przykład narzędzie Work Hub, które zawiodło.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
-  "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do T3 Connect, aby korzystać z linków gości.",
+  "f3ae1c0ad4bae7b4": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do Work Hub Connect, aby korzystać z linków gości.",
   "8d64869059ad6f90": "Linki dla gości",
   "1c1929d5704758d3": "Powiązane środowiska",
-  "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
+  "005e2f583f5cc169": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym Work Hub tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "b43641ed4dc3539a": "Przepływy pracy",
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
@@ -18679,13 +18801,15 @@
   "bb45f1f3e73b1a88": "Mieszane",
   "1fdf38562bbcf86e": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze Claude lub Codex. Tab ją wpisuje. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Wymaga Codex 0.165+. Wątki Claude aktualizują się po restarcie.",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
+  "401c467809171107": "Agenci łączą się z serwerami HTTP MCP przez Work Hub, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
+  "889c35cc22f62748": "Brama MCP",
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
-  "852caba091be79ab": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
+  "03be1280fae21a14": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego Work Hub, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
   "c883c4e2a030429c": "Wybrane komputery używają różnych trybów informacji zwrotnej agentów.",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
-  "ec7623deed751c05": [
-    "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Wymaga T3 Connect: zaloguj się i powiąż ten komputer w",
+  "211007350c0474a6": [
+    "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Wymaga Work Hub Connect: zaloguj się i powiąż ten komputer w",
     " ",
     {
       "t": "Link",
@@ -18704,7 +18828,7 @@
     },
     ". Dopóki jest wyłączone, przez powiązanie nic nowego się nie uruchamia; działające zadania kończą się."
   ],
-  "ce6a3933a976ac7e": [
+  "890aff8b3d1f2c40": [
     "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
     " ",
     {
@@ -18720,7 +18844,7 @@
       "i": 2,
       "c": "Urządzenia"
     },
-    ". Wersja alfa, która może się zmienić lub zepsuć. T3 Code nigdy nie instaluje Simlock."
+    ". Wersja alfa, która może się zmienić lub zepsuć. Work Hub nigdy nie instaluje Simlock."
   ],
   "3836976622328d61": "Co agenci tutaj mogą robić tam",
   "b20c269e7ad96f42": "Agent nigdy nie uzyska tam więcej dostępu niż wynika z jego trybu tutaj. Poniżej pełnego dostępu może zmieniać tylko wątki rozpoczęte przez to powiązanie, a nie własne wątki, projekty ani ustawienia tamtego komputera.",
@@ -18818,7 +18942,7 @@
   "03860d65c4052ab5": "Sprawdzanie, które komputery są już powiązane…",
   "6ae265d3fb660da8": "Nie udało się wczytać powiązanych środowisk",
   "0b6c86f601844b68": "Brak powiązanych środowisk",
-  "d50466100b38d76a": "Powiąż inny komputer z uruchomionym T3 Code, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
+  "539902e7f6946006": "Powiąż inny komputer z uruchomionym Work Hub, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
   "193ef0f7d070bed2": [["via"], " nie udało się pobrać kodu parowania z ", ["target"]],
   "bd3cdefd7c725f7f": "Zamiast tego podaj jego adres i kod parowania z niego.",
   "0e731b3862330fb5": "Nie udało się powiązać środowiska",
@@ -18832,7 +18956,7 @@
     ["target"],
     " z pełnym dostępem, więc to on dostaje kod parowania. Brak kodu do wklejenia."
   ],
-  "d7417ba9f3a49bf5": "Tam w sekcji Udostępnianie i dostęp, albo t3 pair",
+  "2b68edba966e6f23": "Tam w sekcji Udostępnianie i dostęp, albo work-hub pair",
   "6cb06b0b48367329": ["Powiąż także ", ["target"], " z powrotem z ", ["source"]],
   "0af6c0790a164197": [
     "Agenci na ",
@@ -18849,8 +18973,8 @@
     " również się zakończy, jeśli odpowiada."
   ],
   "0c2beb684fd0c722": [["label"], " nie odpowiedział"],
-  "17acf807aa38a29a": [
-    "Odwołaj \"T3 Code · …\" w Udostępnianiu i dostępie ",
+  "d4bf120ae2a07efe": [
+    "Odwołaj \"Work Hub · …\" w Udostępnianiu i dostępie ",
     ["label"],
     "'s, aby tam też zakończyć sesję."
   ],
@@ -18870,15 +18994,69 @@
   "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
   "a49a651079f9664d": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
   "eee9cceb562f819c": "Nie udało się zmienić tego ustawienia.",
-  "d05c902c7595fac6": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać T3 Code tylko ze zdalnymi środowiskami.",
+  "7838816c80afa428": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać Work Hub tylko ze zdalnymi środowiskami.",
   "6dae9abc78e31699": "Wyłączono. Agenci uruchamiają się tylko w zdalnych środowiskach.",
   "c876a52d35e9bda6": "Środowisko lokalne",
   "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
   "b0923967c1b81c03": "Włączyć środowisko lokalne?",
-  "7df5338e0ff40aa1": "T3 Code uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian.",
-  "e23483a27292247a": "T3 Code uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
+  "1305fb4d5d684a8a": "Work Hub uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian.",
+  "9a4602917d50b969": "Work Hub uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
   "ad4c0dc7cb149010": "Uruchom ponownie i wyłącz",
   "6cf55bab5d92fa90": "Uruchom ponownie i włącz",
+  "46d479d1b152442f": ["Zapisano ", ["server"]],
+  "d4a54e392cc7b9aa": ["Dodano ", ["server"]],
+  "f59c4eab59b5c8dd": "Dodaj serwer MCP",
+  "d3262164682ff1f5": ["Edytuj ", ["server"]],
+  "1bff4d69ae373ad2": ["Dodaj ", ["server"], " do Work Hub"],
+  "6587aa0f14504056": "Jak Work Hub się z nim łączy",
+  "b9c4c7d3dfe7987e": "Rejestracja klienta",
+  "e97d4e7821636f8b": "Zapisano. Wpisz, aby zastąpić.",
+  "29dd981bf838aad1": "Tylko jeśli klient go ma",
+  "93c09dedbacc3393": ["Work Hub nie zachowuje tych ustawień: ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Nazwa nagłówka",
+  "1894118c5ac15892": "Nazwa zmiennej",
+  "3bcdb4aa83c99ebf": "Wartość",
+  "427ae6ae4b00ea39": ["Wartość nagłówka ", ["name"]],
+  "9d81377ebcc1ad8c": ["Wartość ", ["name"]],
+  "305dbd9eab931373": "Usuń nagłówek",
+  "a8f1086a51ee475d": "Usuń zmienną",
+  "414b4be52b8db879": "Każdy agent dostaje go od Work Hub. Własna konfiguracja agenta pozostaje bez zmian.",
+  "c6441dec648218e1": "Każdy agent w tym środowisku go dostaje.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Argumenty, jeden na wiersz",
+  "6447d18e36447191": "Nagłówki",
+  "9cdd790f59a62a8e": "Zmienne środowiskowe",
+  "c9ecf66bcd100d79": "Dodaj nagłówek",
+  "68a76cecbc1e0b6d": "Dodaj zmienną",
+  "51084dc8b78ed141": [
+    "Wpisz ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    ", aby odczytać wartość ze zmiennych środowiska zamiast zapisywać ją tutaj."
+  ],
+  "8bc4b2121710b2ea": "Rejestracja klienta",
+  "5f35cdb6701a255d": "Automatyczna",
+  "503855211a14e0ae": "Ręczna",
+  "fa3cb6c6c4099b8b": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają Work Hub zarejestrować własnego.",
+  "92839da5e711c0a8": "Work Hub sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
+  "43c1f0f9ff920a00": "ID klienta",
+  "c684ff9c409fc8c0": "Sekret klienta",
+  "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
+  "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
+  "27b44316eab62b46": "Dodaj serwer",
+  "9b42ec653dc38a62": "Work Hub ma już serwer o tej nazwie.",
+  "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",
+  "b8f689eb90bde889": "Wpisz polecenie, które uruchamia serwer.",
+  "5997d8db800cf069": "Wpisz URL serwera.",
+  "eed34bc76fe74838": "Wpisz URL http:// lub https://.",
+  "7c9b0b2119661b39": "Wpisz zarejestrowane ID klienta.",
+  "c2ac0eee8da337ef": "Nadaj nazwę bez spacji.",
+  "25a4a012dd886310": "Ta nazwa jest już używana powyżej.",
+  "00d8e3b4b0df9b81": "Wpisz wartość lub ją usuń.",
+  "5528dc2da8d80128": "Sekret",
   "cf6dd5eb5d624b4b": "Mikrofony, preferowane najpierw",
   "77ed3a8ee4c895f3": ["Przenieś ", ["name"], " wyżej"],
   "efea9381e4240de0": ["Przenieś ", ["name"], " niżej"],
@@ -18906,13 +19084,13 @@
   "9c44d877725e13a7": "Połącz się ze swoim serwerem z telefonu lub tabletu.",
   "a70037f5ab490816": ["Link ", ["store"]],
   "cdcdc54a444a3636": "Zeskanuj aparatem telefonu.",
-  "3f2d35c74165d3fb": [
+  "6fcdb3c7eb7e8a96": [
     "Nie zalecamy zarządzania wieloma kontami ",
     {
       "i": 1,
       "v": "v"
     },
-    " w aplikacji T3 Code.",
+    " w aplikacji Work Hub.",
     " ",
     {
       "t": "a",
@@ -18920,7 +19098,7 @@
       "c": "Więcej informacji"
     }
   ],
-  "b98758fde5f1896b": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy T3 Code jest otwarty.",
+  "937d590cd2026765": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy Work Hub jest otwarty.",
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "ef17f1556922239b": "Powiadomienia są niedostępne w tej przeglądarce. Sam dźwięk nadal jest dostępny.",
   "9ee6f063bf6f5ed6": "Zezwól na powiadomienia w ustawieniach przeglądarki lub systemu, a potem wybierz tę opcję ponownie. Sam dźwięk nadal jest dostępny.",
@@ -19265,7 +19443,6 @@
   "35ec87449559ba42": "Konfiguracja",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Modele",
-  "68a76cecbc1e0b6d": "Dodaj zmienną",
   "e141c49816ed7a1f": "Nadpisane dla tego projektu",
   "efdd729d1ffcfa07": [
     "Uwierzytelniono jako",
@@ -19376,7 +19553,7 @@
   "49c842ce00271970": "Ścieżka do pliku binarnego Kiro CLI.",
   "8c50f508a32ef536": "Ścieżka do pliku binarnego Muse Code na tym środowisku. Zaloguj się przez muse login na tym hoście.",
   "55c5e772a15a272b": "Ścieżka do pliku binarnego OpenCode.",
-  "a52641d13d0ce376": "Zostaw puste, aby T3 Code uruchamiało serwer w razie potrzeby.",
+  "5bee9c40261a2d74": "Zostaw puste, aby Work Hub uruchamiało serwer w razie potrzeby.",
   "85ed7d87f9d82e97": "Przechowywane osobno na hoście.",
   "05100e67460b0231": "Ścieżka do pliku binarnego agenta kodującego Pi.",
   "0cd1d572e8d4d0de": "Dodatkowe argumenty CLI przekazywane do pi --mode rpc przy starcie sesji.",
@@ -19424,7 +19601,7 @@
   "e466d65f3252de93": ["Nie udało się zaktualizować ", ["provider"]],
   "f3d22b20bb1626fd": "Nie udało się uruchomić polecenia aktualizacji dostawcy.",
   "bf8dc75bfb03ff52": "Nie udało się zaktualizować instancji dostawcy",
-  "1e152e52e1854268": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim T3 Code.",
+  "c5bf2babf093fcff": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim Work Hub.",
   "169deb753849aaea": ["Usunąć instancję dostawcy ", ["provider"], "?"],
   "c7cbf68c5346e288": "Nie udało się usunąć instancji dostawcy",
   "e2b388715f77b641": "Dostawca usunięty, ale zarządzane pliki pozostały",
@@ -19529,7 +19706,7 @@
   "400a0f9306c4cf67": "Renderer",
   "c087e1da0dc9378b": "Electron utility",
   "3cbac41eddac50a5": "Monitor",
-  "82d18b1120d49c38": "Proces T3",
+  "836eaabe6122cb31": "Proces Work Hub",
   "addc78bb457301d6": "Bajty pamięci masowej",
   "dbcb24b060cb8669": "Bajty logiczne",
   "002cdca641ce0cb6": "Wszystkie bajty we/wy",
@@ -19671,7 +19848,7 @@
   "cd6fd6913adfa373": "Liczba",
   "4d05417a58dd4fc2": "Nie zarejestrowano jeszcze żadnego instrumentowanego we/wy aplikacji.",
   "ca04162de1fbce83": "Odśwież migawkę telemetrii",
-  "2b067fba95e3312b": "Ślad systemu T3",
+  "5fc43d26708e52d3": "Ślad systemu Work Hub",
   "68adbf70a881158a": "Dynamiczne natywne liczniki dla serwera, dostawców, terminali, procesów aplikacji komputerowej i samego monitora.",
   "d8aa38c63052c605": "Ponów monitor",
   "1486685f8451aff4": "Stan hosta",
@@ -19688,8 +19865,8 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "Bajty logiczne według operacji",
-  "1f9cf5bf4b81c465": "Natywne liczniki wskazują, który proces odczytuje lub zapisuje. Te liczniki na poziomie aplikacji wskazują znane operacje T3, dzięki czemu skoki procesów można powiązać z konkretnymi ścieżkami trwałości i logowania.",
-  "e3349eb2353ee27c": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta T3 Connect może połączyć się ponownie samodzielnie.",
+  "1f99fec87e8f2bc9": "Natywne liczniki wskazują, który proces odczytuje lub zapisuje. Te liczniki na poziomie aplikacji wskazują znane operacje Work Hub, dzięki czemu skoki procesów można powiązać z konkretnymi ścieżkami trwałości i logowania.",
+  "5384e6d70fae2b27": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta Work Hub Connect może połączyć się ponownie samodzielnie.",
   "080160002915c666": "Wymagaj zatwierdzenia nowych urządzeń",
   "73dd0f86f5363431": "Urządzenie musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
   "7df42b68a7c35187": ["Ponowne łączenie: ", ["error"]],
@@ -19716,7 +19893,7 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["Serwer ", ["label"]],
+  "dfeb099de8ea0296": ["Serwer ", ["label"]],
   "7c16da895b8f6c2a": "Zaktualizuj",
   "b0c86b3130480d20": ["Wyłącz ", ["label"]],
   "84cc62623bcaa084": ["Włącz ", ["label"]],
@@ -19729,45 +19906,45 @@
     "Tunel połączony. Przekaż ten URL hostowanemu agentowi, np. ChatGPT: ",
     ["url"]
   ],
-  "eda6494582f84615": [
-    "T3 Connect jest teraz nieosiągalny, więc hostowany agent będzie mógł użyć tego URL, gdy tunel zostanie przywrócony: ",
+  "25dceb7927e6b169": [
+    "Work Hub Connect jest teraz nieosiągalny, więc hostowany agent będzie mógł użyć tego URL, gdy tunel zostanie przywrócony: ",
     ["url"]
   ],
   "1172f362d3063199": ["Przekaż ten URL hostowanemu agentowi, np. ChatGPT: ", ["url"]],
   "f43cde9caafdd870": ["Przekaż ten URL agentowi działającemu na tym komputerze: ", ["url"]],
   "b1c1013f48732aec": ["Przekaż ten URL agentowi, który ma dostęp do tego środowiska: ", ["url"]],
-  "b8f44a763ace96d3": "Włącz T3 Connect",
-  "fc5549cab6822df0": "Twoja sesja nie ma uprawnień do zarządzania dostępem T3 Connect.",
-  "9b086ada248a0cfa": "T3 Connect powiązane",
-  "74d6d38817869b6c": "Tunel T3 Connect wyłączony",
-  "7ef07a30b9120e57": "T3 Connect niepowiązane",
-  "9ce3c5d5f38998ec": "To środowisko jest dostępne przez T3 Connect.",
+  "f3ad3074502ad632": "Włącz Work Hub Connect",
+  "37595882f52353a3": "Twoja sesja nie ma uprawnień do zarządzania dostępem Work Hub Connect.",
+  "8112e2f183a9a87f": "Work Hub Connect powiązane",
+  "f88f52264b30bada": "Tunel Work Hub Connect wyłączony",
+  "8b73d14107cb14f2": "Work Hub Connect niepowiązane",
+  "9cebfb370956ff2a": "To środowisko jest dostępne przez Work Hub Connect.",
   "5fe066e3511629ad": "Zarządzany tunel został usunięty. Publikowanie aktywności agenta pozostaje włączone.",
-  "6268eb400821094a": "To środowisko nie jest już dostępne przez T3 Connect.",
+  "5c24aafdceec2b34": "To środowisko nie jest już dostępne przez Work Hub Connect.",
   "5039c51daa949346": "Aktywność agenta włączona",
   "bb7518996f4e5b4a": "Aktywność agenta wyłączona",
   "1dd3bbf9648270cd": "To środowisko przestanie publikować aktywność agenta.",
   "9e1e1979787e6e67": "Webhooki wstrzymywane w trybie offline",
   "2cab47bc07d1607d": "Webhooki już niewstrzymywane",
-  "f871334ad1caf132": "T3 Connect przechowuje żądania webhooków do 24 godzin, gdy to środowisko jest offline.",
+  "e6685a80f05a601b": "Work Hub Connect przechowuje żądania webhooków do 24 godzin, gdy to środowisko jest offline.",
   "286fdd2dd3d73246": "Żądania do środowiska offline kończą się teraz niepowodzeniem. Wszystko, co już wstrzymano, zostanie dostarczone.",
-  "edb54d5ea6d50d9e": "Zaloguj się, aby to środowisko było dostępne dla Twoich innych urządzeń przez T3 Connect.",
-  "4f96b56e5ee2e4dc": "To środowisko zostało usunięte z T3 Connect. Włącz je, aby powiązać ponownie.",
-  "ab9e1df2e5b6ad0b": "T3 Connect jest włączone, ale inne urządzenia nie mogą uzyskać dostępu do tego środowiska.",
-  "62af7bbbac72b205": "T3 Connect jest włączone. Dostępność nie została jeszcze sprawdzona.",
-  "fecead165d17a845": "T3 Connect jest poza synchronizacją. To środowisko jest powiązane tylko w celu publikowania aktywności agenta, więc inne urządzenia nie mogą się połączyć. Włącz T3 Connect, aby to naprawić.",
-  "96c9afd98d0a44c0": "To środowisko zostało usunięte z T3 Connect. Uruchom `t3 connect link` na hoście, aby powiązać je ponownie.",
-  "a34cfac991ecd766": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie T3 Code.",
+  "3fc804ca3002138e": "Zaloguj się, aby to środowisko było dostępne dla Twoich innych urządzeń przez Work Hub Connect.",
+  "edc8fa33ad3c3988": "To środowisko zostało usunięte z Work Hub Connect. Włącz je, aby powiązać ponownie.",
+  "e28af8bdcc4bad4b": "Work Hub Connect jest włączone, ale inne urządzenia nie mogą uzyskać dostępu do tego środowiska.",
+  "37ba069dfca6ff63": "Work Hub Connect jest włączone. Dostępność nie została jeszcze sprawdzona.",
+  "e9666fb371f45f7e": "Work Hub Connect jest poza synchronizacją. To środowisko jest powiązane tylko w celu publikowania aktywności agenta, więc inne urządzenia nie mogą się połączyć. Włącz Work Hub Connect, aby to naprawić.",
+  "2f230425084381e0": "To środowisko zostało usunięte z Work Hub Connect. Uruchom `work-hub connect link` na hoście, aby powiązać je ponownie.",
+  "3540ed756c605d0f": "Uruchom `work-hub connect link` na hoście, a następnie uruchom tam ponownie Work Hub.",
   "6e2e0ba1e1976ebf": "Zaloguj się, aby wysyłać aktywność do powiadomień mobilnych i Live Activities.",
-  "ca17332d83eb1bd3": "Wysyła aktywność do powiadomień mobilnych i Live Activities bez T3 Connect.",
+  "6d78e67d65ec48f2": "Wysyła aktywność do powiadomień mobilnych i Live Activities bez Work Hub Connect.",
   "d7034d415686736e": "Publikuj aktywność agenta do klientów mobilnych",
-  "27a7289166eacd48": "Przechowuj żądania webhooków do 24 godzin, gdy to środowisko jest offline, a następnie je dostarczaj. Wyłączone: T3 Connect tylko przekazuje żądania i nic nie przechowuje.",
+  "537617d61c47f7d8": "Przechowuj żądania webhooków do 24 godzin, gdy to środowisko jest offline, a następnie je dostarczaj. Wyłączone: Work Hub Connect tylko przekazuje żądania i nic nie przechowuje.",
   "5f669fd5872b89f4": "Wstrzymuj żądania webhooków, gdy to środowisko jest offline",
-  "3d1d92c9a884cd2a": "Wymagaj zatwierdzenia nowych urządzeń T3 Connect",
+  "6b7ca8950c195c7f": "Wymagaj zatwierdzenia nowych urządzeń Work Hub Connect",
   "3bcb3fc1a1c35db7": "Twoja sesja nie ma uprawnień do zarządzania dostępem.",
-  "02e1b594e2acb6ed": "T3 Connect",
+  "719d14ab307d10fd": "Work Hub Connect",
   "74e07ef595e2da40": "Aby edytować te ustawienia, sparuj to połączenie z uprawnieniami View relay i Manage relay.",
-  "381a8aa201ad37bb": "Kliknij „Dodaj środowisko”, aby sparować inne środowisko, albo połącz je z T3 Connect.",
+  "3146ffb72273237e": "Kliknij „Dodaj środowisko”, aby sparować inne środowisko, albo połącz je z Work Hub Connect.",
   "65bd4de1da736b95": "Kliknij „Dodaj środowisko”, aby sparować inne środowisko.",
   "a7f525695195f5b3": "Zmień nazwę…",
   "579a261154e2db62": "Skopiuj adres URL MCP",
@@ -19869,7 +20046,7 @@
   "4f24fa4f183c947d": "Nieprawidłowy interwał",
   "20ff7cde5d7004c3": "Podaj interwał wynoszący co najmniej minutę.",
   "5e234c337a1af33b": "Jednorazowo nie jest tutaj dostępne",
-  "5c0fceefa6b12b2c": "To środowisko uruchamia starszy T3 Code. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
+  "20aa91c9407162e2": "To środowisko uruchamia starszy Work Hub. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
   "99799e968e7056d2": "Ścieżka checkoutu jest wymagana",
   "cab08d42617e77cc": "Podaj ścieżkę checkoutu, w którym uruchamiać.",
   "e9cb2528597b7ea5": "Nie udało się zapisać zaplanowanego zadania",
@@ -20015,8 +20192,8 @@
   "64f4418aeb64d5dc": "Dodaj konto 1Password, a następnie wybierz je jako źródło zmiennej dostawcy.",
   "89f807b5e63060fe": "Przełącz widoczność konta",
   "c65abbd37077ac5b": ["Nieobsługiwany dostawca (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "Zaktualizuj T3 Code na ",
+  "853e121361acd458": [
+    "Zaktualizuj Work Hub na ",
     {
       "i": 1,
       "v": "v"
@@ -20358,9 +20535,9 @@
   ],
   "f21837892a7c1322": "Zobacz swoje agenty, zaimportuj projekty i skonfiguruj telefon.",
   "4caaafb5bd6e5556": "Informacje prawne",
-  "3f03f3e80b3c8c28": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera T3 Code.",
+  "dd387bf64e1d8890": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera Work Hub.",
   "839480a750be0623": ["Jak przetwarzamy Twoje dane. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez T3 Code.",
+  "6a894287ed3b6493": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez Work Hub.",
   "e39a57514be028e9": "Przegląd",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -20567,7 +20744,20 @@
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " z ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " włączonych"
+  ],
   "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
   "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
   "5493cf82a84deb83": ["Usunięto: ", ["item"], "."],
@@ -20711,7 +20901,7 @@
   "7c4ba57761477cff": "Nie udało się zezwolić na przechwytywanie tekstu aplikacji",
   "f39eb68f8fe1edc6": "Nie udało się sprawdzić tego skrótu.",
   "33de3826e1268c6a": "Naciśnij swój skrót. Esc anuluje.",
-  "fe5dae7423558ddf": ["T3 Code używa już tego dla \"", ["command"], "\"."],
+  "e22ea5786422268c": ["Work Hub używa już tego dla \"", ["command"], "\"."],
   "eb34ce091b425e55": "Sprawdzanie skrótu…",
   "8babdbdd84de9c84": "Gotowe do zapisania.",
   "3f6cbae9912730a2": "Wypróbuj skrót, np. Ctrl+Shift+2.",
@@ -20750,7 +20940,7 @@
   "2d192f49e02b8859": "Dostęp",
   "17c269657b2c23a1": "Skrót",
   "1815b62081d354ef": "Zainstaluj rozszerzenie",
-  "61012ca3fada17ac": "Rozszerzenie GNOME T3 Code pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
+  "593d77b04bd4c4e4": "Rozszerzenie GNOME Work Hub pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
   "08a52827eb121ee5": "Rozszerzenie zainstalowane",
   "82803d4b15897dd5": "Zapisz swoją pracę, a następnie wyloguj się i zaloguj ponownie. Twoja konfiguracja poczeka tutaj.",
   "7fa9827113b721e0": "Zaktualizuj rozszerzenie",
@@ -20758,13 +20948,13 @@
   "c0b46f14d6e28750": "Zezwalaj na rozszerzenia GNOME",
   "18d968335ebca0e2": "Otwórz GNOME Extensions i włącz rozszerzenia, a następnie sprawdź ponownie.",
   "9f3f07294dea7d56": "Włącz rozszerzenie",
-  "d68983a388835743": "Włącz T3 Code SnapShots, aby zacząć przechwytywać okna.",
+  "290d46f2cdcf54dd": "Włącz Work Hub SnapShots, aby zacząć przechwytywać okna.",
   "a89203266254bb69": "Przechwytywanie jest gotowe",
   "f9e09253d998c3a3": "Następnie wybierz swój skrót.",
   "76a265aaea458a65": "Automatyczne przechwytywanie jest niedostępne",
   "a34017c7bb90d72b": "Użyj opcji Zrób snapshot z palety poleceń, aby wybrać okno.",
   "9368ba432b822921": "Nie udało się skonfigurować rozszerzenia",
-  "b699ae86604091ff": "Sprawdź T3 Code SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
+  "d2e08101cc2631da": "Sprawdź Work Hub SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
   "b330a212b79494e3": "Spróbujmy ponownie",
   "b2ade4e31e35e148": "Nie udało się sprawdzić snapshotów. Spróbuj ponownie, aby kontynuować.",
   "40ad1b4baf743921": "Sprawdź dostęp przechwytywania",
@@ -20773,7 +20963,7 @@
   "0cc7fef8947a1735": "Spróbuj przeinstalować pomocnika przechwytywania, a następnie sprawdź ponownie.",
   "09b4a36d585552d2": "Zaktualizuj pomocnika przechwytywania",
   "b360e6afc4560223": "Zezwalaj na snapshoty",
-  "be40edef8eae1849": "Pomocnik przechwytywania T3 Code pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do T3 Code.",
+  "061b94dce5bf5b47": "Pomocnik przechwytywania Work Hub pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do Work Hub.",
   "1c17416799e52ded": "Wybieraj okno za każdym razem",
   "83c414f0c86928ae": "Twój pulpit nie obsługuje automatycznego przechwytywania. Zamiast tego będziesz wybierać okno do przechwycenia.",
   "f23678ed61f02362": "Twój pulpit może poprosić o uprawnienie przy pierwszym przechwyceniu.",
@@ -20804,7 +20994,7 @@
   "065d4e8c98bf7fd1": "Przeinstaluj pomocnika",
   "96f626130ea0ccc5": "Przechwytywanie wymaga uwagi. Wróć, aby sprawdzić dostęp.",
   "435b1ca4e061c17d": "Nie udało się ukończyć tego kroku. Spróbuj ponownie albo zajrzyj do sekcji Zaawansowane po pomoc.",
-  "cb2d986e3d65b30a": "Dołączone do T3 Code. Bez pobierania.",
+  "3ad22ac8d6cec4af": "Dołączone do Work Hub. Bez pobierania.",
   "e67452f247cc5272": "Wyłącz rozszerzenie",
   "199401965e68b97b": "Usuń pomocnika przechwytywania",
   "1da20f6040c60f86": [
@@ -21225,7 +21415,7 @@
   "4d6851557ad60082": "Niezacommitowane zmiany",
   "768b9a26068535b1": "Edytowane pliki śledzone",
   "80efb3b748eec039": [["counts"], " na każdym komputerze"],
-  "a075d846d0c9faef": "Folder, w którym tworzone są nowe worktree, na dowolnym dysku, np. D:\\worktrees lub ~/worktrees. Istniejące worktree zostają tam, gdzie są. Zostaw puste, aby użyć katalogu domowego T3.",
+  "640d8a7e634525dc": "Folder, w którym tworzone są nowe worktree, na dowolnym dysku, np. D:\\worktrees lub ~/worktrees. Istniejące worktree zostają tam, gdzie są. Zostaw puste, aby użyć katalogu domowego Work Hub.",
   "d8db23c37e3b4683": "Zresetuj lokalizację worktree do domyślnej",
   "06488e13efb35ebc": "Lokalizacja worktree",
   "95e2dbc011342486": ["Zmniejsz ", ["label"]],
@@ -21658,7 +21848,7 @@
   "2d5c2ae988aab0e2": "Ten plik motywu jest nieprawidłowy.",
   "e0dba26c06830eb7": "Wybierz pliki",
   "7a0519cb192a9918": "Czytanie…",
-  "d9faaa2e9a656592": "Upuść pliki .json T3 Code lub VS Code",
+  "88d7a3a7e98e7d35": "Upuść pliki .json Work Hub lub VS Code",
   "d9b33fc9ec6e71e5": "Dodaj motyw",
   "bd980445dcea2bc1": "albo zaimportuj plik",
   "00980f2deaad3a4c": "JSON motywu",
@@ -21798,21 +21988,48 @@
   "fa7d4ad3c25e571f": "Wybierz, co pokazuje karta szczegółów wątku. Na karcie kliknij prawym przyciskiem, aby otworzyć tę listę, albo przeciągnij element, aby go przenieść.",
   "924e03e2b25540c1": "Zresetuj szczegóły wątku do domyślnych",
   "6376ba05eace0f70": ["Szczegóły wątku: włączone ", ["enabled"], " z ", ["total"]],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " z ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " włączonych"
-  ],
   "101fae6e491fcc9e": "Dołączane do promptu przy nowych i ponownie generowanych tytułach wątków.",
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
+  "66029954dc3532cb": "Serwery MCP",
+  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
+  "7f29049c25857579": ["Wylogowano z ", ["server"]],
+  "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
+  "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
+  "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
+  "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
+  "4f9386d0bebc066a": ["Więcej dla ", ["server"]],
+  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
+  "ed16b7112186fcee": "Znalezione u Twoich agentów",
+  "ac0e43322ffe0fa7": "Pokaż serwery z",
+  "5e80b64c021c8115": ["Już w Work Hub. Z: ", ["agents"], "."],
+  "314890888f98c1a6": ["Używa SSE, którego Work Hub nie obsługuje. Z: ", ["agents"], "."],
+  "79f1be4f3baf28e9": ["Z: ", ["agents"], "."],
+  "d7bf7c4fdd617190": "Sprawdzanie serwerów MCP…",
+  "0b5843cf39b250c2": "Nie udało się sprawdzić serwerów MCP",
+  "91024f68f8908901": "Brak serwerów MCP",
+  "cdbde8a55afbeccc": "Dodaj tutaj albo spośród serwerów Twoich agentów poniżej.",
+  "ce3e67b64d87bb9c": "Wylogowywanie…",
+  "73b4e1aa517b2173": "Agenci przestają go dostawać od Work Hub, a Work Hub się z niego wylogowuje.",
+  "e97bbad3e8eb7470": "Agenci przestają go dostawać od Work Hub.",
+  "c0ea4f66d44ce009": "Wyłączony w ustawieniach. Work Hub nadal przechowuje logowanie.",
+  "3c68f10b11e4853c": "Wyłączony w ustawieniach.",
+  "17362e8085667426": "Działa na tym komputerze; agenci uruchamiają go sami.",
+  "f9f0465c4594dca2": "Nieszyfrowane HTTP do innego komputera; Work Hub nie wyśle tam logowania.",
+  "473f599abfbde3ca": "Zalogowano. Włącz Labs → Brama MCP, aby agenci mogli z niego korzystać.",
+  "541922f7002fad01": "Włącz Labs → Brama MCP, aby zalogować się tutaj.",
+  "d8961e5ce2ac71ac": "Zalogowano. Każdy agent łączy się z nim przez Work Hub.",
+  "b693502ec1a40dde": "Loguje się przez OAuth. Zaloguj się raz, a każdy agent będzie mógł z niego korzystać.",
+  "42c76af5160f47ba": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
+  "eda816c2b93ad4bc": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "881e38e7ede78c94": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "d5db20a6755e777b": "Serwery, które Twoi agenci wczytują z własnej konfiguracji. Dodaj jeden do Work Hub, a dostanie go każdy agent, z jednym logowaniem przechowywanym przez Work Hub. Własna konfiguracja agenta pozostaje bez zmian.",
+  "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
+  "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
+  "afa0931235ed3081": "Nie znaleziono serwerów MCP",
+  "4002187b09b9de57": "Żaden z Claude, Codex, Grok Build, Kiro, Antigravity ani fx nie wymienia serwera w swojej konfiguracji.",
+  "3a47c1420ef44a91": "Wszyscy agenci",
+  "d40a17571800e408": "Dodaj do Work Hub",
   "885c3f0f158e54e3": "Systemowy monospace",
   "fcb3d30a4941a9ff": "Zresetuj czcionkę interfejsu do domyślnej",
   "cd06083d34011f56": "Wszystko poza blokami kodu i terminalem.",
@@ -21855,7 +22072,7 @@
   ],
   "203b0c7de6b8a59b": ["Przełączyć na ", ["label"], "?"],
   "b12bea69716ccd10": "Aktualizacje tej aplikacji są tu wyłączone, więc przeinstaluj ją sam, aby przełączyć.",
-  "b5e89aa812a44aa8": "Jeśli T3 Code nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
+  "739b20f87788b199": "Jeśli Work Hub nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
   "af1ffbe630449b72": ["Przełącz na ", ["label"]],
   "3f2a49a89d19f97d": [
     "Przełącz na ",
@@ -22123,7 +22340,7 @@
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",
-  "c0e943a50a58a9bf": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w T3 Code.",
+  "5f13c5fa3dba4114": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w Work Hub.",
   "0e32cc7d63961210": "Nie znaleziono",
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": ["Brak uwierzytelnienia · ", ["method"]],
@@ -22202,6 +22419,7 @@
   "057b5e3a90013be0": "Diffy i pull requesty",
   "6cc80e231e32f6d3": "Skróty klawiszowe",
   "c1d65ff684515b18": "Zaplanowane zadania",
+  "6d094f19f872ffda": "Narzędzia",
   "d539069ef50b4453": "Kontrola wersji i zgłoszenia",
   "e3c934558953f8ae": "Udostępnianie i dostęp",
   "cb42df13dee0dc91": "Sekrety",
@@ -22263,11 +22481,12 @@
   "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
   "c5fe746ec731243f": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator mowa ogłaszaj czytaj na głos wiadomości aktywność kroki",
   "6a6e92b79568d715": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator tytuł okna tytuł karty alt tab pasek zadań status wątku kolejność praca zatwierdzenie",
-  "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
+  "c853c4db349e92b7": "beta udostępnianie gość zaproszenie link współpracownik oglądaj work-hub connect tunel",
   "5100b41c18d510a4": "beta link inna maszyna vps peer agenci praca tam deleguj",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
   "7e4e0b984dd8e00d": "beta tab autouzupełnianie przewiduj następną wiadomość claude codex tekst widmo",
+  "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack symulator emulator ios android pula dzierżawa brama",
   "53893f6abff70b43": "beta szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
@@ -22354,6 +22573,8 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
+  "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
+  "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
   "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",
@@ -22398,15 +22619,15 @@
   "8e35418e7d8df684": "zarządzany tunel chmura inne urządzenia zdalne tunele limit t3 chat",
   "cbd886a9eb4918dc": "URL MCP",
   "7d0153532b939385": "zewnętrzni agenci chatgpt claude codex hostowany bot oauth serwer adres kopiuj",
-  "837fdf5088c8882a": "t3 connect urządzenia zatwierdź odrzuć zaufanie cofnij kod parowania bezpieczeństwo konto",
+  "64dfa900be7ac536": "work-hub connect urządzenia zatwierdź odrzuć zaufanie cofnij kod parowania bezpieczeństwo konto",
   "8ff171e5aaff7018": "Przechowuj webhooki w trybie offline",
-  "60669bf712200346": "webhook automatyzacje offline kolejka skrzynka t3 connect",
+  "39740190751a7e74": "webhook automatyzacje offline kolejka skrzynka work-hub connect",
   "2871d7ead7da3488": "mobilne powiadomienia push aktywności na żywo chmura tunel",
   "918229b38ab2c831": "Tunel podglądu",
   "f3ad6fb1c4a347e5": "localhost loopback przekazywanie portów otwórz na tym urządzeniu karty przeglądarki strumień bezpieczeństwo",
   "c9830652a255727f": "połączenia serwer backend lokalny zdalny dostęp administracyjne uprawnienia zakres parowanie linki kod qr autoryzowani klienci sesje cofnij punkt końcowy",
   "7a08bf5ecf7df3eb": "link peer inna maszyna vps agenci praca tam przekazanie kod parowania",
-  "e20f0878193be8ee": "dodaj sparuj backend host kod ssh konfiguracja agent tunel zapisany t3 connect",
+  "93df85d935073540": "dodaj sparuj backend host kod ssh konfiguracja agent tunel zapisany work-hub connect",
   "4bfcc5874edbfbc4": "Równoważenie obciążenia",
   "71d313d6073a3f20": "automatyczne maszyna środowisko zasoby cpu pamięć pojemność preferencja waga współdzielone projekty",
   "27c0cd860622936f": "Udostępnianie pull requestów",
@@ -22498,7 +22719,7 @@
   "5d79960ab601b701": "Wybierz skrót",
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
-  "18600b36873c0a35": "Strona główna T3 Code",
+  "15aaad0caee2e055": "Strona główna Work Hub",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22518,7 +22739,7 @@
   "559c03ba240f117f": "Serwer tego komputera nie jest jeszcze połączony",
   "4f9941ad8ed5c541": "Spróbuj ponownie, kiedy się połączy.",
   "9a31dcf7a4717ebd": ["Nie udało się dodać „", ["name"], "”"],
-  "b77bc7ec08065beb": "T3 Code nie mógł odczytać ścieżki folderu.",
+  "e73a4ce0c14da8a9": "Work Hub nie mógł odczytać ścieżki folderu.",
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
@@ -22578,10 +22799,10 @@
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
   "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
-  "54088d2b7b56b87b": [
+  "3a539f91c60843ae": [
     "Zostało ",
     ["free"],
-    " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
+    " tam, gdzie Work Hub trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
   "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
   "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
@@ -22913,7 +23134,7 @@
   "3d9a2f6b9c114039": "Dostawcy",
   "f4baf8deafbb227d": "Pominięte",
   "f938bb483eb3d189": "uruchamia się ponownie jako ostatni",
-  "c7a96a282279387e": "zaktualizuj T3 Code na tym komputerze",
+  "4bfb8c9c8ffdb0ac": "zaktualizuj Work Hub na tym komputerze",
   "4a537961b4c9ed6d": "niepołączony",
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
   "034c3b83bc55849a": ["na kanale ", ["channel"]],
@@ -23196,8 +23417,8 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Nie wróciła po ", ["minutes"], " minutach"],
   "2d7f09fb99b5c4a9": "Aktualizacja nie została zastosowana",
-  "03deefc7f37055c1": [
-    "T3 Code jest nadal na ",
+  "f02574ce2cbd326b": [
+    "Work Hub jest nadal na ",
     ["current"],
     ". Zainstaluj ",
     ["version"],
@@ -23229,13 +23450,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", krok ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", krok ", ["number"]],
   "8d802467f2a7f93b": "Pokazać użycie agentów?",
-  "7722abfa18e471c0": "T3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
+  "cb814b5821be9208": "Work Hub odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "d0eb90f0a42166b7": "Nie zezwalaj",
   "c23c1f8ee3808edb": "Zezwól",
   "bdce0ad68690fdc1": "Odczytuje historię sesji oraz dane logowania, aby przypisać limity do Twojego konta i zapytać Anthropic o Twoje kredyty resetu.",
   "693a46777fff9c2c": "Odczytuje bazę danych użycia oraz klucz Go, aby zapytać OpenCode o Twoje limity Go.",
   "53e3445f40979e50": "Odczytuje historię konwersacji.",
-  "c28218a21b0c1bc4": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w T3 Code.",
+  "6af41237924ae9ec": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w Work Hub.",
   "dd05e52097323d6a": "Odczytuje historię sesji.",
   "7c9ec5cf59c9dbda": "Przed tempem: zużywanie szybciej niż mija okno",
   "5c8b7faca2aff2b3": "W tempie okna",
@@ -23954,7 +24175,7 @@
   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "11dd359b78813cb2": "Okruszek workflowów",
-  "6dee991a67aeabcf": "Środowisko",
+  "95456153b386a8f2": "Środowisko",
   "1cc2901cea59419c": "Sposób wyświetlania workflowów",
   "5a91caa9e89d9378": "Definicje",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",
@@ -24149,223 +24370,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
-  "889c35cc22f62748": "Brama MCP",
-  "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
-  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
-  "7f29049c25857579": ["Wylogowano z ", ["server"]],
-  "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
-  "d7bf7c4fdd617190": "Sprawdzanie serwerów MCP…",
-  "0b5843cf39b250c2": "Nie udało się sprawdzić serwerów MCP",
-  "91024f68f8908901": "Brak serwerów MCP",
-  "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "17362e8085667426": "Działa na tym komputerze; agenci uruchamiają go sami.",
-  "03e5beb5c9f04c32": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
-  "473f599abfbde3ca": "Zalogowano. Włącz Labs → Brama MCP, aby agenci mogli z niego korzystać.",
-  "541922f7002fad01": "Włącz Labs → Brama MCP, aby zalogować się tutaj.",
-  "6d094f19f872ffda": "Narzędzia",
-  "e9527838e38b52d1": "Wyłączony w ustawieniach. T3 Code nadal przechowuje logowanie.",
-  "3c68f10b11e4853c": "Wyłączony w ustawieniach.",
-  "46d479d1b152442f": ["Zapisano ", ["server"]],
-  "d4a54e392cc7b9aa": ["Dodano ", ["server"]],
-  "f59c4eab59b5c8dd": "Dodaj serwer MCP",
-  "d3262164682ff1f5": ["Edytuj ", ["server"]],
-  "66436082d2f0231b": ["Dodaj ", ["server"], " do T3 Code"],
-  "8c7e8e15a62e2dea": "Jak T3 Code się z nim łączy",
-  "a09e9567c6f08d66": ["T3 Code nie zachowuje tych ustawień: ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Nazwa nagłówka",
-  "1894118c5ac15892": "Nazwa zmiennej",
-  "e97d4e7821636f8b": "Zapisano. Wpisz, aby zastąpić.",
-  "3bcdb4aa83c99ebf": "Wartość",
-  "427ae6ae4b00ea39": ["Wartość nagłówka ", ["name"]],
-  "9d81377ebcc1ad8c": ["Wartość ", ["name"]],
-  "305dbd9eab931373": "Usuń nagłówek",
-  "a8f1086a51ee475d": "Usuń zmienną",
-  "6c0859dc1af3b156": "Każdy agent dostaje go od T3 Code. Własna konfiguracja agenta pozostaje bez zmian.",
-  "c6441dec648218e1": "Każdy agent w tym środowisku go dostaje.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Argumenty, jeden na wiersz",
-  "6447d18e36447191": "Nagłówki",
-  "9cdd790f59a62a8e": "Zmienne środowiskowe",
-  "c9ecf66bcd100d79": "Dodaj nagłówek",
-  "51084dc8b78ed141": [
-    "Wpisz ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    ", aby odczytać wartość ze zmiennych środowiska zamiast zapisywać ją tutaj."
-  ],
-  "27b44316eab62b46": "Dodaj serwer",
-  "47ad995f980033f7": "T3 Code ma już serwer o tej nazwie.",
-  "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",
-  "b8f689eb90bde889": "Wpisz polecenie, które uruchamia serwer.",
-  "5997d8db800cf069": "Wpisz URL serwera.",
-  "eed34bc76fe74838": "Wpisz URL http:// lub https://.",
-  "c2ac0eee8da337ef": "Nadaj nazwę bez spacji.",
-  "25a4a012dd886310": "Ta nazwa jest już używana powyżej.",
-  "00d8e3b4b0df9b81": "Wpisz wartość lub ją usuń.",
-  "5528dc2da8d80128": "Sekret",
-  "66029954dc3532cb": "Serwery MCP",
-  "ed16b7112186fcee": "Znalezione u Twoich agentów",
-  "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
-  "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
-  "4f9386d0bebc066a": ["Więcej dla ", ["server"]],
-  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
-  "7146ffd6532f52e0": ["Już w T3 Code. Z: ", ["agents"], "."],
-  "2df577e0378886e8": ["Używa SSE, którego T3 Code nie obsługuje. Z: ", ["agents"], "."],
-  "79f1be4f3baf28e9": ["Z: ", ["agents"], "."],
-  "cdbde8a55afbeccc": "Dodaj tutaj albo spośród serwerów Twoich agentów poniżej.",
-  "b8754f7527d78d38": "Agenci przestają go dostawać od T3 Code, a T3 Code się z niego wylogowuje.",
-  "e1c877654d08f0ac": "Agenci przestają go dostawać od T3 Code.",
-  "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
-  "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
-  "afa0931235ed3081": "Nie znaleziono serwerów MCP",
-  "4002187b09b9de57": "Żaden z Claude, Codex, Grok Build, Kiro, Antigravity ani fx nie wymienia serwera w swojej konfiguracji.",
-  "11d647aba8edc375": "Dodaj do T3 Code",
-  "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
-  "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
-  "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
-  "3813b5c58b2276b0": "Zalogowano. Każdy agent łączy się z nim przez T3 Code.",
-  "b693502ec1a40dde": "Loguje się przez OAuth. Zaloguj się raz, a każdy agent będzie mógł z niego korzystać.",
-  "42c76af5160f47ba": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
-  "eda816c2b93ad4bc": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
-  "881e38e7ede78c94": "Nie wymaga logowania. Każdy agent go dostaje.",
-  "29dd981bf838aad1": "Tylko jeśli klient go ma",
-  "43c1f0f9ff920a00": "ID klienta",
-  "c684ff9c409fc8c0": "Sekret klienta",
-  "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
-  "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
-  "7c9b0b2119661b39": "Wpisz zarejestrowane ID klienta.",
-  "b9c4c7d3dfe7987e": "Rejestracja klienta",
-  "8bc4b2121710b2ea": "Rejestracja klienta",
-  "5f35cdb6701a255d": "Automatyczna",
-  "503855211a14e0ae": "Ręczna",
-  "f119b08bc6441449": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają T3 Code zarejestrować własnego.",
-  "86e96d05466345ab": "T3 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
-  "ac0e43322ffe0fa7": "Pokaż serwery z",
-  "a50daba49bf3deeb": "Serwery, które Twoi agenci wczytują z własnej konfiguracji. Dodaj jeden do T3 Code, a dostanie go każdy agent, z jednym logowaniem przechowywanym przez T3 Code. Własna konfiguracja agenta pozostaje bez zmian.",
-  "3a47c1420ef44a91": "Wszyscy agenci",
-  "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
-  "f52e87345a345e4a": [["server"], " wymaga zalogowania w T3 Code"],
-  "8c543c73a3b7c3f5": "Usuń serwer MCP",
-  "97c5edf5963a188d": "Wyświetl serwery MCP",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sprawdzono serwery MCP ", ["count"], " raz"],
-        "few": ["Sprawdzono serwery MCP ", ["count"], " razy"],
-        "many": ["Sprawdzono serwery MCP ", ["count"], " razy"],
-        "other": ["Sprawdzono serwery MCP ", ["count"], " razy"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wyświetlono serwery MCP",
-        "declined": "Odrzucono wyświetlanie serwerów MCP",
-        "failed": "Nie udało się wyświetlić serwerów MCP",
-        "inProgress": "Wyświetlanie serwerów MCP",
-        "other": "Wyświetlanie serwerów MCP",
-        "stopped": "Zatrzymano wyświetlanie serwerów MCP"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Usunięto ", ["count"], " serwer MCP"],
-        "few": ["Usunięto ", ["count"], " serwery MCP"],
-        "many": ["Usunięto ", ["count"], " serwerów MCP"],
-        "other": ["Usunięto ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Skonfigurowano serwer MCP",
-        "declined": "Odrzucono konfigurowanie serwera MCP",
-        "failed": "Nie udało się skonfigurować serwera MCP",
-        "inProgress": "Konfigurowanie serwera MCP",
-        "other": "Konfigurowanie serwera MCP",
-        "stopped": "Zatrzymano konfigurowanie serwera MCP"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skonfigurowano ", ["count"], " serwer MCP"],
-        "few": ["Skonfigurowano ", ["count"], " serwery MCP"],
-        "many": ["Skonfigurowano ", ["count"], " serwerów MCP"],
-        "other": ["Skonfigurowano ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Usunięto serwer MCP",
-        "declined": "Odrzucono usuwanie serwera MCP",
-        "failed": "Nie udało się usunąć serwera MCP",
-        "inProgress": "Usuwanie serwera MCP",
-        "other": "Usuwanie serwera MCP",
-        "stopped": "Zatrzymano usuwanie serwera MCP"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano skonfigurować ", ["count"], " serwer MCP"],
-        "few": ["Próbowano skonfigurować ", ["count"], " serwery MCP"],
-        "many": ["Próbowano skonfigurować ", ["count"], " serwerów MCP"],
-        "other": ["Próbowano skonfigurować ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano usunąć ", ["count"], " serwer MCP"],
-        "few": ["Próbowano usunąć ", ["count"], " serwery MCP"],
-        "many": ["Próbowano usunąć ", ["count"], " serwerów MCP"],
-        "other": ["Próbowano usunąć ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano sprawdzić serwery MCP ", ["count"], " raz"],
-        "few": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
-        "many": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
-        "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
-      }
-    ]
-  ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

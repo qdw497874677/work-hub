@@ -48,7 +48,7 @@ const user = (login: string, fields: Record<string, unknown> = {}) => ({
 const row = (fields: Record<string, unknown>) => ({
   number: 1,
   title: "Add the pull requests page",
-  url: "https://github.com/pingdotgg/t3code/pull/1",
+  url: "https://github.com/qdw497874677/work-hub/pull/1",
   author: null,
   headRefName: "feat/page",
   baseRefName: "main",
@@ -355,7 +355,7 @@ describe("pull request detail decoding", () => {
           pullRequest: {
             number: 7,
             title: "Detail",
-            url: "https://github.com/pingdotgg/t3code/pull/7",
+            url: "https://github.com/qdw497874677/work-hub/pull/7",
             body: "Body",
             state: "OPEN",
             isDraft: false,

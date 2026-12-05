@@ -1,7 +1,7 @@
 name: Mobile Nitro CD
 
 # On pushes to main that affect apps/mobile-nitro, uploads the Nitro UI iOS app
-# (com.t3tools.nitrotrial) to TestFlight and builds the Android release APK as a
+# (com.workhub.nitrotrial) to TestFlight and builds the Android release APK as a
 # workflow artifact. A manual dispatch builds either platform or both. A push
 # that leaves the iOS app's native inputs and JavaScript bundle as the last
 # upload had them uploads nothing.
@@ -160,7 +160,7 @@ jobs:
       - name: Compute next TestFlight build number
         id: build_number
         env:
-          ASC_BUNDLE_ID: com.t3tools.nitrotrial
+          ASC_BUNDLE_ID: com.workhub.nitrotrial
           PBXPROJ_PATH: apps/mobile-nitro/ios/ReactNitro.xcodeproj/project.pbxproj
           BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
           APPLE_API_KEY_PATH: ${{ env.NITRO_ASC_KEY_PATH }}
@@ -295,7 +295,7 @@ jobs:
 
           {
             echo "### Nitro iOS TestFlight upload"
-            echo "- Bundle ID: \`com.t3tools.nitrotrial\`"
+            echo "- Bundle ID: \`com.workhub.nitrotrial\`"
             echo "- Build number: \`$NEXT_BUILD\`"
             echo "- Commit: \`$GITHUB_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"

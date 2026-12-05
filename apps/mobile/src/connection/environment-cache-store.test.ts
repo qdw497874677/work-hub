@@ -504,7 +504,7 @@ describe("mobile SQLite environment cache store", () => {
         host: "github.com",
         repository: "pingdotgg/t3code",
         number: 42,
-        url: "https://github.com/pingdotgg/t3code/pull/42",
+        url: "https://github.com/qdw497874677/work-hub/pull/42",
         source: "agent",
         linkedAt: "2026-07-29T12:00:00.000Z",
         snapshot: null,

@@ -370,7 +370,7 @@ describe("ManagedTunnelLimits", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("raises the cap to the linked T3 Chat plan's limit", () =>
+  it.effect("raises the cap to the linked Work Hub plan's limit", () =>
     Effect.gen(function* () {
       for (const [plan, limit] of [
         ["pro", 10],

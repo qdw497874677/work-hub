@@ -27,7 +27,7 @@ export class T3ChatNotConfigured extends Schema.TaggedError<T3ChatNotConfigured>
   {},
 ) {
   override get message(): string {
-    return "T3 Chat linking is not configured on this relay";
+    return "Work Hub linking is not configured on this relay";
   }
 }
 
@@ -48,13 +48,13 @@ export class T3ChatRequestFailed extends Schema.TaggedError<T3ChatRequestFailed>
   },
 ) {
   override get message(): string {
-    return `T3 Chat '${this.operation}' request failed`;
+    return `Work Hub '${this.operation}' request failed`;
   }
 }
 
 /**
- * Bridge to T3 Chat. T3 Chat owns the account link; the relay
- * signs link requests and asks T3 Chat for the linked account's plan.
+ * Bridge to Work Hub. Work Hub owns the account link; the relay
+ * signs link requests and asks Work Hub for the linked account's plan.
  */
 export class T3ChatAccounts extends Context.Service<
   T3ChatAccounts,
@@ -72,7 +72,7 @@ export class T3ChatAccounts extends Context.Service<
   }
 >()("t3code-relay/t3chat/T3ChatAccounts") {}
 
-/** Token format shared with T3 Chat: `<base64url JSON payload>.<base64url HMAC-SHA256>`. */
+/** Token format shared with Work Hub: `<base64url JSON payload>.<base64url HMAC-SHA256>`. */
 export const signLinkToken = (
   secret: string,
   payload: { readonly sub: string; readonly email: string; readonly exp: number },

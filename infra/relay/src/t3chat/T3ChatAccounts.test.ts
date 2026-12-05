@@ -73,14 +73,14 @@ const provide = (
   );
 
 describe("T3ChatAccounts", () => {
-  it.effect("signs link tokens in the format T3 Chat verifies", () =>
+  it.effect("signs link tokens in the format Work Hub verifies", () =>
     Effect.gen(function* () {
       const accounts = yield* T3ChatAccounts.T3ChatAccounts;
       const url = new URL(yield* accounts.createLinkUrl({ userId: "user_1" }));
       expect(`${url.origin}${url.pathname}`).toBe("https://chat.example.test/link/t3code");
 
       const [payload = "", signature = ""] = (url.searchParams.get("token") ?? "").split(".");
-      // Verify with Web Crypto, as T3 Chat does, rather than the signing library.
+      // Verify with Web Crypto, as Work Hub does, rather than the signing library.
       const verified = yield* Effect.promise(async () => {
         const encoder = new TextEncoder();
         const key = await crypto.subtle.importKey(
@@ -107,12 +107,14 @@ describe("T3ChatAccounts", () => {
     }).pipe(provide(fakeT3Chat({}).client)),
   );
 
-  it.effect("asks T3 Chat for the link with the shared secret", () => {
-    const t3Chat = fakeT3Chat({ link: { email: "theo@t3.chat", plan: "premier", linkedAt: 1 } });
+  it.effect("asks Work Hub for the link with the shared secret", () => {
+    const t3Chat = fakeT3Chat({
+      link: { email: "theo@chat.work-hub.example", plan: "premier", linkedAt: 1 },
+    });
     return Effect.gen(function* () {
       const accounts = yield* T3ChatAccounts.T3ChatAccounts;
       const link = yield* accounts.getLink({ userId: "user_1" });
-      expect(link).toEqual({ email: "theo@t3.chat", plan: "premier" });
+      expect(link).toEqual({ email: "theo@chat.work-hub.example", plan: "premier" });
       expect(t3Chat.requests).toEqual([
         {
           url: "https://chat.example.test/api/t3code/link",

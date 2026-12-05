@@ -26,9 +26,9 @@ import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
 
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
-  registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
-  unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
-  unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }}.`,
+  registered: msg`It stays on your ${{ connect: "Work Hub Connect" }} account and keeps its host space. Deregister it under ${{ account: "Work Hub Account" }} → ${{ connect: "Work Hub Connect" }} to free it.`,
+  unregistered: msg`It's no longer on your ${{ connect: "Work Hub Connect" }} account.`,
+  unknown: msg`This doesn't change your ${{ connect: "Work Hub Connect" }} account. To deregister it there, use ${{ account: "Work Hub Account" }} → ${{ connect: "Work Hub Connect" }}.`,
 };
 
 const connectionPairingUrlAtom = Atom.make("").pipe(
@@ -196,7 +196,7 @@ export function useRemoteConnections() {
         environmentId,
       );
       const openAccount = {
-        text: m(msg`Open ${{ account: "T3 Account" }}`),
+        text: m(msg`Open ${{ account: "Work Hub Account" }}`),
         onPress: () => navigation.navigate("SettingsAuth"),
       };
       const cancel = { text: m(msg("Cancel")), style: "cancel" } as const;

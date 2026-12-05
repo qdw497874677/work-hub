@@ -121,7 +121,7 @@ describe("linkCreatedPullRequest", () => {
         result: prResult({
           status: "created",
           number: 42,
-          url: "https://github.com/t3tools/t3code/pull/42",
+          url: "https://github.com/qdw497874677/work-hub/pull/42",
         }),
         cwd: "/work/project",
         commandId,
@@ -145,7 +145,7 @@ describe("linkCreatedPullRequest", () => {
           host: "github.com",
           repository: "t3tools/t3code",
           number: 42,
-          url: "https://github.com/t3tools/t3code/pull/42",
+          url: "https://github.com/qdw497874677/work-hub/pull/42",
           source: "created",
         },
       ]);

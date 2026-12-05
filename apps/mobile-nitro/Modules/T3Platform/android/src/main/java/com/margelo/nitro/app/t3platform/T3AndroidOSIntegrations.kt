@@ -25,9 +25,9 @@ import java.util.concurrent.Executors
 internal object T3AndroidWidgetStore {
   const val PREFS_NAME = "t3-widgets"
   const val EXPIRY_PREFS_NAME = "t3-widget-expiry"
-  const val ACTION_EXPIRE_PREFIX = "com.t3tools.nitrotrial.WIDGET_EXPIRE."
-  const val EXTRA_KIND = "com.t3tools.nitrotrial.WIDGET_KIND"
-  const val EXTRA_DEADLINES = "com.t3tools.nitrotrial.WIDGET_DEADLINES"
+  const val ACTION_EXPIRE_PREFIX = "com.workhub.nitrotrial.WIDGET_EXPIRE."
+  const val EXTRA_KIND = "com.workhub.nitrotrial.WIDGET_KIND"
+  const val EXTRA_DEADLINES = "com.workhub.nitrotrial.WIDGET_DEADLINES"
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "t3-widget-sync").apply { isDaemon = true }
@@ -321,7 +321,7 @@ internal object T3AndroidIncomingShareStore {
 }
 
 internal object T3AndroidAppShortcutsStore {
-  const val EXTRA_SHORTCUT_HREF = "com.t3tools.nitrotrial.SHORTCUT_HREF"
+  const val EXTRA_SHORTCUT_HREF = "com.workhub.nitrotrial.SHORTCUT_HREF"
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "t3-shortcuts").apply { isDaemon = true }
@@ -377,8 +377,8 @@ internal object T3AndroidAppShortcutsStore {
         }
         val iconResId = appContext.resources.getIdentifier(iconResName, "drawable", appContext.packageName)
         val builder = ShortcutInfoCompat.Builder(appContext, item.id)
-          .setShortLabel(item.title.take(25).ifBlank { "T3 Code" })
-          .setLongLabel(item.title.take(60).ifBlank { "T3 Code" })
+          .setShortLabel(item.title.take(25).ifBlank { "Work Hub" })
+          .setLongLabel(item.title.take(60).ifBlank { "Work Hub" })
           .setIntent(launchIntent)
         if (iconResId != 0) {
           builder.setIcon(IconCompat.createWithResource(appContext, iconResId))

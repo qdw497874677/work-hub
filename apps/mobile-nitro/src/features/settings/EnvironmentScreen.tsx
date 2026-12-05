@@ -18,7 +18,7 @@ import { Note, SettingsPage } from "./controls.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
+/** apps/mobile's environment detail page: connection, routes, Work Hub updates and providers. */
 export function EnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();

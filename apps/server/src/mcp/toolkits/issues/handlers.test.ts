@@ -61,7 +61,7 @@ const project: OrchestrationProjectShell = {
   defaultModelSelection: null,
   scripts: [],
   repositoryIdentity: {
-    canonicalKey: "github.com/t3tools/t3code",
+    canonicalKey: "github.com/qdw497874677/work-hub",
     locator: {
       source: "git-remote",
       remoteName: "origin",

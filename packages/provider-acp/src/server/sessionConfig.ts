@@ -21,7 +21,7 @@ const boundedOpaqueValue = (value: string, maximumLength: number): string | unde
 
 // Longer than MAX_TEXT_LENGTH, so no advertised value is ever offered under this ID.
 export const ACP_LITERAL_EMPTY_OPTION_VALUE = `${ACP_EMPTY_OPTION_VALUE}/`.padEnd(257, "_");
-/** The T3 choice ID for an ACP select value, or undefined when T3 cannot offer it. */
+/** The Work Hub choice ID for an ACP select value, or undefined when Work Hub cannot offer it. */
 export const acpChoiceId = (value: string): string | undefined =>
   value === ""
     ? ACP_EMPTY_OPTION_VALUE
@@ -74,7 +74,7 @@ export function acpProviderOptionDescriptors(input: {
   let hasModeCategory = false;
 
   for (const option of input.configOptions ?? []) {
-    // Model and collaboration_mode choices use T3 model and interaction controls.
+    // Model and collaboration_mode choices use Work Hub model and interaction controls.
     if (option.category === "model" || option.category === "collaboration_mode") {
       continue;
     }

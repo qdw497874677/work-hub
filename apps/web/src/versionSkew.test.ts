@@ -5,7 +5,7 @@ vi.mock("./branding", () => branding);
 import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
 
 const MISMATCH_HINT =
-  "Version mismatch. Try syncing the client and server to the same T3 Code version.";
+  "Version mismatch. Try syncing the client and server to the same Work Hub version.";
 
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
@@ -19,9 +19,9 @@ describe("versionSkew", () => {
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",
         launcher: "t3",
-        baseDir: "/home/u/.t3",
+        baseDir: "/home/u/.work-hub",
       }),
-    ).toBe("'t3' update --base-dir '/home/u/.t3' 0.0.45");
+    ).toBe("'t3' update --base-dir '/home/u/.work-hub' 0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",

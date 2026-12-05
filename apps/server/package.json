@@ -1,14 +1,14 @@
 {
-  "name": "t3",
+  "name": "work-hub",
   "version": "0.1.13",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/qdw497874677/work-hub",
     "directory": "apps/server"
   },
   "bin": {
-    "t3": "./dist/bin.mjs"
+    "work-hub": "./dist/bin.mjs"
   },
   "files": [
     "dist"

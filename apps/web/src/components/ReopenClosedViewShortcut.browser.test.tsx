@@ -235,7 +235,7 @@ describe("root reopen shortcut", () => {
       kind: "panel-tab",
       threadRef: PULL_REQUESTS_PANEL_REF,
       surface: {
-        id: "pull-request:remote:project-1:github.com:pingdotgg/t3code#42",
+        id: "pull-request:remote:project-1:github.com:qdw497874677/work-hub#42",
         kind: "pull-request",
         environmentId: "remote",
         projectId: "project-1",

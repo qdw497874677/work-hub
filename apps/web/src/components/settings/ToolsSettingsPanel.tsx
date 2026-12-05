@@ -42,7 +42,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
  * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
- * T3 holds for them, and the servers agents load from their own configs, ready to add.
+ * Work Hub holds for them, and the servers agents load from their own configs, ready to add.
  */
 export function ToolsSettingsPanel() {
   const gt = useGT();
@@ -405,9 +405,9 @@ function McpGatewayServerRow({
             <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+                <T>Agents stop getting it from Work Hub, and Work Hub signs out of it.</T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>Agents stop getting it from Work Hub.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -449,14 +449,14 @@ function McpGatewayServerStatus({
   switch (unavailable) {
     case "turned-off":
       return server.signIn === "signed-in" ? (
-        <T>Turned off in settings. T3 Code still holds its sign-in.</T>
+        <T>Turned off in settings. Work Hub still holds its sign-in.</T>
       ) : (
         <T>Turned off in settings.</T>
       );
     case "runs-locally":
       return <T>Runs on this machine; agents start it themselves.</T>;
     case "insecure-address":
-      return <T>Plain HTTP to another machine; T3 Code won't send it a sign-in.</T>;
+      return <T>Plain HTTP to another machine; Work Hub won't send it a sign-in.</T>;
     case "labs-off":
       return server.signIn === "signed-in" ? (
         <T>Signed in. Turn on Labs → MCP gateway for agents to use it.</T>
@@ -466,7 +466,7 @@ function McpGatewayServerStatus({
     case undefined:
       switch (server.signIn) {
         case "signed-in":
-          return <T>Signed in. Every agent reaches it through T3 Code.</T>;
+          return <T>Signed in. Every agent reaches it through Work Hub.</T>;
         case "signed-out":
           return <T>Signs in with OAuth. Sign in once and every agent can use it.</T>;
         case "unreachable":
@@ -506,8 +506,8 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers your agents load from their own configs. Add one to T3 Code and every agent gets
-          it, with one sign-in kept by T3 Code. The agent's own config stays as it is.
+          Servers your agents load from their own configs. Add one to Work Hub and every agent gets
+          it, with one sign-in kept by Work Hub. The agent's own config stays as it is.
         </T>
       }
       headerAction={filter}
@@ -538,7 +538,7 @@ function AgentMcpServerRows({
     );
   }
   const names = new Set(Object.keys(configs));
-  // Added when T3 has it at the same address under the agent's name, or the suffixed name an
+  // Added when Work Hub has it at the same address under the agent's name, or the suffixed name an
   // import picks when that one is taken; another server sharing the name is offered.
   const inT3 = (server: AgentMcpServer) => {
     if (server.transport === undefined) return false;
@@ -626,9 +626,9 @@ function AgentMcpServerRows({
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <AgentIcons sources={server.sources} />
             {added
-              ? gt`Already in T3 Code. From ${{ agents: sources }}.`
+              ? gt`Already in Work Hub. From ${{ agents: sources }}.`
               : server.unsupported === "sse"
-                ? gt`Uses SSE, which T3 Code doesn't support. From ${{ agents: sources }}.`
+                ? gt`Uses SSE, which Work Hub doesn't support. From ${{ agents: sources }}.`
                 : gt`From ${{ agents: sources }}.`}
           </span>
         }
@@ -638,11 +638,11 @@ function AgentMcpServerRows({
               <Button
                 size="sm"
                 variant="outline"
-                aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                aria-label={gt`Add ${{ server: server.name }} to Work Hub`}
                 disabled={!canAdd}
                 onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
               >
-                <T>Add to T3 Code</T>
+                <T>Add to Work Hub</T>
               </Button>
             </ManagedControl>
           )
