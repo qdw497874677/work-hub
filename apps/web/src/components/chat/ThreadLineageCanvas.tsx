@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "../ui/button";
+import { RefreshIcon } from "../ui/refresh-icon";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   fitCanvasView,
   nextCanvasRect,
@@ -469,11 +471,15 @@ export function ThreadLineageCanvas({
   activeThreadId,
   nodes,
   onOpenThread,
+  onRefresh,
+  refreshing = false,
   sessionKey,
 }: {
   activeThreadId: ThreadId;
   nodes: readonly ProjectThreadLineageNode[];
   onOpenThread: (threadId: ThreadId) => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
   sessionKey?: string;
 }) {
   const gt = useGT();
@@ -628,10 +634,29 @@ export function ThreadLineageCanvas({
           <GitForkIcon className="size-4 text-muted-foreground" />
           <T>Thread relationships</T>
         </div>
-        <Button variant="outline" size="sm" onClick={locate} disabled={!activeGroup}>
-          <CrosshairIcon />
-          <T>Locate open conversation</T>
-        </Button>
+        <div className="flex items-center gap-1">
+          {onRefresh !== undefined && (
+            <SharedTooltipTrigger
+              label={<T>Refresh</T>}
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={gt`Refresh`}
+                  disabled={refreshing}
+                  onClick={onRefresh}
+                />
+              }
+            >
+              <RefreshIcon refreshing={refreshing} size="sm" />
+            </SharedTooltipTrigger>
+          )}
+          <Button variant="outline" size="sm" onClick={locate} disabled={!activeGroup}>
+            <CrosshairIcon />
+            <T>Locate open conversation</T>
+          </Button>
+        </div>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
         <aside

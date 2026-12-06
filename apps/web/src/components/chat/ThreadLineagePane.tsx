@@ -115,37 +115,28 @@ export function ThreadLineagePane({
       )}
       {page !== null ? (
         <>
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b px-4 py-1.5 text-xs text-muted-foreground">
-            {pending ? <Spinner /> : null}
-            {page.nextCursor !== null && (
-              <>
-                <span className="mr-auto" role="status">
-                  <T>Some thread relationships have not been loaded yet.</T>
-                </span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={pending || failed}
-                  onClick={() => setRequest({ cursor: page.nextCursor })}
-                >
-                  <T>Load more</T>
-                </Button>
-              </>
-            )}
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={pending}
-              onClick={() => setRequest({ cursor: null })}
-            >
-              <T>Refresh</T>
-            </Button>
-          </div>
+          {page.nextCursor !== null && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1.5 text-xs text-muted-foreground">
+              <span className="mr-auto" role="status">
+                <T>Some thread relationships have not been loaded yet.</T>
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={pending || failed}
+                onClick={() => setRequest({ cursor: page.nextCursor })}
+              >
+                <T>Load more</T>
+              </Button>
+            </div>
+          )}
           <VisibleLineageCanvas
             activeThreadId={activeThreadId}
             environmentId={environmentId}
             nodes={page.nodes}
             onOpenThread={onOpenThread}
+            onRefresh={() => setRequest({ cursor: null })}
+            refreshing={pending}
             sessionKey={sessionKey}
           />
         </>
@@ -171,6 +162,8 @@ function VisibleLineageCanvas({
   nodes: readonly ProjectThreadLineageNode[];
   activeThreadId: ThreadId;
   onOpenThread: (threadId: ThreadId) => void;
+  onRefresh: () => void;
+  refreshing: boolean;
   sessionKey: string;
 }) {
   const loadedThreads = useEnvironmentThreadRefs(environmentId);
