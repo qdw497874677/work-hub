@@ -2,6 +2,8 @@ import {
   BotError,
   BotId,
   MessageId,
+  RunId,
+  ThreadId,
   type BotCreateInput,
   type BotLookupInput,
   type BotSetGrantInput,
@@ -9,7 +11,6 @@ import {
   type ProjectId,
   type BotWorkCreateInput,
   type BotWorkLookupInput,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -91,6 +92,54 @@ const make = Effect.gen(function* () {
     requireActive: profiles.requireActive,
     getGrant: profiles.getGrant,
     withAdmission: profiles.withAdmission,
+    deliverOwnerAnswer: Effect.fn("Bots.deliverOwnerAnswer")(
+      function* ({ work, question, answer, commandId }) {
+        const text = `Recorded owner answer for item ${work.id} (${work.title}):\n\n${
+          question === null ? "" : `Question:\n${question}\n\n`
+        }Answer:\n${answer}`;
+        if (work.source?.kind === "room") {
+          const [origin] = yield* sql<{ thread_id: string; run_id: string }>`
+            SELECT a.thread_id, a.run_id FROM bot_work w JOIN bot_action_store a
+              ON a.receipt = w.command_id OR
+                 (substr(w.command_id, -7) = ':create' AND a.receipt = substr(w.command_id, 1, length(w.command_id) - 7))
+            WHERE w.id = ${work.id} AND a.run_id IS NOT NULL LIMIT 1
+          `.pipe(Effect.mapError(storageError));
+          if (origin === undefined)
+            return { ok: false as const, reason: "The original room turn is unavailable." };
+          const roomThreadId = ThreadId.make(origin.thread_id);
+          yield* rooms.enqueueOwnerAnswerLocked({
+            roomId: work.source.roomId,
+            rootId: work.source.rootId,
+            botId: work.botId,
+            threadId: roomThreadId,
+            runId: RunId.make(origin.run_id),
+            commandId,
+            text,
+          });
+          return { ok: true as const, roomThreadId };
+        }
+        if (yield* native.hasReceipt(commandId)) return { ok: true as const };
+        const chat =
+          work.source === null
+            ? yield* profiles.openChatLocked({ botId: work.botId, target: "home", commandId })
+            : yield* profiles.getLiveChat(work.botId, work.source.threadId);
+        yield* native.send({
+          threadId: chat.threadId,
+          commandId,
+          messageId: MessageId.make(commandId),
+          createdBy: "system",
+          text,
+          attachments: [],
+        });
+        return { ok: true as const };
+      },
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          reason: error.reason === "unavailable" ? "Could not deliver this answer." : error.detail,
+        }),
+      ),
+    ),
     deliverResult: Effect.fn("Bots.deliverResult")(
       function* (input) {
         yield* profiles.requireEnabled;
@@ -161,7 +210,7 @@ const make = Effect.gen(function* () {
   });
   const settle = Effect.fn("Bots.settle")(function* (threadId?: ThreadId) {
     const actionChanged = yield* actions
-      .reconcile()
+      .reconcile(threadId)
       .pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Bot action reconciliation did not complete", cause).pipe(
@@ -175,13 +224,19 @@ const make = Effect.gen(function* () {
       (yield* sql<{ found: number }>`
       SELECT 1 AS found FROM bot_work_workers WHERE thread_id = ${threadId}
     `.pipe(Effect.map(([row]) => row !== undefined)));
+    const answerThreads = workerThread ? yield* work.reconcile() : [];
     if (roomThread) yield* rooms.reconcile(threadId);
-    if (workerThread) yield* work.reconcile();
+    if (threadId !== undefined)
+      for (const answerThread of answerThreads)
+        if (!roomThread || answerThread !== threadId) yield* rooms.reconcile(answerThread);
     yield* scheduled.reconcileBotResults(threadId);
     if (roomThread || workerThread || actionChanged) yield* notify;
   });
   const report = (cause: unknown) =>
     Effect.logWarning("Bot reconciliation did not complete", cause);
+  const deliverOwnerAnswers = Effect.fn("Bots.deliverOwnerAnswers")(function* () {
+    for (const threadId of yield* work.reconcileOwnerAnswers()) yield* rooms.reconcile(threadId);
+  }, Effect.catch(report));
   const reconcileRemovedBots = profiles.withAdmission(
     Effect.gen(function* () {
       const pending = yield* sql<{ readonly id: string }>`
@@ -253,7 +308,8 @@ const make = Effect.gen(function* () {
       safe(readBotThreadBindings(input).pipe(Effect.provideService(SqlClient.SqlClient, sql))),
     detail: ({ botId }: BotLookupInput) => profiles.detail(botId),
     create: (input: BotCreateInput) => changed(profiles.create(input)),
-    update: (input: Parameters<typeof profiles.updateLocked>[0]) => changed(update(input)),
+    update: (input: Parameters<typeof profiles.updateLocked>[0]) =>
+      changed(update(input).pipe(Effect.tap(() => deliverOwnerAnswers()))),
     remove: (input: BotLookupInput) => safe(remove(input)),
     chat: (input: Parameters<typeof profiles.openChat>[0]) => changed(profiles.openChat(input)),
     readHome: profiles.readHome,
@@ -274,7 +330,8 @@ const make = Effect.gen(function* () {
     activeWorkers: ({ botId, projectId }: BotLookupInput & { readonly projectId?: ProjectId }) =>
       safe(work.activeWorkers(botId, projectId)),
     createWork: (input: BotWorkCreateInput) => changed(safe(createWork(input))),
-    updateWork: (input: Parameters<typeof work.update>[0]) => changed(safe(work.update(input))),
+    updateWork: (input: Parameters<typeof work.update>[0]) =>
+      changed(safe(work.update(input)).pipe(Effect.tap(() => deliverOwnerAnswers()))),
     dispatchWork: (input: Parameters<typeof work.dispatch>[0]) =>
       changed(safe(work.dispatch(input))),
     instructWork: (input: Parameters<typeof work.instruct>[0]) =>

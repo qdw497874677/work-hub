@@ -4,6 +4,7 @@ import {
   BotRoomId,
   BotWorkId,
   MessageId,
+  RunId,
   ScheduledTaskId,
   ThreadId,
   type BotAttentionSnapshot,
@@ -36,6 +37,32 @@ export const readBotAttentionFailures = Effect.fn("BotAttention.read")(function*
     JOIN bot_profiles b ON b.id = r.bot_id AND b.deleted_at IS NULL
     JOIN scheduled_tasks t ON t.task_id = r.task_id
     WHERE r.error IS NOT NULL AND r.state IN ('pending', 'failed')`;
+  const actions = yield* sql<{
+    id: string;
+    thread_id: string;
+    run_id: string;
+    bot_id: string | null;
+    detail: string;
+  }>`SELECT CAST(a.rowid AS TEXT) AS id, a.thread_id, a.run_id, a.error AS detail,
+        COALESCE(chat.bot_id, member.bot_id, target.id) AS bot_id
+      FROM bot_action_store a
+      LEFT JOIN bot_chats chat ON chat.thread_id = a.thread_id
+      LEFT JOIN bot_room_members member ON member.thread_id = a.thread_id
+      LEFT JOIN bot_profiles target ON json_extract(a.request, '$.type') = 'ask_bot'
+        AND target.handle = json_extract(a.request, '$.handle')
+      WHERE a.run_id IS NOT NULL AND a.error IS NOT NULL
+      ORDER BY a.created_at DESC, a.rowid DESC LIMIT 100`;
+  const answers = yield* sql<{
+    id: string;
+    work_id: string;
+    bot_id: string;
+    title: string;
+    detail: string;
+  }>`SELECT CAST(a.rowid AS TEXT) AS id, a.work_id, w.bot_id,
+        json_extract(w.data, '$.title') AS title, a.delivery_error AS detail
+      FROM bot_work_owner_answers a JOIN bot_work w ON w.id = a.work_id
+      JOIN bot_profiles b ON b.id = w.bot_id AND b.deleted_at IS NULL
+      WHERE a.delivered = 0 AND a.delivery_error IS NOT NULL`;
   const participants = yield* sql<{ root_id: string; bot_id: string }>`
     SELECT d.root_id, d.bot_id FROM bot_room_deliveries d
     JOIN bot_room_roots r ON r.id = d.root_id WHERE r.status = 'paused'
@@ -76,9 +103,11 @@ export const readBotAttentionFailures = Effect.fn("BotAttention.read")(function*
             ? ("dispatch" as const)
             : row.state === "failed"
               ? ("run" as const)
-              : row.result === null
-                ? ("no-result" as const)
-                : ("delivery" as const),
+              : row.state === "stopped"
+                ? ("stopped" as const)
+                : row.result === null
+                  ? ("no-result" as const)
+                  : ("delivery" as const),
       })),
       ...schedules.map((row) => ({
         kind: "schedule" as const,
@@ -94,6 +123,22 @@ export const readBotAttentionFailures = Effect.fn("BotAttention.read")(function*
             : row.error === "The Bot result source or destination conversation is unavailable."
               ? ("unavailable" as const)
               : ("delivery" as const),
+      })),
+      ...actions.map((row) => ({
+        kind: "action" as const,
+        id: row.id,
+        botId: row.bot_id === null ? null : BotId.make(row.bot_id),
+        sourceThreadId: ThreadId.make(row.thread_id),
+        runId: RunId.make(row.run_id),
+        detail: row.detail,
+      })),
+      ...answers.map((row) => ({
+        kind: "answer" as const,
+        id: row.id,
+        botId: BotId.make(row.bot_id),
+        workId: BotWorkId.make(row.work_id),
+        title: row.title,
+        detail: row.detail,
       })),
     ],
     rootParticipants: participants.map((row) => ({

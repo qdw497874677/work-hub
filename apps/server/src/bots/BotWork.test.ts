@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
+  BotError,
   BotId,
   CommandId,
   ProjectId,
@@ -10,11 +11,14 @@ import {
   ThreadId,
   type BotGrantMode,
   type BotProfile,
+  type BotWork,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import migration from "../persistence/Migrations/133_BotWork.ts";
+import answerMigration from "../persistence/Migrations/137_BotWorkOwnerAnswers.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -46,7 +50,17 @@ it.effect(
       let supported = true;
       let messageId = "";
       let completed = false;
+      let stopped = false;
       let deliveryAttempts = 0;
+      const answers: Array<{
+        commandId: CommandId;
+        answer: string;
+        question: string | null;
+        work: BotWork;
+      }> = [];
+      const acceptedAnswers = new Set<CommandId>();
+      let answerFail = true;
+      let active = true;
       const runId = RunId.make("run");
       const layer = Layer.mergeAll(
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
@@ -73,7 +87,7 @@ it.effect(
                           {
                             id: runId,
                             userMessageId: messageId,
-                            status: completed ? "completed" : "running",
+                            status: stopped ? "cancelled" : completed ? "completed" : "running",
                             activeAttemptId: "attempt",
                             providerThreadId: "provider-thread",
                           },
@@ -118,17 +132,32 @@ it.effect(
       );
       const exercise = Effect.gen(function* () {
         yield* migration;
+        yield* answerMigration;
         const admission = yield* Semaphore.make(1);
         let admissionCalls = 0;
         const withAdmission: typeof admission.withPermit = (effect) => {
           admissionCalls++;
           return admission.withPermit(effect);
         };
-        const service = yield* makeBotWork({
+        const dependencies = {
           requireEnabled: Effect.void,
-          requireActive: () => Effect.succeed(bot),
+          requireActive: () =>
+            active
+              ? Effect.succeed(bot)
+              : Effect.fail(new BotError({ reason: "forbidden", detail: "Paused" })),
           getGrant: () => Effect.sync(() => grant),
           withAdmission,
+          deliverOwnerAnswer: (input: {
+            commandId: CommandId;
+            answer: string;
+            question: string | null;
+            work: BotWork;
+          }) =>
+            Effect.sync(() => {
+              answers.push(input);
+              acceptedAnswers.add(input.commandId);
+              return answerFail ? { ok: false as const, reason: "offline" } : { ok: true as const };
+            }),
           deliverResult: () =>
             Effect.sync(() => {
               deliveryAttempts++;
@@ -136,7 +165,8 @@ it.effect(
                 ? { ok: false as const, reason: "offline" }
                 : { ok: true as const };
             }),
-        });
+        };
+        const service = yield* makeBotWork(dependencies);
         const createInput = {
           commandId: CommandId.make("create"),
           botId,
@@ -191,6 +221,90 @@ it.effect(
         expect(detail.workers[0]?.deliveryError).toBeNull();
         expect(deliveryAttempts).toBe(2);
         expect(launched).toBe(1);
+
+        const waiting = {
+          ...updateInput,
+          commandId: CommandId.make("wait"),
+          status: "waiting-owner" as const,
+          waitingReason: "Which approach?",
+          comment: "Question",
+        };
+        yield* withAdmission(service.updateLocked(waiting));
+        yield* withAdmission(
+          service.updateLocked({
+            ...waiting,
+            commandId: CommandId.make("agent-comment"),
+            comment: "Not an owner answer",
+          }),
+        );
+        yield* service.reconcile();
+        expect(answers).toHaveLength(0);
+        const answer = {
+          ...waiting,
+          commandId: CommandId.make("owner-answer"),
+          status: "open" as const,
+          waitingReason: null,
+          comment: "Use option A",
+        };
+        yield* service.update(answer);
+        yield* service.update(answer);
+        yield* withAdmission(
+          service.updateLocked({ ...waiting, commandId: CommandId.make("wait-again") }),
+        );
+        yield* service.update(answer);
+        yield* service.update({
+          ...answer,
+          commandId: CommandId.make("blank-answer"),
+          comment: "  ",
+        });
+        active = false;
+        yield* service.reconcile();
+        expect(answers).toHaveLength(0);
+        active = true;
+        yield* service.reconcile();
+        expect(answers).toHaveLength(1);
+        expect(answers[0]).toMatchObject({
+          answer: "Use option A",
+          question: "Which approach?",
+          work: { id: work.id, source: createInput.source, status: "waiting-owner" },
+        });
+        const sql = yield* SqlClient.SqlClient;
+        const failures = yield* sql<{
+          delivery_error: string;
+        }>`SELECT delivery_error FROM bot_work_owner_answers WHERE delivered = 0`;
+        expect(failures.map((row) => row.delivery_error)).toEqual(["offline"]);
+        answerFail = false;
+        const restarted = yield* makeBotWork(dependencies);
+        yield* restarted.reconcile();
+        yield* restarted.reconcile();
+        expect(answers).toHaveLength(2);
+        expect(answers[0]?.commandId).toEqual(answers[1]?.commandId);
+        expect(acceptedAnswers.size).toBe(1);
+        expect(
+          yield* sql`SELECT command_id FROM bot_work_owner_answers WHERE delivered = 1`,
+        ).toHaveLength(1);
+
+        const second = yield* service.create({
+          ...createInput,
+          commandId: CommandId.make("create-stopped"),
+        });
+        completed = false;
+        stopped = false;
+        grant = "worktree";
+        yield* service.dispatch({
+          ...input,
+          workId: second.id,
+          commandId: CommandId.make("dispatch-stopped"),
+        });
+        stopped = true;
+        yield* service.reconcile();
+        const stoppedDetail = yield* service.get(second.id);
+        expect(stoppedDetail.workers[0]?.state).toBe("stopped");
+        expect(stoppedDetail.workers[0]?.deliveryError).toBe(
+          "Worker run was stopped or cancelled.",
+        );
+        expect(stoppedDetail.events).toHaveLength(0);
+        expect(deliveryAttempts).toBe(2);
       });
       yield* exercise.pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

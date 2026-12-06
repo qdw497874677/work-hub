@@ -41,16 +41,19 @@ export const makeBotThreads = Effect.gen(function* () {
     return shell;
   });
 
+  const homeProjectId = Effect.fn("BotThreads.homeProjectId")(function* (botId: BotProfile["id"]) {
+    const hash = yield* digest
+      .digest(Digest.sha256, new TextEncoder().encode(botId))
+      .pipe(Effect.mapError(unavailable("Derive home project ID")));
+    return ProjectId.make(`bot-home:${Hex.encode(hash)}`);
+  });
   return {
+    homeProjectId,
     ensureHomeProject: Effect.fn("BotThreads.ensureHomeProject")(function* (
       bot: BotProfile,
       cwd: string,
     ) {
-      const hash = yield* digest
-        .digest(Digest.sha256, new TextEncoder().encode(bot.id))
-        .pipe(Effect.mapError(unavailable("Derive home project ID")));
-      const key = `bot-home:${Hex.encode(hash)}`;
-      const projectId = ProjectId.make(key);
+      const projectId = yield* homeProjectId(bot.id);
       const root = yield* paths
         .normalizeWorkspaceRoot(cwd)
         .pipe(Effect.mapError(unavailable("Resolve home")));
@@ -62,7 +65,7 @@ export const makeBotThreads = Effect.gen(function* () {
         const created = yield* projects
           .create({
             projectId,
-            commandId: CommandId.make(key),
+            commandId: CommandId.make(projectId),
             title: `${bot.displayName} Home`,
             workspaceRoot: root,
           })

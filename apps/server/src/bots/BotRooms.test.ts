@@ -149,6 +149,152 @@ it.effect("persists room delivery across retries and suppresses late replies aft
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
+it.effect("pages room history in both directions and focuses one root", () =>
+  Effect.gen(function* () {
+    yield* migration;
+    const service = yield* makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: () => Effect.die("no members"),
+      prepare: (_bot, _room, thread) => Effect.succeed(thread),
+      send: () => Effect.die("no deliveries"),
+      findRun: () => Effect.succeed(null),
+      cancel: () => Effect.void,
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const group = yield* service.saveGroup({
+      commandId: CommandId.make("pages-group"),
+      name: "Group",
+      botIds: [],
+      defaultReply: { mode: "mention-only" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    const room = yield* service.createRoom({
+      commandId: CommandId.make("pages-room"),
+      groupId: group.id,
+      name: "Room",
+    });
+    const posts = yield* Effect.forEach(
+      Array.from({ length: 105 }, (_, i) => i),
+      (i) =>
+        service.post({
+          roomId: room.id,
+          commandId: CommandId.make(`page-${i}`),
+          text: `post ${i}`,
+          attachments: [],
+        }),
+    );
+    const latest = yield* service.room({ roomId: room.id });
+    expect(latest.posts.map((post) => post.id)).toEqual(posts.slice(55).map((post) => post.id));
+    expect(latest.roots).toHaveLength(50);
+    const older = yield* service.room({ roomId: room.id, before: latest.nextCursor! });
+    expect(older.posts.map((post) => post.id)).toEqual(posts.slice(5, 55).map((post) => post.id));
+    const first = yield* service.room({ roomId: room.id, before: older.nextCursor! });
+    expect(first.posts.map((post) => post.id)).toEqual(posts.slice(0, 5).map((post) => post.id));
+    expect(first.nextCursor).toBeNull();
+    const forward = yield* service.room({ roomId: room.id, after: posts[0]!.id });
+    expect(forward.posts.map((post) => post.id)).toEqual(posts.slice(1, 51).map((post) => post.id));
+    const last = yield* service.room({ roomId: room.id, after: forward.nextCursor! });
+    expect(last.posts.map((post) => post.id)).toEqual(posts.slice(51, 101).map((post) => post.id));
+    const focused = yield* service.room({ roomId: room.id, rootId: posts[0]!.id });
+    expect(focused.posts.map((post) => post.id)).toEqual([posts[0]!.id]);
+    expect(
+      (yield* Effect.result(
+        service.room({ roomId: room.id, rootId: posts[0]!.id, after: posts[1]!.id }),
+      ))._tag,
+    ).toBe("Failure");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("queues an owner answer once for the exact live member generation", () =>
+  Effect.gen(function* () {
+    yield* migration;
+    const id = BotId.make("answer-bot");
+    const bot = { id, handle: "answer", displayName: "Answer", paused: false } as BotProfile;
+    const sends: Array<{ threadId: ThreadId; messageId: string; createdBy: string; text: string }> =
+      [];
+    const service = yield* makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: () => Effect.succeed(bot),
+      prepare: (_bot, _room, thread) => Effect.succeed(thread),
+      send: (input) =>
+        Effect.sync(() => {
+          sends.push(input);
+          return RunId.make(input.messageId);
+        }),
+      findRun: (_thread, message) =>
+        Effect.succeed(
+          sends.some((s) => s.messageId === message)
+            ? { runId: RunId.make(message), state: "pending" as const, reply: null }
+            : null,
+        ),
+      cancel: () => Effect.void,
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const group = yield* service.saveGroup({
+      commandId: CommandId.make("answer-group"),
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    const room = yield* service.createRoom({
+      commandId: CommandId.make("answer-room"),
+      groupId: group.id,
+      name: "Room",
+    });
+    const root = yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("answer-root"),
+      text: "question",
+      attachments: [],
+    });
+    const origin = sends[0]!;
+    const answer = {
+      roomId: room.id,
+      rootId: root.id,
+      botId: id,
+      threadId: origin.threadId,
+      runId: RunId.make(origin.messageId),
+      commandId: CommandId.make("answer-once"),
+      text: "choose A",
+    };
+    yield* service.enqueueOwnerAnswerLocked(answer);
+    yield* service.enqueueOwnerAnswerLocked(answer);
+    expect(sends).toHaveLength(1);
+    yield* service.reconcile(origin.threadId);
+    expect(sends).toHaveLength(2);
+    expect(sends[1]?.createdBy).toBe("system");
+    expect(sends[1]?.text).toContain("System (owner answer)");
+    yield* service.saveGroup({
+      commandId: CommandId.make("remove-answer-bot"),
+      groupId: group.id,
+      name: "Group",
+      botIds: [],
+      defaultReply: { mode: "mention-only" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    yield* service.saveGroup({
+      commandId: CommandId.make("restore-answer-bot"),
+      groupId: group.id,
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    expect(
+      (yield* Effect.result(
+        service.enqueueOwnerAnswerLocked({ ...answer, commandId: CommandId.make("late-answer") }),
+      ))._tag,
+    ).toBe("Failure");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 it.effect("reports unavailable mentions without delivering stale requests after resume", () =>
   Effect.gen(function* () {
     yield* migration;

@@ -332,7 +332,8 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
               yield* store.defer({
                 receipt: action.receipt,
                 runId: action.runId,
-                error: outcome.detail,
+                error:
+                  "Unable to apply this Bot action. Check the source conversation and try again.",
               });
             else
               yield* store.finish({

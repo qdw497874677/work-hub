@@ -8,6 +8,7 @@ import {
   type ChatAttachment,
   type BotGroup,
   type BotId,
+  type BotPostId,
   type BotProfile,
   type BotRoomDetail,
   type BotRoomsSnapshot,
@@ -49,10 +50,12 @@ export function BotRooms({
   environmentId,
   bots,
   initialRoomId = null,
+  initialRootId = null,
 }: {
   environmentId: EnvironmentId;
   bots: readonly BotProfile[];
   initialRoomId?: BotRoomId | null;
+  initialRootId?: BotPostId | null;
 }) {
   const commands = useBotCommands(environmentId);
   const gt = useGT();
@@ -60,7 +63,13 @@ export function BotRooms({
   const [snapshot, setSnapshot] = useState<BotRoomsSnapshot | null>(null);
   const [selected, setSelected] = useState<BotRoomId | null>(initialRoomId);
   const selectedRef = useRef<BotRoomId | null>(initialRoomId);
+  const [rootId, setRootId] = useState<BotPostId | null>(initialRootId);
+  const rootRef = useRef<BotPostId | null>(initialRootId);
   const [detail, setDetail] = useState<BotRoomDetail | null>(null);
+  const [earlierCursor, setEarlierCursor] = useState<BotPostId | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const refreshRoomRef = useRef<(() => Promise<void>) | null>(null);
+  const loadEarlierRef = useRef<(() => Promise<void>) | null>(null);
   const [editing, setEditing] = useState<BotGroup | "new" | null>(null);
   const [roomName, setRoomName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -68,16 +77,15 @@ export function BotRooms({
   async function refresh() {
     setSnapshot(await commands.rooms());
   }
-  async function openRoom(roomId: BotRoomId) {
+  function openRoom(roomId: BotRoomId) {
+    if (roomId === selectedRef.current && rootRef.current === null) return;
     selectedRef.current = roomId;
+    rootRef.current = null;
     setSelected(roomId);
-    if (roomId !== selected) setDetail(null);
-    try {
-      const next = await commands.room({ roomId });
-      if (selectedRef.current === roomId) setDetail(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    setRootId(null);
+    setDetail(null);
+    setEarlierCursor(null);
+    setLoadingEarlier(false);
   }
   async function act(action: () => Promise<void>) {
     setBusy(true);
@@ -93,6 +101,98 @@ export function BotRooms({
   useEffect(() => {
     let active = true;
     let sequence = 0;
+    let currentDetail: BotRoomDetail | null = null;
+    let earlier: BotPostId | null = null;
+    let running = false;
+    let pending = false;
+    let loading = false;
+    const valid = () => active && selectedRef.current === selected && rootRef.current === rootId;
+    const scope = rootId ? { rootId } : {};
+    const publish = () => {
+      if (!valid()) return;
+      setDetail(currentDetail);
+      setEarlierCursor(earlier);
+    };
+    const merge = (page: BotRoomDetail, direction: "before" | "after") => {
+      if (!currentDetail) {
+        currentDetail = page;
+        return;
+      }
+      const posts = new Map(
+        (direction === "before"
+          ? [...page.posts, ...currentDetail.posts]
+          : [...currentDetail.posts, ...page.posts]
+        ).map((post) => [post.id, post]),
+      );
+      currentDetail = {
+        ...page,
+        posts: [...posts.values()],
+      };
+    };
+    const report = (e: unknown) => {
+      if (valid()) setError(e instanceof Error ? e.message : String(e));
+    };
+    const updateRoom = async () => {
+      if (!selected || !valid()) return;
+      if (running) {
+        pending = true;
+        return;
+      }
+      running = true;
+      do {
+        pending = false;
+        try {
+          if (!currentDetail) {
+            const page = await commands.room({ roomId: selected, ...scope });
+            if (!valid()) break;
+            currentDetail = page;
+            earlier = page.nextCursor;
+            publish();
+          } else {
+            let after = currentDetail.posts.at(-1)?.id;
+            if (!after) {
+              const page = await commands.room({ roomId: selected, ...scope });
+              if (!valid()) break;
+              merge(page, "after");
+              earlier = page.nextCursor;
+              publish();
+              after = page.posts.at(-1)?.id;
+            }
+            while (after && valid()) {
+              const page = await commands.room({ roomId: selected, after, ...scope });
+              if (!valid()) break;
+              merge(page, "after");
+              publish();
+              const last = page.posts.at(-1)?.id;
+              if (!page.nextCursor || !last || last === after) break;
+              after = last;
+            }
+          }
+        } catch (e) {
+          report(e);
+        }
+      } while (pending && valid());
+      running = false;
+    };
+    const loadEarlier = async () => {
+      if (!selected || !earlier || loading || !valid()) return;
+      loading = true;
+      setLoadingEarlier(true);
+      try {
+        const page = await commands.room({ roomId: selected, before: earlier, ...scope });
+        if (valid()) {
+          merge(page, "before");
+          earlier = page.posts.length && page.nextCursor !== earlier ? page.nextCursor : null;
+          publish();
+        }
+      } catch (e) {
+        report(e);
+      }
+      loading = false;
+      if (valid()) setLoadingEarlier(false);
+    };
+    refreshRoomRef.current = updateRoom;
+    loadEarlierRef.current = loadEarlier;
     const load = () => {
       sequence = sequence + 1;
       const current = sequence;
@@ -104,23 +204,17 @@ export function BotRooms({
         .catch((e: unknown) => {
           if (active) setError(e instanceof Error ? e.message : String(e));
         });
-      if (selected)
-        void commands
-          .room({ roomId: selected })
-          .then((next) => {
-            if (active && current === sequence && selectedRef.current === selected) setDetail(next);
-          })
-          .catch((e: unknown) => {
-            if (active) setError(e instanceof Error ? e.message : String(e));
-          });
+      void updateRoom();
     };
     load();
     const unsubscribe = commands.watch(load);
     return () => {
       active = false;
+      if (refreshRoomRef.current === updateRoom) refreshRoomRef.current = null;
+      if (loadEarlierRef.current === loadEarlier) loadEarlierRef.current = null;
       unsubscribe();
     };
-  }, [commands, selected, selectedRef]);
+  }, [commands, selected, rootId, selectedRef, rootRef, refreshRoomRef, loadEarlierRef]);
   const group = snapshot?.groups.find((g) => g.id === detail?.room.groupId);
   return (
     <div className="grid min-h-0 gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
@@ -222,7 +316,7 @@ export function BotRooms({
                 <p className="text-sm text-muted-foreground">{group?.name}</p>
               </div>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => void openRoom(detail.room.id)}>
+                <Button variant="outline" size="sm" onClick={() => void refreshRoomRef.current?.()}>
                   <T>Refresh</T>
                 </Button>
                 <Button
@@ -232,7 +326,7 @@ export function BotRooms({
                   onClick={() =>
                     void act(async () => {
                       await commands.stopRoom({ roomId: detail.room.id });
-                      await openRoom(detail.room.id);
+                      await refreshRoomRef.current?.();
                     })
                   }
                 >
@@ -240,9 +334,74 @@ export function BotRooms({
                 </Button>
               </div>
             </div>
+            {rootId ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
+                <span className="text-muted-foreground">
+                  <T>Showing one discussion</T>
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => openRoom(detail.room.id)}>
+                  <T>Return to room history</T>
+                </Button>
+              </div>
+            ) : null}
+            {detail.pausedRoots
+              .filter((root) => !detail.posts.some((post) => post.id === root.id))
+              .map((root) => (
+                <div key={root.id} className="space-y-2 rounded-md border border-border p-3">
+                  <p className="text-sm font-medium">
+                    <T>Paused discussion</T>
+                  </p>
+                  <p className="text-sm text-muted-foreground">{root.reason}</p>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      disabled={!commands.canWrite || busy}
+                      onClick={() =>
+                        void act(async () => {
+                          await commands.resolveRoot({
+                            roomId: detail.room.id,
+                            rootId: root.id,
+                            action: "continue",
+                          });
+                          await refreshRoomRef.current?.();
+                        })
+                      }
+                    >
+                      <T>Continue</T>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!commands.canWrite || busy}
+                      onClick={() =>
+                        void act(async () => {
+                          await commands.resolveRoot({
+                            roomId: detail.room.id,
+                            rootId: root.id,
+                            action: "end",
+                          });
+                          await refreshRoomRef.current?.();
+                        })
+                      }
+                    >
+                      <T>End</T>
+                    </Button>
+                  </div>
+                </div>
+              ))}
             <div className="space-y-4">
+              {earlierCursor ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingEarlier}
+                  onClick={() => void loadEarlierRef.current?.()}
+                >
+                  {loadingEarlier ? <T>Loading…</T> : <T>Load earlier</T>}
+                </Button>
+              ) : null}
               {detail.posts.map((item) => {
-                const root = detail.roots.find((r) => r.id === item.rootId);
+                const root = detail.pausedRoots.find((r) => r.id === item.rootId);
                 return (
                   <article key={item.id} className="border-b border-border pb-4">
                     <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -292,7 +451,7 @@ export function BotRooms({
                                   rootId: root.id,
                                   action: "continue",
                                 });
-                                await openRoom(detail.room.id);
+                                await refreshRoomRef.current?.();
                               })
                             }
                           >
@@ -309,7 +468,7 @@ export function BotRooms({
                                   rootId: root.id,
                                   action: "end",
                                 });
-                                await openRoom(detail.room.id);
+                                await refreshRoomRef.current?.();
                               })
                             }
                           >
@@ -328,8 +487,9 @@ export function BotRooms({
               roomId={detail.room.id}
               commands={commands}
               onAccepted={async () => {
-                const next = await commands.room({ roomId: detail.room.id });
-                if (selectedRef.current === detail.room.id) setDetail(next);
+                if (selectedRef.current !== detail.room.id || rootRef.current !== rootId) return;
+                if (rootId) openRoom(detail.room.id);
+                else await refreshRoomRef.current?.();
               }}
             />
           </>

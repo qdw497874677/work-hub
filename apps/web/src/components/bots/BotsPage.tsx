@@ -7,6 +7,7 @@ import {
   type BotHomeFile,
   type BotHomeFileName,
   type BotProfile,
+  type BotPostId,
   type BotRoomId,
   type BotWorkId,
   type EnvironmentId as EnvironmentIdType,
@@ -113,7 +114,10 @@ function BotsWorkspace({ environmentId }: { environmentId: EnvironmentIdType }) 
     "directory" | "create" | "home" | "settings" | "rooms" | "items" | "schedules" | "attention"
   >("directory");
   const [attentionWorkId, setAttentionWorkId] = useState<BotWorkId | null>(null);
-  const [attentionRoomId, setAttentionRoomId] = useState<BotRoomId | null>(null);
+  const [attentionRoom, setAttentionRoom] = useState<{
+    roomId: BotRoomId;
+    rootId: BotPostId;
+  } | null>(null);
   const [file, setFile] = useState<{ name: BotHomeFileName; data: BotHomeFile } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -212,7 +216,7 @@ function BotsWorkspace({ environmentId }: { environmentId: EnvironmentIdType }) 
           <Button
             variant={section === "rooms" ? "secondary" : "ghost"}
             onClick={() => {
-              setAttentionRoomId(null);
+              setAttentionRoom(null);
               setSection("rooms");
             }}
           >
@@ -353,14 +357,20 @@ function BotsWorkspace({ environmentId }: { environmentId: EnvironmentIdType }) 
               setSection("items");
             })
           }
-          onRoom={(roomId) => {
-            setAttentionRoomId(roomId);
+          onRoom={(roomId, rootId) => {
+            setAttentionRoom({ roomId, rootId });
             setSection("rooms");
           }}
         />
       ) : null}
       {section === "rooms" ? (
-        <BotRooms environmentId={environmentId} bots={bots} initialRoomId={attentionRoomId} />
+        <BotRooms
+          key={attentionRoom?.rootId ?? "rooms"}
+          environmentId={environmentId}
+          bots={bots}
+          initialRoomId={attentionRoom?.roomId ?? null}
+          initialRootId={attentionRoom?.rootId ?? null}
+        />
       ) : null}
       {bot && detail && section === "home" ? (
         <div className="space-y-7">
@@ -424,6 +434,7 @@ function BotsWorkspace({ environmentId }: { environmentId: EnvironmentIdType }) 
                   key={name}
                   variant={file?.name === name ? "secondary" : "outline"}
                   size="sm"
+                  disabled={!commands.canReadHome}
                   onClick={() =>
                     void act(async () =>
                       setFile({
@@ -437,12 +448,12 @@ function BotsWorkspace({ environmentId }: { environmentId: EnvironmentIdType }) 
                 </Button>
               ))}
             </div>
-            {file ? (
+            {file && commands.canReadHome ? (
               <BotHomeEditor
                 key={`${bot.id}:${file.name}:${file.data.revision}`}
                 file={file.name}
                 initial={file.data}
-                canWrite={commands.canWrite}
+                canWrite={commands.canSaveHome}
                 save={(name, data) => commands.saveHome({ botId: bot.id, file: name, ...data })}
                 reload={(name) => commands.readHome({ botId: bot.id, file: name })}
               />

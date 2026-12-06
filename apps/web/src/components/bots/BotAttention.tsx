@@ -2,6 +2,7 @@ import {
   type BotId,
   type BotAttentionSnapshot,
   type BotProfile,
+  type BotPostId,
   type BotRoomId,
   type BotWorkId,
   type EnvironmentId,
@@ -33,7 +34,7 @@ export function BotAttention({
   attentionError: boolean;
   onRefresh: () => void;
   onItem: (botId: BotId, workId: BotWorkId) => void;
-  onRoom: (roomId: BotRoomId) => void;
+  onRoom: (roomId: BotRoomId, rootId: BotPostId) => void;
 }) {
   const commands = useBotCommands(environmentId);
   const gt = useGT();
@@ -93,7 +94,8 @@ export function BotAttention({
           (participant) => participant.rootId === root.id && participant.botId === filter,
         ),
     ) ?? [];
-  const name = (id: BotId) => bots.find((bot) => bot.id === id)?.displayName ?? id;
+  const name = (id: string | null) =>
+    id === null ? gt`Conversation` : (bots.find((bot) => bot.id === id)?.displayName ?? id);
   const failures =
     attention?.failures.filter((failure) => filter === "all" || failure.botId === filter) ?? [];
   const currentBindings = bindings?.environmentId === environmentId && bindings.key === pendingKey;
@@ -119,7 +121,7 @@ export function BotAttention({
         <div className="flex gap-2">
           <Select value={filter} onValueChange={(value) => value && setFilter(value)}>
             <SelectTrigger className="w-48">
-              <SelectValue placeholder={gt`All bots`} />
+              <SelectValue>{filter === "all" ? gt`All bots` : name(filter)}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
               <SelectItem value="all">
@@ -189,88 +191,109 @@ export function BotAttention({
               <T>Delivery and run failures</T>
             </h3>
             {failures.length ? (
-              failures.map((failure) => (
-                <article
-                  key={
-                    failure.kind === "work"
-                      ? `work:${failure.threadId}`
-                      : `schedule:${failure.messageId}`
-                  }
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-4"
-                >
-                  <div>
-                    <p className="font-medium">
-                      {failure.kind === "work" ? failure.title : name(failure.botId)}
-                    </p>
-                    {failure.kind === "work" ? (
-                      <p className="text-sm text-muted-foreground">{name(failure.botId)}</p>
-                    ) : null}
-                    <p className="text-sm text-muted-foreground">
-                      {failure.kind === "work" ? <T>Item worker</T> : <T>Scheduled task</T>}
-                    </p>
-                    <p className="mt-2 text-sm">
-                      {failure.reason === "dispatch" ? (
-                        <T>Worker dispatch could not be resumed.</T>
-                      ) : failure.reason === "run" ? (
-                        <T>The run failed or was stopped.</T>
-                      ) : failure.reason === "no-result" ? (
-                        <T>The run completed without a final result.</T>
-                      ) : failure.reason === "unavailable" ? (
-                        <T>The source or destination conversation is unavailable.</T>
-                      ) : (
-                        <T>The result could not be delivered or the run could not resume.</T>
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {failure.kind === "work" ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onItem(failure.botId, failure.workId)}
-                      >
-                        <T>Open item</T>
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          void navigate({
-                            to: "/settings/scheduled-tasks",
-                            search: { environmentId, taskId: failure.taskId },
-                          })
-                        }
-                      >
-                        <T>Open schedule</T>
-                      </Button>
-                    )}
-                    {shells.some(
-                      (shell) =>
-                        shell.environmentId === environmentId &&
-                        shell.id ===
-                          (failure.kind === "work" ? failure.threadId : failure.sourceThreadId),
-                    ) ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          void navigate({
-                            to: "/$environmentId/$threadId",
-                            params: {
-                              environmentId,
-                              threadId:
-                                failure.kind === "work" ? failure.threadId : failure.sourceThreadId,
-                            },
-                          })
-                        }
-                      >
-                        <T>Open conversation</T>
-                      </Button>
-                    ) : null}
-                  </div>
-                </article>
-              ))
+              failures.map((failure) => {
+                const threadId =
+                  failure.kind === "work"
+                    ? failure.threadId
+                    : failure.kind === "answer"
+                      ? null
+                      : failure.sourceThreadId;
+                const id =
+                  failure.kind === "work"
+                    ? failure.threadId
+                    : failure.kind === "schedule"
+                      ? failure.messageId
+                      : failure.id;
+                return (
+                  <article
+                    key={`${failure.kind}:${id}`}
+                    className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-4"
+                  >
+                    <div>
+                      <p className="font-medium">
+                        {failure.kind === "work" || failure.kind === "answer"
+                          ? failure.title
+                          : name(failure.botId)}
+                      </p>
+                      {failure.kind === "work" || failure.kind === "answer" ? (
+                        <p className="text-sm text-muted-foreground">{name(failure.botId)}</p>
+                      ) : null}
+                      <p className="text-sm text-muted-foreground">
+                        {failure.kind === "work" ? (
+                          <T>Item worker</T>
+                        ) : failure.kind === "answer" ? (
+                          <T>Item answer</T>
+                        ) : failure.kind === "action" ? (
+                          <T>Bot action</T>
+                        ) : (
+                          <T>Scheduled task</T>
+                        )}
+                      </p>
+                      <p className="mt-2 text-sm">
+                        {"detail" in failure ? (
+                          failure.detail
+                        ) : failure.reason === "dispatch" ? (
+                          <T>Worker dispatch could not be resumed.</T>
+                        ) : failure.reason === "run" ? (
+                          <T>The run failed or was stopped.</T>
+                        ) : failure.reason === "stopped" ? (
+                          <T>The worker was stopped before returning a result.</T>
+                        ) : failure.reason === "no-result" ? (
+                          <T>The run completed without a final result.</T>
+                        ) : failure.reason === "unavailable" ? (
+                          <T>The source or destination conversation is unavailable.</T>
+                        ) : (
+                          <T>The result could not be delivered or the run could not resume.</T>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {failure.kind === "work" || failure.kind === "answer" ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onItem(failure.botId, failure.workId)}
+                        >
+                          <T>Open item</T>
+                        </Button>
+                      ) : failure.kind === "schedule" ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            void navigate({
+                              to: "/settings/scheduled-tasks",
+                              search: { environmentId, taskId: failure.taskId },
+                            })
+                          }
+                        >
+                          <T>Open schedule</T>
+                        </Button>
+                      ) : null}
+                      {threadId !== null &&
+                      shells.some(
+                        (shell) => shell.environmentId === environmentId && shell.id === threadId,
+                      ) ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: {
+                                environmentId,
+                                threadId,
+                              },
+                            })
+                          }
+                        >
+                          <T>Open conversation</T>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })
             ) : (
               <p className="text-sm text-muted-foreground">
                 <T>No delivery or run failures.</T>
@@ -320,7 +343,7 @@ export function BotAttention({
                     <p className="text-sm text-muted-foreground">{root.groupName}</p>
                     {root.reason ? <p className="mt-2 text-sm">{root.reason}</p> : null}
                   </div>
-                  <Button variant="outline" size="sm" onClick={() => onRoom(root.roomId)}>
+                  <Button variant="outline" size="sm" onClick={() => onRoom(root.roomId, root.id)}>
                     <T>Open room</T>
                   </Button>
                 </article>

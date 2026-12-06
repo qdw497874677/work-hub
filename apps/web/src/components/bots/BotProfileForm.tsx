@@ -141,6 +141,12 @@ export function BotProfileForm({
               </span>
             )}
           </div>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Agent-initiated Bot messages, project dispatch, and scheduling require local OpenCode
+              V2. Other providers can still be used for chat.
+            </T>
+          </p>
         </div>
         <label className="space-y-1.5 text-sm">
           <span>

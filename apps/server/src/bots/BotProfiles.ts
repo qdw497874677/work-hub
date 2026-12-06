@@ -156,7 +156,8 @@ const make = Effect.gen(function* () {
     const bot = yield* requireBot(botId);
     const chats = yield* getChats(botId);
     const grants = yield* getGrants(botId);
-    return { bot, chats, grants };
+    const homeProjectId = yield* native.homeProjectId(bot.id);
+    return { bot, homeProjectId, chats, grants };
   });
 
   const create = Effect.fn("BotProfiles.create")(function* (input: BotCreateInput) {

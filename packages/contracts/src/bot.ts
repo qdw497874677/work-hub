@@ -119,6 +119,7 @@ export type BotSetGrantInput = typeof BotSetGrantInput.Type;
 
 export const BotDetail = Schema.Struct({
   bot: BotProfile,
+  homeProjectId: ProjectId,
   chats: Schema.Array(BotChat),
   grants: Schema.Array(BotProjectGrant),
 });
@@ -205,12 +206,19 @@ export const BotRoomsSnapshot = Schema.Struct({
 });
 export type BotRoomsSnapshot = typeof BotRoomsSnapshot.Type;
 
-export const BotRoomLookupInput = Schema.Struct({ roomId: BotRoomId });
+export const BotRoomLookupInput = Schema.Struct({
+  roomId: BotRoomId,
+  before: Schema.optionalKey(BotPostId),
+  after: Schema.optionalKey(BotPostId),
+  rootId: Schema.optionalKey(BotPostId),
+});
 export type BotRoomLookupInput = typeof BotRoomLookupInput.Type;
 export const BotRoomDetail = Schema.Struct({
   room: BotRoom,
   posts: Schema.Array(BotRoomPost),
   roots: Schema.Array(BotRoomRoot),
+  pausedRoots: Schema.Array(BotRoomRoot),
+  nextCursor: Schema.NullOr(BotPostId),
 });
 export type BotRoomDetail = typeof BotRoomDetail.Type;
 

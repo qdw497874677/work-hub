@@ -136,8 +136,12 @@ function invoke<Input, A, E>(
 export function useBotCommands(environmentId: EnvironmentId | null) {
   const registry = useContext(RegistryContext);
   const canWrite = useAtomValue(create.permissionAtom(environmentId));
+  const canReadHome = useAtomValue(readHome.permissionAtom(environmentId));
+  const canSaveHome = useAtomValue(saveHome.permissionAtom(environmentId));
   return {
     canWrite,
+    canReadHome,
+    canSaveHome,
     list: () => invoke(registry, environmentId, list)({}),
     detail: invoke(registry, environmentId, detail),
     create: invoke(registry, environmentId, create),

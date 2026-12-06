@@ -157,19 +157,86 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
   const room = Effect.fn("BotRooms.room")(function* (input: BotRoomLookupInput) {
     yield* deps.requireEnabled;
     const value = yield* readRoom(input.roomId);
-    const posts = yield* sql<{
-      data: string;
-    }>`SELECT data FROM bot_room_posts WHERE room_id = ${input.roomId} ORDER BY seq`;
-    const roots =
-      yield* sql<Root>`SELECT * FROM bot_room_roots WHERE room_id = ${input.roomId} ORDER BY rowid`;
+    if (input.before && input.after) return yield* invalid("Choose one room cursor direction.");
+    const cursor = input.before ?? input.after;
+    const anchor = cursor
+      ? (yield* sql<{
+          seq: number;
+          root_id: string;
+        }>`SELECT seq, root_id FROM bot_room_posts WHERE id = ${cursor} AND room_id = ${input.roomId}`)[0]
+      : undefined;
+    if (cursor && (!anchor || (input.rootId && anchor.root_id !== input.rootId)))
+      return yield* invalid("Room cursor not found.");
+    if (
+      input.rootId &&
+      !(yield* sql<{
+        id: string;
+      }>`SELECT id FROM bot_room_roots WHERE id = ${input.rootId} AND room_id = ${input.roomId}`)
+        .length
+    )
+      return yield* missing("Root");
+    const limit = 51;
+    const rows = input.rootId
+      ? input.after && anchor
+        ? yield* sql<{
+            id: string;
+            root_id: string;
+            data: string;
+          }>`SELECT id, root_id, data FROM bot_room_posts WHERE room_id = ${input.roomId} AND root_id = ${input.rootId} AND seq > ${anchor.seq} ORDER BY seq ASC LIMIT ${limit}`
+        : anchor
+          ? yield* sql<{
+              id: string;
+              root_id: string;
+              data: string;
+            }>`SELECT id, root_id, data FROM bot_room_posts WHERE room_id = ${input.roomId} AND root_id = ${input.rootId} AND seq < ${anchor.seq} ORDER BY seq DESC LIMIT ${limit}`
+          : yield* sql<{
+              id: string;
+              root_id: string;
+              data: string;
+            }>`SELECT id, root_id, data FROM bot_room_posts WHERE room_id = ${input.roomId} AND root_id = ${input.rootId} ORDER BY seq DESC LIMIT ${limit}`
+      : input.after && anchor
+        ? yield* sql<{
+            id: string;
+            root_id: string;
+            data: string;
+          }>`SELECT id, root_id, data FROM bot_room_posts WHERE room_id = ${input.roomId} AND seq > ${anchor.seq} ORDER BY seq ASC LIMIT ${limit}`
+        : anchor
+          ? yield* sql<{
+              id: string;
+              root_id: string;
+              data: string;
+            }>`SELECT id, root_id, data FROM bot_room_posts WHERE room_id = ${input.roomId} AND seq < ${anchor.seq} ORDER BY seq DESC LIMIT ${limit}`
+          : yield* sql<{
+              id: string;
+              root_id: string;
+              data: string;
+            }>`SELECT id, root_id, data FROM bot_room_posts WHERE room_id = ${input.roomId} ORDER BY seq DESC LIMIT ${limit}`;
+    const hasMore = rows.length > 50;
+    const page = rows.slice(0, 50);
+    if (!input.after) page.reverse();
+    const rootIds = [...new Set(page.map((post) => post.root_id))];
+    const roots = rootIds.length
+      ? yield* sql<Root>`SELECT * FROM bot_room_roots WHERE room_id = ${input.roomId} AND id IN ${sql.in(rootIds)}`
+      : [];
+    const paused = input.rootId
+      ? yield* sql<Root>`SELECT * FROM bot_room_roots WHERE room_id = ${input.roomId} AND id = ${input.rootId} AND status = 'paused'`
+      : yield* sql<Root>`SELECT * FROM bot_room_roots WHERE room_id = ${input.roomId} AND status = 'paused' ORDER BY rowid DESC LIMIT 50`;
     return {
       room: value,
-      posts: yield* Effect.forEach(posts, (r) => decodePost(r.data)),
+      posts: yield* Effect.forEach(page, (r) => decodePost(r.data)),
       roots: roots.map((r) => ({
         id: BotPostId.make(r.id),
         status: r.status as "active" | "paused" | "ended" | "stopped",
         reason: r.reason,
       })),
+      pausedRoots: paused.map((root) => ({
+        id: BotPostId.make(root.id),
+        status: "paused" as const,
+        reason: root.reason,
+      })),
+      nextCursor: hasMore
+        ? BotPostId.make(input.after ? page[page.length - 1]!.id : page[0]!.id)
+        : null,
     };
   });
   const saveGroup = Effect.fn("BotRooms.saveGroup")(function* (input: BotGroupSaveInput) {
@@ -348,7 +415,7 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
             .filter((p) => p.id !== original.id)
             .map(
               (p) =>
-                `${p.author.kind === "owner" ? "Owner" : `${p.author.name} (${p.author.threadId})`}: ${p.text}`,
+                `${p.id.startsWith("bot-room-answer:") ? "System (owner answer)" : p.author.kind === "owner" ? "Owner" : `${p.author.name} (${p.author.threadId})`}: ${p.text}`,
             )
             .join("\n")
             .slice(-20000);
@@ -374,9 +441,13 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
                 threadId,
                 commandId,
                 messageId,
-                text: `Room history (published posts only):\n${context}\n\nAddressed post from ${original.author.kind === "owner" ? "Owner" : `${original.author.name} (${original.author.threadId})`}:\n${original.text}\n\nRespond to the addressed post above. Reply exactly NO_REPLY to remain silent.`,
+                text: `Room history (published posts only):\n${context}\n\nAddressed post from ${original.id.startsWith("bot-room-answer:") ? "System (owner answer)" : original.author.kind === "owner" ? "Owner" : `${original.author.name} (${original.author.threadId})`}:\n${original.text}\n\nRespond to the addressed post above. Reply exactly NO_REPLY to remain silent.`,
                 attachments,
-                createdBy: original.author.kind === "owner" ? "user" : "agent",
+                createdBy: original.id.startsWith("bot-room-answer:")
+                  ? "system"
+                  : original.author.kind === "owner"
+                    ? "user"
+                    : "agent",
                 ...(original.author.kind === "bot"
                   ? { senderThreadId: original.author.threadId }
                   : {}),
@@ -588,6 +659,58 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
     else
       yield* sql`UPDATE bot_room_deliveries SET state = 'stale' WHERE state = 'waiting' AND bot_id = ${botId}`;
   });
+  const enqueueOwnerAnswerLocked = Effect.fn("BotRooms.enqueueOwnerAnswerLocked")(
+    function* (input: {
+      readonly roomId: BotRoomId;
+      readonly rootId: BotPostId;
+      readonly botId: BotId;
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly commandId: CommandId;
+      readonly text: string;
+    }) {
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* deps.requireEnabled;
+          const id = BotPostId.make(`bot-room-answer:${key(input.commandId)}`);
+          const prior = yield* sql<{ id: string }>`SELECT id FROM bot_room_posts WHERE id = ${id}`;
+          if (prior.length) return;
+          const rows = yield* sql<
+            Delivery & { room_id: string; root_status: string; active: number }
+          >`SELECT d.*, r.room_id, r.status AS root_status, m.active FROM bot_room_deliveries d JOIN bot_room_roots r ON r.id = d.root_id JOIN bot_room_members m ON m.room_id = r.room_id AND m.bot_id = d.bot_id AND m.generation = d.generation AND m.thread_id = d.thread_id WHERE d.root_id = ${input.rootId} AND r.room_id = ${input.roomId} AND d.bot_id = ${input.botId} AND d.thread_id = ${input.threadId} AND m.active = 1 AND r.status = 'active' AND d.state IN ('waiting', 'sent', 'done') AND (d.run_id = ${input.runId} OR d.run_id IS NULL)`;
+          let source: Delivery | undefined;
+          for (const candidate of rows) {
+            if (
+              candidate.run_id === input.runId ||
+              (candidate.run_id === null &&
+                (yield* deps.findRun(input.threadId, MessageId.make(candidate.message_id)))
+                  ?.runId === input.runId)
+            ) {
+              source = candidate;
+              break;
+            }
+          }
+          if (!source) return yield* invalid("Room source run is no longer active.");
+          const target = yield* readRoom(input.roomId);
+          const group = yield* readGroup(target.groupId);
+          const bot = yield* deps.getBot(input.botId);
+          if (!group.botIds.includes(input.botId) || bot.paused)
+            return yield* invalid("Room member is unavailable.");
+          const value: BotRoomPost = {
+            id,
+            rootId: input.rootId,
+            author: { kind: "owner" },
+            text: input.text,
+            attachments: [],
+            unresolvedMentions: [],
+            createdAt: DateTime.formatIso(yield* DateTime.now),
+          };
+          yield* sql`INSERT INTO bot_room_posts (id, room_id, root_id, command_id, data, seq) VALUES (${id}, ${input.roomId}, ${input.rootId}, ${input.commandId}, ${yield* encodePost(value)}, (SELECT COALESCE(MAX(seq), 0) + 1 FROM bot_room_posts))`;
+          yield* enqueue(target, input.rootId, id, [input.botId], source.depth + 1, null);
+        }),
+      );
+    },
+  );
   const publishResult = Effect.fn("BotRooms.publishResult")(function* (input: {
     readonly roomId: BotRoomId;
     readonly rootId: BotPostId;
@@ -694,6 +817,8 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
     reconcile: (threadId?: ThreadId) => sqlErrors(reconcile(threadId)),
     publishResult: (input: Parameters<typeof publishResult>[0]) => sqlErrors(publishResult(input)),
     expireWaitingLocked: (botId?: BotId) => sqlErrors(expireWaitingLocked(botId)),
+    enqueueOwnerAnswerLocked: (input: Parameters<typeof enqueueOwnerAnswerLocked>[0]) =>
+      sqlErrors(enqueueOwnerAnswerLocked(input)),
     ownsThread: (threadId: ThreadId) => sqlErrors(ownsThread(threadId)),
     sourceForRun: (threadId: ThreadId, runId: RunId) => sqlErrors(sourceForRun(threadId, runId)),
   };

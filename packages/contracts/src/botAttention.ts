@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { MessageId, ScheduledTaskId, ThreadId } from "./baseSchemas.ts";
+import { MessageId, RunId, ScheduledTaskId, ThreadId } from "./baseSchemas.ts";
 import { BotId, BotPostId, BotRoomId } from "./bot.ts";
 import { BotWorkId } from "./botWork.ts";
 
@@ -10,7 +10,7 @@ export const BotAttentionFailure = Schema.Union([
     workId: BotWorkId,
     title: Schema.String,
     threadId: ThreadId,
-    reason: Schema.Literals(["dispatch", "run", "no-result", "delivery"]),
+    reason: Schema.Literals(["dispatch", "run", "stopped", "no-result", "delivery"]),
   }),
   Schema.Struct({
     kind: Schema.Literal("schedule"),
@@ -19,6 +19,22 @@ export const BotAttentionFailure = Schema.Union([
     messageId: MessageId,
     sourceThreadId: ThreadId,
     reason: Schema.Literals(["unavailable", "run", "no-result", "delivery"]),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("action"),
+    id: Schema.String,
+    botId: Schema.NullOr(BotId),
+    sourceThreadId: ThreadId,
+    runId: RunId,
+    detail: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("answer"),
+    id: Schema.String,
+    botId: BotId,
+    workId: BotWorkId,
+    title: Schema.String,
+    detail: Schema.String,
   }),
 ]);
 export type BotAttentionFailure = typeof BotAttentionFailure.Type;

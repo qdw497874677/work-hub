@@ -41,6 +41,16 @@ type Dependencies = {
     projectId: ProjectId,
   ) => Effect.Effect<BotGrantMode | null, BotError>;
   readonly withAdmission: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  readonly deliverOwnerAnswer?: (input: {
+    readonly work: BotWork;
+    readonly question: string | null;
+    readonly answer: string;
+    readonly commandId: CommandId;
+  }) => Effect.Effect<
+    | { readonly ok: true; readonly roomThreadId?: ThreadId }
+    | { readonly ok: false; readonly reason: string },
+    BotError
+  >;
   readonly deliverResult: (input: {
     readonly source: BotWorkSource;
     readonly workId: BotWorkId;
@@ -181,7 +191,10 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     );
     return { work, events: decodedEvents, workers };
   });
-  const updateLocked = Effect.fn("BotWork.updateLocked")(function* (input: BotWorkUpdateInput) {
+  const updateImpl = Effect.fn("BotWork.updateImpl")(function* (
+    input: BotWorkUpdateInput,
+    owner: boolean,
+  ) {
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* deps.requireEnabled;
@@ -203,11 +216,18 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         );
         yield* sql`UPDATE bot_work SET data = ${data} WHERE id = ${work.id}`;
         yield* sql`INSERT INTO bot_work_events (command_id, work_id, data) VALUES (${input.commandId}, ${work.id}, ${eventData})`;
+        if (owner && work.status === "waiting-owner" && input.comment.trim()) {
+          const snapshot = yield* encodeWork(work).pipe(
+            Effect.mapError(unavailable("Encode work")),
+          );
+          yield* sql`INSERT INTO bot_work_owner_answers (command_id, work_id, work_snapshot, answer) VALUES (${input.commandId}, ${work.id}, ${snapshot}, ${input.comment})`;
+        }
         return value;
       }),
     );
   });
-  const update = (input: BotWorkUpdateInput) => deps.withAdmission(updateLocked(input));
+  const updateLocked = (input: BotWorkUpdateInput) => updateImpl(input, false);
+  const update = (input: BotWorkUpdateInput) => deps.withAdmission(updateImpl(input, true));
   const dispatchLocked = Effect.fn("BotWork.dispatchLocked")(function* (
     input: BotWorkDispatchInput,
   ) {
@@ -359,10 +379,56 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     );
     return workers.flat();
   });
+  const reconcileOwnerAnswersLocked = Effect.fn("BotWork.reconcileOwnerAnswersLocked")(
+    function* () {
+      yield* deps.requireEnabled;
+      const roomThreadIds = new Set<ThreadId>();
+      const answers = yield* sql<{
+        command_id: string;
+        work_snapshot: string;
+        answer: string;
+      }>`SELECT command_id, work_snapshot, answer FROM bot_work_owner_answers WHERE delivered = 0 ORDER BY rowid`;
+      for (const answer of answers) {
+        const work = yield* decodeWork(answer.work_snapshot).pipe(
+          Effect.mapError(unavailable("Decode work")),
+        );
+        const outcome = yield* deps.withAdmission(
+          Effect.gen(function* () {
+            if ((yield* Effect.result(deps.requireActive(work.botId)))._tag === "Failure")
+              return null;
+            if (!deps.deliverOwnerAnswer)
+              return { ok: false as const, reason: "Owner answer delivery is unavailable." };
+            return yield* deps
+              .deliverOwnerAnswer({
+                work,
+                question: work.waitingReason,
+                answer: answer.answer,
+                commandId: CommandId.make(`bot-owner-answer:${key(answer.command_id)}`),
+              })
+              .pipe(
+                Effect.orElseSucceed(() => ({
+                  ok: false as const,
+                  reason: "Owner answer delivery failed.",
+                })),
+              );
+          }),
+        );
+        if (outcome === null) continue;
+        if (outcome.ok) {
+          yield* sql`UPDATE bot_work_owner_answers SET delivered = 1, delivery_error = NULL WHERE command_id = ${answer.command_id}`;
+          if (outcome.roomThreadId) roomThreadIds.add(outcome.roomThreadId);
+        } else
+          yield* sql`UPDATE bot_work_owner_answers SET delivery_error = ${outcome.reason} WHERE command_id = ${answer.command_id}`;
+      }
+      return [...roomThreadIds] as ReadonlyArray<ThreadId>;
+    },
+  );
+  const reconcileOwnerAnswers = () => reconcileLock.withPermit(reconcileOwnerAnswersLocked());
   const reconcile = Effect.fn("BotWork.reconcile")(function* () {
     return yield* reconcileLock.withPermit(
       Effect.gen(function* () {
-        yield* deps.requireEnabled;
+        const roomThreadIds = yield* reconcileOwnerAnswersLocked();
+        yield* sql`UPDATE bot_work_workers SET delivery_error = 'Worker run was stopped or cancelled.' WHERE state = 'stopped' AND delivery_error IS NULL`;
         const rows =
           yield* sql<WorkerRow>`SELECT * FROM bot_work_workers WHERE state = 'pending' OR (state = 'completed' AND delivered = 0)`;
         for (const row of rows) {
@@ -398,15 +464,26 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
             );
             yield* sql.withTransaction(
               Effect.gen(function* () {
-                const failure = found.state === "failed" ? "Worker run failed." : null;
+                const failure =
+                  found.state === "failed"
+                    ? "Worker run failed."
+                    : found.state === "stopped"
+                      ? "Worker run was stopped or cancelled."
+                      : null;
                 yield* sql`UPDATE bot_work_workers SET state = ${found.state}, run_id = ${found.runId}, result = ${found.reply}, delivery_error = ${failure} WHERE command_id = ${row.command_id} AND state = 'pending'`;
-                yield* sql`INSERT OR IGNORE INTO bot_work_events (command_id, work_id, data) VALUES (${event.commandId}, ${work.id}, ${eventData})`;
+                if (found.state === "completed")
+                  yield* sql`INSERT OR IGNORE INTO bot_work_events (command_id, work_id, data) VALUES (${event.commandId}, ${work.id}, ${eventData})`;
               }),
             );
             row.state = found.state;
             row.run_id = found.runId;
             row.result = found.reply;
-            row.delivery_error = found.state === "failed" ? "Worker run failed." : null;
+            row.delivery_error =
+              found.state === "failed"
+                ? "Worker run failed."
+                : found.state === "stopped"
+                  ? "Worker run was stopped or cancelled."
+                  : null;
           } else if (found) {
             yield* sql`UPDATE bot_work_workers SET run_id = ${found.runId} WHERE command_id = ${row.command_id}`;
           }
@@ -450,6 +527,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
           else
             yield* sql`UPDATE bot_work_workers SET delivery_error = ${outcome.reason} WHERE command_id = ${row.command_id}`;
         }
+        return roomThreadIds;
       }),
     );
   });
@@ -465,6 +543,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     instruct,
     stop,
     activeWorkers,
+    reconcileOwnerAnswers,
     reconcile,
   };
 });
