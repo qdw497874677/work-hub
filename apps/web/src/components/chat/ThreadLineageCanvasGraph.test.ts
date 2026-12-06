@@ -3,8 +3,10 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildLineageGraph,
+  findLineageGroup,
   lineageBranchKey,
   lineagePath,
+  revealLineageFocus,
   visibleLineageChildren,
 } from "./ThreadLineageCanvasGraph";
 
@@ -18,6 +20,9 @@ const node = (
   parentThreadId: parent ? ThreadId.make(parent) : null,
   relationship,
   sourceUnavailable: false,
+  tags: [],
+  visibilityParentThreadId: null,
+  visibilitySourceUnavailable: false,
   archived: false,
   worktree: false,
   running: false,
@@ -60,5 +65,41 @@ describe("thread lineage graph", () => {
     expect(
       visibleLineageChildren([agent], forks[14]!.threadId, root.threadId, rootPath, {}, 3),
     ).toEqual([]);
+  });
+
+  it("keeps prior reveals and explicit collapses when focus changes, and finds a group after its root arrives", () => {
+    const root = node("root", null, null);
+    const first = node("first", "root");
+    const sibling = node("sibling", "root");
+    const child = node("child", "first");
+    const graph = buildLineageGraph([root, first, sibling, child]);
+    const initially = { [lineageBranchKey(first.threadId, "fork")]: false };
+    const disclosure = revealLineageFocus(sibling.threadId, first.threadId, graph.byId, initially);
+    expect(disclosure[lineageBranchKey(root.threadId, "fork")]).toBe(true);
+    expect(disclosure[lineageBranchKey(first.threadId, "fork")]).toBe(false);
+    expect(disclosure[lineageBranchKey(sibling.threadId, "fork")]).toBe(true);
+    expect(
+      visibleLineageChildren(
+        [child],
+        first.threadId,
+        sibling.threadId,
+        lineagePath(sibling.threadId, graph.byId),
+        disclosure,
+        12,
+      ),
+    ).toEqual([]);
+    expect(
+      visibleLineageChildren(
+        [child],
+        first.threadId,
+        child.threadId,
+        lineagePath(child.threadId, graph.byId),
+        disclosure,
+        12,
+      ),
+    ).toEqual([child]);
+    const partial = buildLineageGraph([first, child]);
+    const merged = buildLineageGraph([root, first, sibling, child]);
+    expect(findLineageGroup(merged.groups, partial.groups[0]!.id)?.id).toBe(root.threadId);
   });
 });

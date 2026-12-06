@@ -6,8 +6,10 @@ import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 import {
   buildLineageGraph,
+  findLineageGroup,
   lineageBranchKey,
   lineagePath,
+  revealLineageFocus,
   visibleLineageChildren,
 } from "./ThreadLineageCanvasGraph";
 import {
@@ -139,29 +141,38 @@ export function ThreadLineageCanvas({
 }) {
   const gt = useGT();
   const graph = buildLineageGraph(nodes);
-  const activeGroup = graph.groups.find((group) =>
-    group.nodes.some((node) => node.threadId === activeThreadId),
-  );
+  const activeGroup = findLineageGroup(graph.groups, activeThreadId);
   const [sessionState, setSessionState] = useState(() => getLineageSession(sessionKey).state);
   const { selectedId, groups: states, groupLimit } = sessionState;
   const viewport = useRef<HTMLDivElement | null>(null);
   const positions = useRef<Record<string, { left: number; top: number }>>({});
   const group =
-    graph.groups.find((item) => item.id === selectedId) ?? activeGroup ?? graph.groups[0];
+    findLineageGroup(graph.groups, selectedId) ??
+    findLineageGroup(graph.groups, selectedId ? (states[selectedId]?.focus ?? null) : null) ??
+    activeGroup ??
+    graph.groups[0];
   if (!group)
     return (
       <div className="p-6 text-sm text-muted-foreground">
         <T>No threads to show.</T>
       </div>
     );
-  const state = states[group.id] ?? {
-    focus: group.nodes.some((node) => node.threadId === activeThreadId)
-      ? activeThreadId
-      : group.roots[0]!.threadId,
-    disclosure: {},
-    limits: {},
-    budget: NODE_PAGE,
-  };
+  const stateKey =
+    selectedId &&
+    (findLineageGroup([group], selectedId) ||
+      findLineageGroup([group], states[selectedId]?.focus ?? null))
+      ? selectedId
+      : (group.nodes.find((node) => Object.hasOwn(states, node.threadId))?.threadId ?? group.id);
+  const groupId = group.id;
+  const state = states[stateKey] ??
+    states[group.id] ?? {
+      focus: group.nodes.some((node) => node.threadId === activeThreadId)
+        ? activeThreadId
+        : group.roots[0]!.threadId,
+      disclosure: {},
+      limits: {},
+      budget: NODE_PAGE,
+    };
   const focus = group.nodes.some((node) => node.threadId === state.focus)
     ? state.focus
     : group.roots[0]!.threadId;
@@ -176,31 +187,43 @@ export function ThreadLineageCanvas({
     setSessionState(next);
   }
   function update(next: GroupState) {
-    commit({ ...sessionState, groups: { ...states, [group!.id]: next } });
+    commit({ ...sessionState, selectedId: stateKey, groups: { ...states, [stateKey]: next } });
   }
   function savePosition() {
     if (viewport.current) {
       const { scrollLeft, scrollTop } = viewport.current;
-      positions.current[group!.id] = { left: scrollLeft, top: scrollTop };
-      saveLineagePosition(sessionKey, group!.id, scrollLeft, scrollTop);
+      positions.current[stateKey] = { left: scrollLeft, top: scrollTop };
+      saveLineagePosition(sessionKey, stateKey, scrollLeft, scrollTop);
     }
   }
   function selectGroup(id: ThreadId) {
     savePosition();
-    commit({ ...sessionState, selectedId: id });
+    const target = graph.groups.find((item) => item.id === id);
+    const savedKey = target?.nodes.find((node) => Object.hasOwn(states, node.threadId))?.threadId;
+    commit({ ...sessionState, selectedId: savedKey ?? id });
   }
   function locate() {
     if (!activeGroup) return;
     savePosition();
-    const old = states[activeGroup.id];
+    const targetKey =
+      groupId === activeGroup.id
+        ? stateKey
+        : (activeGroup.nodes.find((node) => Object.hasOwn(states, node.threadId))?.threadId ??
+          activeGroup.id);
+    const old = states[targetKey];
     commit({
       ...sessionState,
-      selectedId: activeGroup.id,
+      selectedId: targetKey,
       groups: {
         ...states,
-        [activeGroup.id]: {
+        [targetKey]: {
           focus: activeThreadId,
-          disclosure: old?.disclosure ?? {},
+          disclosure: revealLineageFocus(
+            activeThreadId,
+            old?.focus ?? activeThreadId,
+            graph.byId,
+            old?.disclosure ?? {},
+          ),
           limits: old?.limits ?? {},
           budget: old?.budget ?? NODE_PAGE,
         },
@@ -216,14 +239,12 @@ export function ThreadLineageCanvas({
     const { node } = item;
     const all = graph.children.get(node.threadId) ?? [];
     return (
-      <li
-        key={node.threadId}
-        className="flex flex-col items-start gap-2 md:flex-row md:items-center md:gap-0"
-      >
+      <li key={node.threadId} className="flex flex-col items-start gap-2 md:flex-row md:gap-0">
         <div
-          className="w-64 shrink-0 rounded-lg border border-border bg-card p-3 shadow-sm data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15"
+          className="w-64 shrink-0 rounded-lg border border-border bg-card p-3 shadow-sm data-[archived=true]:bg-muted/50 data-[archived=true]:text-muted-foreground data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15"
           data-focused={focus === node.threadId}
           data-lineage-focus={focus === node.threadId}
+          data-archived={node.archived}
         >
           {node.parentThreadId && (
             <div className="mb-1.5 flex items-center gap-1 text-2xs font-medium text-muted-foreground">
@@ -240,7 +261,17 @@ export function ThreadLineageCanvas({
             type="button"
             onClick={() => {
               if (focus === node.threadId && !node.archived) onOpenThread(node.threadId);
-              else update({ ...current, focus: node.threadId });
+              else
+                update({
+                  ...current,
+                  focus: node.threadId,
+                  disclosure: revealLineageFocus(
+                    node.threadId,
+                    focus,
+                    graph.byId,
+                    current.disclosure,
+                  ),
+                });
             }}
             aria-pressed={focus === node.threadId}
             className="block w-full cursor-pointer rounded-sm text-left text-sm font-medium break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -269,14 +300,14 @@ export function ThreadLineageCanvas({
               </span>
             )}
           </div>
-          {focus === node.threadId && !node.archived && node.threadId !== activeThreadId && (
-            <div className="mt-2">
+          <div className="mt-2 h-6">
+            {focus === node.threadId && !node.archived && node.threadId !== activeThreadId && (
               <Button size="xs" variant="outline" onClick={() => onOpenThread(node.threadId)}>
                 <T>Open conversation</T>
                 <ArrowRightIcon />
               </Button>
-            </div>
-          )}
+            )}
+          </div>
           {all.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1 border-t border-border/60 pt-2">
               {(["fork", "subagent", "sideChat"] as const).map((relation) => {
@@ -311,7 +342,7 @@ export function ThreadLineageCanvas({
         {item.children.length > 0 && (
           <>
             <div
-              className="ml-5 h-4 border-l border-border md:ml-0 md:h-0 md:w-8 md:border-t md:border-l-0"
+              className="ml-5 h-4 border-l border-border md:mt-6 md:ml-0 md:h-0 md:w-8 md:border-t md:border-l-0"
               aria-hidden="true"
             />
             <ul className="ml-5 flex list-none flex-col gap-4 border-l border-border pl-4 md:ml-0 md:gap-5 md:pl-6">
@@ -400,8 +431,8 @@ export function ThreadLineageCanvas({
           </div>
         </aside>
         <LineageViewport
-          key={group.id}
-          groupId={group.id}
+          key={stateKey}
+          groupId={stateKey}
           sessionKey={sessionKey}
           viewport={viewport}
           positions={positions}

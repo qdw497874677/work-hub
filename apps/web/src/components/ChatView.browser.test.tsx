@@ -5,6 +5,7 @@ import {
   RunId,
   ThreadId,
   WS_METHODS,
+  type GetProjectThreadLineageInput,
   type ProjectThreadLineageNode,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -121,32 +122,45 @@ it("focuses a related thread without navigating, preserves the draft, and restor
   const source = threadWithHistory("lineage-source", 1);
   const fork = threadWithHistory("lineage-fork", 1);
   const independent = threadWithHistory("lineage-independent", 1);
-  using _environment = installFakeEnvironment([source, fork, independent], {
+  const hidden = threadWithHistory("lineage-hidden", 1);
+  using _environment = installFakeEnvironment([source, fork], {
     projectThreadLineage: true,
+    settings: { hideTaggedThreads: true, hiddenThreadTags: ["private"] },
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const nodes: ProjectThreadLineageNode[] = [source, fork, independent].map((thread) => ({
+  const nodes: ProjectThreadLineageNode[] = [source, fork, independent, hidden].map((thread) => ({
     threadId: thread.id,
     title: thread.title,
     parentThreadId: thread === fork ? source.id : null,
     relationship: thread === fork ? "fork" : null,
     sourceUnavailable: false,
+    tags: thread === hidden ? ["private"] : [],
+    visibilityParentThreadId: null,
+    visibilitySourceUnavailable: false,
     archived: false,
     worktree: thread === independent,
     running: false,
     createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
   }));
-  using _lineage = answerRpc(ORCHESTRATION_V2_WS_METHODS.getProjectThreadLineage, () =>
-    Effect.succeed({ nodes, nextCursor: null }),
+  const readLineage = vi.fn((input: GetProjectThreadLineageInput) =>
+    Effect.succeed(
+      input.cursor === undefined
+        ? { nodes: nodes.slice(0, 2), nextCursor: fork.id }
+        : { nodes: nodes.slice(2), nextCursor: null },
+    ),
   );
+  using _lineage = answerRpc(ORCHESTRATION_V2_WS_METHODS.getProjectThreadLineage, readLineage);
 
   const sourcePath = `/${ENVIRONMENT_ID}/${source.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [sourcePath] }));
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   await userEvent.click(editor);
@@ -161,6 +175,13 @@ it("focuses a related thread without navigating, preserves the draft, and restor
   const groups = page.getByRole("complementary", { name: "Thread groups" });
   const sourceGroup = groups.getByRole("button", { name: /Thread lineage-source/ });
   const independentGroup = groups.getByRole("button", { name: /Thread lineage-independent/ });
+  expect(readLineage).toHaveBeenCalledWith({ projectId: PROJECT_ID, focusThreadId: source.id });
+  expect(readLineage.mock.calls.some(([input]) => input.cursor !== undefined)).toBe(false);
+  await userEvent.click(page.getByRole("button", { name: "Load more", exact: true }));
+  await expect.element(independentGroup).toBeVisible();
+  await expect
+    .element(groups.getByRole("button", { name: /Thread lineage-hidden/ }))
+    .not.toBeInTheDocument();
   await userEvent.click(independentGroup);
   await expect.element(independentGroup).toHaveAttribute("aria-current", "true");
   await expect.element(sourceGroup.getByText("Conversation", { exact: true })).toBeVisible();

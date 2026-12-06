@@ -4447,6 +4447,9 @@ export const ProjectThreadLineageNode = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationship: Schema.NullOr(Schema.Literals(["fork", "subagent", "sideChat"])),
   sourceUnavailable: Schema.Boolean,
+  tags: Schema.Array(Schema.String),
+  visibilityParentThreadId: Schema.NullOr(ThreadId),
+  visibilitySourceUnavailable: Schema.Boolean,
   archived: Schema.Boolean,
   worktree: Schema.Boolean,
   running: Schema.Boolean,
@@ -4457,6 +4460,7 @@ export type ProjectThreadLineageNode = typeof ProjectThreadLineageNode.Type;
 export const GetProjectThreadLineageInput = Schema.Struct({
   projectId: ProjectId,
   cursor: Schema.optionalKey(ThreadId),
+  focusThreadId: Schema.optionalKey(ThreadId),
 });
 export type GetProjectThreadLineageInput = typeof GetProjectThreadLineageInput.Type;
 export const ProjectThreadLineagePage = Schema.Struct({

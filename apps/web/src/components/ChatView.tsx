@@ -4495,7 +4495,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
           {lineageEnabled && activeProject && (
             <ThreadLineagePane
-              key={lineageView.sessionKey}
+              key={`${lineageView.sessionKey}:${environmentId}:${activeProject.id}`}
               active={relationsVisible}
               activeThreadId={threadId}
               environmentId={environmentId}

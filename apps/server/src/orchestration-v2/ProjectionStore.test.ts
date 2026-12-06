@@ -3470,7 +3470,7 @@ it.effect("pages project lineage without leaking unavailable sources", () =>
           VALUES (${id}, ${project}, ${id}, 'test', 'test', 'full-access', 'default', ${now}, ${now},
             ${archived ? now : null}, ${deleted ? now : null}, ${JSON.stringify(payload)})
         `;
-    yield* insert("a-parent", projectId, { lineage: {} }, true, false);
+    yield* insert("a-parent", projectId, { lineage: {}, tags: ["private"] }, true, false);
     yield* insert("b-other", "project:other", { lineage: {} }, false, false);
     yield* insert(
       "c-local",
@@ -3510,6 +3510,9 @@ it.effect("pages project lineage without leaking unavailable sources", () =>
       parentThreadId: ThreadId.make("a-parent"),
       relationship: "sideChat",
       sourceUnavailable: false,
+      tags: [],
+      visibilityParentThreadId: ThreadId.make("a-parent"),
+      visibilitySourceUnavailable: false,
       archived: false,
       worktree: true,
       running: false,
@@ -3529,6 +3532,117 @@ it.effect("pages project lineage without leaking unavailable sources", () =>
       new Set([...first.nodes, ...second.nodes].map((node) => node.threadId)).size,
       253,
     );
+
+    yield* insert(
+      "zz-focus",
+      projectId,
+      { lineage: { parentThreadId: "c-local", relationshipToParent: "fork" }, tags: ["focus"] },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-visibility",
+      projectId,
+      {
+        lineage: { parentThreadId: "a-parent", relationshipToParent: "subagent" },
+        forkedFrom: { type: "run", threadId: "zz-focus", runId: "run:1" },
+      },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-external",
+      projectId,
+      {
+        lineage: { parentThreadId: "b-other", sideChat: true },
+      },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-delegated",
+      projectId,
+      { lineage: {}, delegatedFrom: { threadId: "b-other" } },
+      false,
+      false,
+    );
+    yield* sql`
+      WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 15)
+      INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+         interaction_mode, created_at, updated_at, payload_json)
+      SELECT 'zz-child-' || printf('%02d', i), ${projectId}, 'child', 'test', 'test', 'full-access',
+        'default', ${now}, ${now}, '{"lineage":{"parentThreadId":"zz-focus","relationshipToParent":"fork"}}' FROM n
+    `;
+    const focused = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("zz-focus"),
+    });
+    assert.strictEqual(focused.nextCursor, first.nextCursor);
+    assert.strictEqual(
+      new Set(focused.nodes.map((node) => node.threadId)).size,
+      focused.nodes.length,
+    );
+    assert.deepStrictEqual(focused.nodes.find((node) => node.threadId === "zz-focus")?.tags, [
+      "focus",
+    ]);
+    assert.strictEqual(
+      focused.nodes.filter((node) => node.threadId.startsWith("zz-child-")).length,
+      16,
+    );
+    assert.deepStrictEqual(focused.nodes.find((node) => node.threadId === "a-parent")?.tags, [
+      "private",
+    ]);
+    const next = yield* store.getProjectThreadLineage({
+      projectId,
+      cursor: focused.nextCursor!,
+      focusThreadId: ThreadId.make("a-parent"),
+    });
+    assert.isFalse(next.nodes.some((node) => node.threadId === "a-parent"));
+    const visible = next.nodes.find((node) => node.threadId === "zz-visibility")!;
+    assert.strictEqual(visible.parentThreadId, "zz-focus");
+    assert.strictEqual(visible.visibilityParentThreadId, "a-parent");
+    assert.strictEqual(visible.visibilitySourceUnavailable, false);
+    const external = next.nodes.find((node) => node.threadId === "zz-external")!;
+    assert.strictEqual(external.visibilityParentThreadId, null);
+    assert.strictEqual(external.visibilitySourceUnavailable, true);
+    assert.strictEqual(
+      next.nodes.find((node) => node.threadId === "zz-delegated")?.visibilitySourceUnavailable,
+      true,
+    );
+    const visibilityFocus = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("zz-visibility"),
+    });
+    assert.isTrue(visibilityFocus.nodes.some((node) => node.threadId === "zz-focus"));
+    assert.isTrue(visibilityFocus.nodes.some((node) => node.threadId === "a-parent"));
+    assert.isFalse(visibilityFocus.nodes.some((node) => node.threadId === "b-other"));
+    yield* insert(
+      "zz-cycle-a",
+      projectId,
+      { lineage: { parentThreadId: "zz-cycle-b", relationshipToParent: "fork" } },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-cycle-b",
+      projectId,
+      { lineage: { parentThreadId: "zz-cycle-a", relationshipToParent: "fork" } },
+      false,
+      false,
+    );
+    const cycle = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("zz-cycle-a"),
+    });
+    assert.isTrue(cycle.nodes.some((node) => node.threadId === "zz-cycle-a"));
+    assert.isTrue(cycle.nodes.some((node) => node.threadId === "zz-cycle-b"));
+    assert.strictEqual(new Set(cycle.nodes.map((node) => node.threadId)).size, cycle.nodes.length);
+    const deletedFocus = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("e-deleted"),
+    });
+    assert.isFalse(deletedFocus.nodes.some((node) => node.threadId === "e-deleted"));
   }).pipe(Effect.provide(layerTest)),
 );
 

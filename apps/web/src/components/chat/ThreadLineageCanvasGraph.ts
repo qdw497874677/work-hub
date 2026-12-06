@@ -74,6 +74,28 @@ export function lineageBranchKey(id: ThreadId, relation: string) {
   return `${id}:${relation}`;
 }
 
+export function revealLineageFocus(
+  focus: ThreadId,
+  previousFocus: ThreadId,
+  byId: ReadonlyMap<ThreadId, ProjectThreadLineageNode>,
+  disclosure: LineageDisclosure,
+) {
+  const next = { ...disclosure };
+  for (const id of lineagePath(previousFocus, byId)) {
+    const key = lineageBranchKey(id, "fork");
+    if (next[key] === undefined) next[key] = true;
+  }
+  const key = lineageBranchKey(focus, "fork");
+  if (next[key] === undefined) next[key] = true;
+  return next;
+}
+
+export function findLineageGroup(groups: readonly LineageGroup[], anchor: ThreadId | null) {
+  return anchor
+    ? groups.find((group) => group.nodes.some((node) => node.threadId === anchor))
+    : undefined;
+}
+
 export function visibleLineageChildren(
   children: readonly ProjectThreadLineageNode[],
   parentId: ThreadId,

@@ -10500,8 +10500,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getProjectThreadLineage: ProjectionStoreV2Shape["getProjectThreadLineage"] = Effect.fn(
       "ProjectionStore.getProjectThreadLineage",
-    )(function* ({ projectId, cursor }) {
+    )(function* ({ projectId, cursor, focusThreadId }) {
       const pageSize = 250;
+      const focusIds =
+        cursor === undefined && focusThreadId !== undefined
+          ? yield* sql<{ readonly thread_id: string }>`
+            WITH RECURSIVE ancestors(thread_id) AS (
+              SELECT thread_id FROM orchestration_v2_projection_threads
+              WHERE project_id = ${projectId} AND thread_id = ${focusThreadId}
+                AND deleted_at IS NULL
+                AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1
+              UNION
+              SELECT parent.thread_id
+              FROM ancestors a
+              JOIN orchestration_v2_projection_threads child ON child.thread_id = a.thread_id
+              JOIN orchestration_v2_projection_threads parent
+                ON parent.thread_id IN (
+                  CASE WHEN json_extract(child.payload_json, '$.forkedFrom.type') = 'run'
+                    THEN json_extract(child.payload_json, '$.forkedFrom.threadId')
+                    ELSE json_extract(child.payload_json, '$.lineage.parentThreadId') END,
+                  CASE WHEN json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                      OR json_extract(child.payload_json, '$.lineage.sideChat') = 1
+                    THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END
+                )
+              WHERE parent.project_id = ${projectId} AND parent.deleted_at IS NULL
+                AND json_extract(parent.payload_json, '$.lineage.workflowStep') IS NOT 1
+              LIMIT 512
+            ), children AS (
+              SELECT t.thread_id FROM orchestration_v2_projection_threads t
+              WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
+                AND CASE WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+                  THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
+                  ELSE json_extract(t.payload_json, '$.lineage.parentThreadId') END = ${focusThreadId}
+                AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+                AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+                AND EXISTS (SELECT 1 FROM ancestors WHERE thread_id = ${focusThreadId})
+              ORDER BY t.thread_id LIMIT 16
+            )
+            SELECT thread_id FROM ancestors UNION SELECT thread_id FROM children
+          `
+          : [];
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly title: string;
@@ -10511,65 +10550,114 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly running: number;
         readonly parent_id: string | null;
         readonly visible_parent_id: string | null;
+        readonly visibility_parent_id: string | null;
+        readonly visibility_parent_visible_id: string | null;
         readonly relationship: string | null;
         readonly side_chat: number | null;
         readonly fork_type: string | null;
         readonly delegated: number;
+        readonly tags: string | null;
+        readonly in_page: number;
       }>`
         WITH page AS (
-          SELECT t.thread_id, t.title, t.created_at, t.archived_at, t.payload_json,
-            CASE WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
-              THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
-              ELSE json_extract(t.payload_json, '$.lineage.parentThreadId') END AS parent_id
+          SELECT t.thread_id
           FROM orchestration_v2_projection_threads t
           WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
             AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
             ${cursor === undefined ? sql`` : sql`AND t.thread_id > ${cursor}`}
           ORDER BY t.thread_id ASC LIMIT ${pageSize + 1}
+        ), selected AS (
+          SELECT thread_id FROM page
+          ${
+            focusIds.length === 0
+              ? sql``
+              : sql`UNION SELECT thread_id FROM orchestration_v2_projection_threads
+                    WHERE project_id = ${projectId}
+                      AND thread_id IN ${sql.in(focusIds.map((row) => row.thread_id))}
+                      AND deleted_at IS NULL
+                      AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1`
+          }
+        ), selected_threads AS (
+          SELECT t.thread_id, t.title, t.created_at, t.archived_at, t.payload_json,
+            CASE WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+              THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
+              ELSE json_extract(t.payload_json, '$.lineage.parentThreadId') END AS parent_id,
+            CASE WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                OR json_extract(t.payload_json, '$.lineage.sideChat') = 1
+              THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END AS visibility_parent_id
+          FROM selected s JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
         )
         SELECT p.thread_id, p.title, p.created_at, p.archived_at, p.parent_id,
-          parent.thread_id AS visible_parent_id,
+          parent.thread_id AS visible_parent_id, p.visibility_parent_id,
+          visibility_parent.thread_id AS visibility_parent_visible_id,
           json_extract(p.payload_json, '$.lineage.relationshipToParent') AS relationship,
           json_extract(p.payload_json, '$.lineage.sideChat') AS side_chat,
           json_extract(p.payload_json, '$.forkedFrom.type') AS fork_type,
           json_type(p.payload_json, '$.delegatedFrom') IS 'object' AS delegated,
+          json_extract(p.payload_json, '$.tags') AS tags,
           json_extract(p.payload_json, '$.worktreePath') IS NOT NULL AS worktree,
+          EXISTS (SELECT 1 FROM page WHERE page.thread_id = p.thread_id) AS in_page,
           EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs r
             WHERE r.thread_id = p.thread_id AND r.status IN ('preparing', 'starting', 'running', 'waiting')
           ) AS running
-        FROM page p
+        FROM selected_threads p
         LEFT JOIN orchestration_v2_projection_threads parent
           ON parent.thread_id = p.parent_id AND parent.project_id = ${projectId}
           AND parent.deleted_at IS NULL
           AND json_extract(parent.payload_json, '$.lineage.workflowStep') IS NOT 1
+        LEFT JOIN orchestration_v2_projection_threads visibility_parent
+          ON visibility_parent.thread_id = p.visibility_parent_id AND visibility_parent.project_id = ${projectId}
+          AND visibility_parent.deleted_at IS NULL
+          AND json_extract(visibility_parent.payload_json, '$.lineage.workflowStep') IS NOT 1
         ORDER BY p.thread_id ASC
       `;
-      const nodes = rows.slice(0, pageSize).map((row) => {
-        const relationship: "fork" | "subagent" | "sideChat" | null =
-          row.side_chat === 1
-            ? "sideChat"
-            : row.relationship === "subagent"
-              ? "subagent"
-              : row.parent_id !== null || row.fork_type !== null
-                ? "fork"
-                : null;
-        return {
-          threadId: ThreadId.make(row.thread_id),
-          title: row.title,
-          parentThreadId:
-            row.visible_parent_id === null ? null : ThreadId.make(row.visible_parent_id),
-          relationship,
-          sourceUnavailable:
-            (row.parent_id !== null && row.visible_parent_id === null) ||
-            (row.parent_id === null && (row.fork_type !== null || row.delegated === 1)),
-          archived: row.archived_at !== null,
-          worktree: row.worktree === 1,
-          running: row.running === 1,
-          createdAt: DateTime.makeUnsafe(row.created_at),
-        };
-      });
-      return { nodes, nextCursor: rows.length > pageSize ? nodes[pageSize - 1]!.threadId : null };
+      const pageRows = rows.filter((row) => row.in_page === 1);
+      const pageIds = new Set(pageRows.slice(0, pageSize).map((row) => row.thread_id));
+      const extraIds = new Set(focusIds.map((row) => row.thread_id));
+      const nodes = rows
+        .filter((row) => pageIds.has(row.thread_id) || extraIds.has(row.thread_id))
+        .map((row) => {
+          const relationship: "fork" | "subagent" | "sideChat" | null =
+            row.side_chat === 1
+              ? "sideChat"
+              : row.relationship === "subagent"
+                ? "subagent"
+                : row.parent_id !== null || row.fork_type !== null
+                  ? "fork"
+                  : null;
+          const inheritsVisibility = row.side_chat === 1 || row.relationship === "subagent";
+          const parsedTags: unknown = row.tags === null ? [] : JSON.parse(row.tags);
+          return {
+            threadId: ThreadId.make(row.thread_id),
+            title: row.title,
+            parentThreadId:
+              row.visible_parent_id === null ? null : ThreadId.make(row.visible_parent_id),
+            relationship,
+            sourceUnavailable:
+              (row.parent_id !== null && row.visible_parent_id === null) ||
+              (row.parent_id === null && (row.fork_type !== null || row.delegated === 1)),
+            tags: Array.isArray(parsedTags)
+              ? parsedTags.filter((tag): tag is string => typeof tag === "string")
+              : [],
+            visibilityParentThreadId:
+              row.visibility_parent_visible_id === null
+                ? null
+                : ThreadId.make(row.visibility_parent_visible_id),
+            visibilitySourceUnavailable: inheritsVisibility
+              ? row.visibility_parent_visible_id === null
+              : row.delegated === 1,
+            archived: row.archived_at !== null,
+            worktree: row.worktree === 1,
+            running: row.running === 1,
+            createdAt: DateTime.makeUnsafe(row.created_at),
+          };
+        });
+      return {
+        nodes,
+        nextCursor:
+          pageRows.length > pageSize ? ThreadId.make(pageRows[pageSize - 1]!.thread_id) : null,
+      };
     }, Effect.mapError(shellSnapshotReadError));
 
     const getThreadLinkMetadata = Effect.fn("ProjectionStore.getThreadLinkMetadata")(function* (
