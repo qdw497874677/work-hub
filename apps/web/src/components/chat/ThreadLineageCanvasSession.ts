@@ -1,4 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts";
+import type { CanvasView } from "~/lib/canvasView";
 import type { LineageDisclosure } from "./ThreadLineageCanvasGraph";
 
 export type LineageGroupState = {
@@ -14,9 +15,11 @@ export type LineageSessionState = {
   groupLimit: number;
 };
 
+export type LineageView = CanvasView;
+
 type Session = {
   state: LineageSessionState;
-  positions: Record<string, { left: number; top: number }>;
+  views: Record<string, LineageView>;
 };
 const sessions = new Map<string, Session>();
 const MAX_SESSIONS = 20;
@@ -30,7 +33,7 @@ export function getLineageSession(key: string | undefined): Session {
   }
   const session: Session = {
     state: { selectedId: null, groups: {}, groupLimit: 20 },
-    positions: {},
+    views: {},
   };
   if (key) {
     sessions.set(key, session);
@@ -46,15 +49,10 @@ export function setLineageSessionState(key: string | undefined, state: LineageSe
   if (key) getLineageSession(key).state = state;
 }
 
-export function saveLineagePosition(
-  key: string | undefined,
-  groupId: ThreadId,
-  left: number,
-  top: number,
-) {
-  if (key) getLineageSession(key).positions[groupId] = { left, top };
+export function saveLineageView(key: string | undefined, groupId: ThreadId, view: LineageView) {
+  if (key) getLineageSession(key).views[groupId] = view;
 }
 
-export function getLineagePosition(key: string | undefined, groupId: ThreadId) {
-  return key ? getLineageSession(key).positions[groupId] : undefined;
+export function getLineageView(key: string | undefined, groupId: ThreadId) {
+  return key ? getLineageSession(key).views[groupId] : undefined;
 }

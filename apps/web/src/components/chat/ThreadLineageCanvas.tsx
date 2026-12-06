@@ -1,8 +1,25 @@
 import type { ProjectThreadLineageNode, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ArrowDownIcon, ArrowRightIcon, CrosshairIcon, GitForkIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  ArrowRightIcon,
+  CrosshairIcon,
+  GitForkIcon,
+  Maximize2Icon,
+  MinusIcon,
+  PlusIcon,
+} from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { fitCanvasView, zoomCanvasView } from "~/lib/canvasView";
 import { cn } from "~/lib/utils";
 import {
   buildLineageGraph,
@@ -12,12 +29,15 @@ import {
   revealLineageFocus,
   visibleLineageChildren,
 } from "./ThreadLineageCanvasGraph";
+import { edgePath, layoutLineageCanvas, type LineageTreeItem } from "./ThreadLineageCanvasLayout";
 import {
-  getLineagePosition,
   getLineageSession,
-  saveLineagePosition,
+  getLineageView,
+  saveLineageView,
   setLineageSessionState,
   type LineageGroupState,
+  type LineageSessionState,
+  type LineageView,
 } from "./ThreadLineageCanvasSession";
 
 type Relation = "fork" | "subagent" | "sideChat";
@@ -38,52 +58,16 @@ function EdgeName({ relation }: { relation: Relation | null }) {
   return <T>Fork</T>;
 }
 
-type TreeNode = { node: ProjectThreadLineageNode; children: TreeNode[]; hidden: number };
-
-function LineageViewport({
-  groupId,
-  sessionKey,
-  viewport,
-  positions,
-  onScroll,
-  label,
-  children,
-}: {
-  groupId: ThreadId;
-  sessionKey: string | undefined;
-  viewport: RefObject<HTMLDivElement | null>;
-  positions: RefObject<Record<string, { left: number; top: number }>>;
-  onScroll: () => void;
-  label: string;
-  children: ReactNode;
-}) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore the DOM viewport when its group mounts.
-  useLayoutEffect(() => {
-    const saved = positions.current[groupId] ?? getLineagePosition(sessionKey, groupId);
-    if (saved) viewport.current?.scrollTo(saved.left, saved.top);
-  }, [groupId, sessionKey, positions, viewport]);
-  return (
-    <div
-      ref={viewport}
-      onScroll={onScroll}
-      className="min-h-0 min-w-0 flex-1 overflow-auto p-5 md:p-8"
-      aria-label={label}
-    >
-      {children}
-    </div>
-  );
-}
-
 function makeTree(
   roots: readonly ProjectThreadLineageNode[],
   children: ReadonlyMap<ThreadId, ProjectThreadLineageNode[]>,
-  state: GroupState,
+  state: LineageGroupState,
   path: ReadonlySet<ThreadId>,
 ) {
   let remaining = state.budget;
   let truncated = false;
   const visited = new Set<ThreadId>();
-  function visit(node: ProjectThreadLineageNode): TreeNode | null {
+  function visit(node: ProjectThreadLineageNode): LineageTreeItem | null {
     if (visited.has(node.threadId)) return null;
     if (remaining <= 0 && !path.has(node.threadId)) {
       truncated = true;
@@ -128,6 +112,287 @@ function makeTree(
   };
 }
 
+function LineageCanvasSurface({
+  groupId,
+  sessionKey,
+  layout,
+  path,
+  centerRequest,
+  renderThread,
+  onShowMore,
+  truncated,
+}: {
+  groupId: ThreadId;
+  sessionKey: string | undefined;
+  layout: ReturnType<typeof layoutLineageCanvas>;
+  path: ReadonlySet<ThreadId>;
+  centerRequest: { threadId: ThreadId; nonce: number } | null;
+  renderThread: (threadId: ThreadId) => ReactNode;
+  onShowMore: () => void;
+  truncated: boolean;
+}) {
+  const gt = useGT();
+  const frame = useRef<HTMLDivElement | null>(null);
+  const layer = useRef<HTMLDivElement | null>(null);
+  const zoomLabel = useRef<HTMLSpanElement | null>(null);
+  const view = useRef<LineageView>({ x: 0, y: 0, scale: 1 });
+  const drag = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
+  const appliedCenter = useRef(0);
+  const framed = useRef(false);
+
+  function applyView(next: LineageView, persist: boolean) {
+    view.current = next;
+    if (layer.current)
+      layer.current.style.transform = `translate3d(${next.x}px, ${next.y}px, 0) scale(${next.scale})`;
+    if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(next.scale * 100)}%`;
+    if (persist) saveLineageView(sessionKey, groupId, next);
+  }
+
+  function fit(persist: boolean) {
+    const element = frame.current;
+    if (!element) return;
+    const { width, height } = element.getBoundingClientRect();
+    applyView(fitCanvasView(layout, { width, height }), persist);
+  }
+
+  function zoomBy(factor: number) {
+    const element = frame.current;
+    if (!element) return;
+    const { width, height } = element.getBoundingClientRect();
+    applyView(zoomCanvasView(view.current, factor, { x: width / 2, y: height / 2 }), true);
+  }
+
+  function centerOn(threadId: ThreadId) {
+    const element = frame.current;
+    const item = layer.current?.querySelector<HTMLElement>(
+      `[data-lineage-id="${CSS.escape(threadId)}"]`,
+    );
+    if (!element || !item) return;
+    const { width, height } = element.getBoundingClientRect();
+    const { scale } = view.current;
+    applyView(
+      {
+        scale,
+        x: width / 2 - (item.offsetLeft + item.offsetWidth / 2) * scale,
+        y: height / 2 - (item.offsetTop + item.offsetHeight / 2) * scale,
+      },
+      true,
+    );
+  }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Frames the saved view or the whole graph once the canvas has a size.
+  useLayoutEffect(() => {
+    if (framed.current) return;
+    framed.current = true;
+    const saved = getLineageView(sessionKey, groupId);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Framing is keyed on the group and content size, not on the view helpers.
+    if (saved) applyView(saved, false);
+    else fit(false);
+  }, [groupId, layout.width, layout.height, sessionKey]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Recenters after the header's locate action, including after a group switch.
+  useLayoutEffect(() => {
+    if (!centerRequest || centerRequest.nonce === appliedCenter.current) return;
+    appliedCenter.current = centerRequest.nonce;
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Recentering is keyed on the request and content size.
+    centerOn(centerRequest.threadId);
+  }, [centerRequest, layout.width, layout.height]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React registers wheel listeners as passive; the canvas must stop the pane from scrolling.
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = element.getBoundingClientRect();
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The listener reads the current view and viewport, and is replaced only when the group changes.
+      applyView(
+        zoomCanvasView(view.current, Math.exp(-event.deltaY * 0.0015), {
+          x: event.clientX - rect.left,
+          y: event.clientY - rect.top,
+        }),
+        true,
+      );
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [groupId, sessionKey]);
+
+  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    const target = event.target;
+    const element = frame.current;
+    if (!element || !(target instanceof Element)) return;
+    if (target.closest("[data-lineage-node], [data-lineage-control]")) return;
+    element.setPointerCapture(event.pointerId);
+    drag.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: view.current.x,
+      y: view.current.y,
+      moved: false,
+    };
+    element.style.cursor = "grabbing";
+    event.preventDefault();
+  }
+
+  function onPointerMove(event: PointerEvent<HTMLDivElement>) {
+    const state = drag.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const dx = event.clientX - state.startX;
+    const dy = event.clientY - state.startY;
+    if (!state.moved && Math.hypot(dx, dy) > 3) state.moved = true;
+    if (state.moved)
+      applyView({ x: state.x + dx, y: state.y + dy, scale: view.current.scale }, false);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomBy(1.25);
+    } else if (event.key === "-" || event.key === "_") {
+      event.preventDefault();
+      zoomBy(1 / 1.25);
+    } else if (event.key === "0") {
+      event.preventDefault();
+      fit(true);
+    }
+  }
+
+  function endDrag(event: PointerEvent<HTMLDivElement>) {
+    const state = drag.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    drag.current = null;
+    if (frame.current) frame.current.style.cursor = "";
+    if (state.moved) applyView(view.current, true);
+  }
+
+  const threadIds = new Map(layout.items.map((item) => [item.id, item.threadId]));
+
+  return (
+    <div
+      ref={frame}
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden overscroll-contain bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      aria-label={gt`Thread relationship canvas`}
+    >
+      <div
+        ref={layer}
+        className="absolute top-0 left-0 origin-top-left will-change-transform"
+        style={{ transform: "translate3d(0, 0, 0) scale(1)" }}
+      >
+        <svg
+          width={Math.max(layout.width, 1)}
+          height={Math.max(layout.height, 1)}
+          className="pointer-events-none absolute top-0 left-0 overflow-visible"
+          aria-hidden="true"
+        >
+          {layout.edges.map((edge) => {
+            const fromId = threadIds.get(edge.to);
+            const active =
+              path.has(edge.from) && fromId !== null && fromId !== undefined && path.has(fromId);
+            const d = edgePath(edge, layout.items);
+            return (
+              <path
+                key={edge.id}
+                d={d ?? undefined}
+                fill="none"
+                strokeWidth={active ? 2 : 1.5}
+                className={active ? "stroke-primary/70" : "stroke-border"}
+              />
+            );
+          })}
+        </svg>
+        {layout.items.map((item) => (
+          <div
+            key={item.id}
+            data-lineage-node="true"
+            data-lineage-id={item.id}
+            className="absolute"
+            style={{
+              left: item.x,
+              top: item.y,
+              width: item.width,
+              height: item.height,
+            }}
+          >
+            {item.threadId ? (
+              renderThread(item.threadId)
+            ) : (
+              <Button size="sm" variant="outline" className="h-full w-full" onClick={onShowMore}>
+                <T>Show more</T> ({item.hidden})
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 rounded-md border border-border/60 bg-background/85 px-2 py-1 text-2xs text-muted-foreground backdrop-blur-sm">
+        <ArrowRightIcon className="size-3" aria-hidden="true" />
+        <T>Source to derived thread</T>
+      </div>
+
+      <div
+        data-lineage-control="true"
+        className="absolute right-3 bottom-3 flex items-center gap-1 rounded-md border border-border bg-background/90 p-1 shadow-sm backdrop-blur-sm"
+      >
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Zoom out`}
+          onClick={() => zoomBy(1 / 1.25)}
+        >
+          <MinusIcon />
+        </Button>
+        <span
+          ref={zoomLabel}
+          className="w-10 text-center text-2xs tabular-nums text-muted-foreground"
+        >
+          100%
+        </span>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Zoom in`}
+          onClick={() => zoomBy(1.25)}
+        >
+          <PlusIcon />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Fit to view`}
+          onClick={() => fit(true)}
+        >
+          <Maximize2Icon />
+        </Button>
+      </div>
+
+      {truncated && (
+        <div data-lineage-control="true" className="absolute bottom-3 left-3">
+          <Button variant="outline" size="sm" onClick={onShowMore}>
+            <T>Show more threads</T>
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ThreadLineageCanvas({
   activeThreadId,
   nodes,
@@ -142,28 +407,33 @@ export function ThreadLineageCanvas({
   const gt = useGT();
   const graph = buildLineageGraph(nodes);
   const activeGroup = findLineageGroup(graph.groups, activeThreadId);
-  const [sessionState, setSessionState] = useState(() => getLineageSession(sessionKey).state);
+  const [sessionState, setSessionState] = useState<LineageSessionState>(
+    () => getLineageSession(sessionKey).state,
+  );
   const { selectedId, groups: states, groupLimit } = sessionState;
-  const viewport = useRef<HTMLDivElement | null>(null);
-  const positions = useRef<Record<string, { left: number; top: number }>>({});
+  const [centerRequest, setCenterRequest] = useState<{
+    threadId: ThreadId;
+    nonce: number;
+  } | null>(null);
+  const centerNonce = useRef(0);
   const group =
     findLineageGroup(graph.groups, selectedId) ??
     findLineageGroup(graph.groups, selectedId ? (states[selectedId]?.focus ?? null) : null) ??
     activeGroup ??
     graph.groups[0];
-  if (!group)
+  if (!group) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
         <T>No threads to show.</T>
       </div>
     );
+  }
   const stateKey =
     selectedId &&
     (findLineageGroup([group], selectedId) ||
       findLineageGroup([group], states[selectedId]?.focus ?? null))
       ? selectedId
       : (group.nodes.find((node) => Object.hasOwn(states, node.threadId))?.threadId ?? group.id);
-  const groupId = group.id;
   const state = states[stateKey] ??
     states[group.id] ?? {
       focus: group.nodes.some((node) => node.threadId === activeThreadId)
@@ -179,34 +449,27 @@ export function ThreadLineageCanvas({
   const current = { ...state, focus };
   const path = lineagePath(focus, graph.byId);
   const { tree, truncated } = makeTree(group.roots, graph.children, current, path);
+  const layout = layoutLineageCanvas(tree);
   const listed = graph.groups.filter(
     (item, index) => index < groupLimit || item.id === group.id || item.id === activeGroup?.id,
   );
-  function commit(next: typeof sessionState) {
+
+  function commit(next: LineageSessionState) {
     setLineageSessionState(sessionKey, next);
     setSessionState(next);
   }
   function update(next: GroupState) {
     commit({ ...sessionState, selectedId: stateKey, groups: { ...states, [stateKey]: next } });
   }
-  function savePosition() {
-    if (viewport.current) {
-      const { scrollLeft, scrollTop } = viewport.current;
-      positions.current[stateKey] = { left: scrollLeft, top: scrollTop };
-      saveLineagePosition(sessionKey, stateKey, scrollLeft, scrollTop);
-    }
-  }
   function selectGroup(id: ThreadId) {
-    savePosition();
     const target = graph.groups.find((item) => item.id === id);
     const savedKey = target?.nodes.find((node) => Object.hasOwn(states, node.threadId))?.threadId;
     commit({ ...sessionState, selectedId: savedKey ?? id });
   }
   function locate() {
-    if (!activeGroup) return;
-    savePosition();
+    if (!group || !activeGroup) return;
     const targetKey =
-      groupId === activeGroup.id
+      group.id === activeGroup.id
         ? stateKey
         : (activeGroup.nodes.find((node) => Object.hasOwn(states, node.threadId))?.threadId ??
           activeGroup.id);
@@ -229,149 +492,121 @@ export function ThreadLineageCanvas({
         },
       },
     });
-    requestAnimationFrame(() =>
-      viewport.current
-        ?.querySelector<HTMLElement>('[data-lineage-focus="true"]')
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
-    );
+    centerNonce.current += 1;
+    setCenterRequest({ threadId: activeThreadId, nonce: centerNonce.current });
   }
-  function renderNode(item: TreeNode): React.ReactNode {
-    const { node } = item;
+  function renderThread(threadId: ThreadId) {
+    const node = graph.byId.get(threadId);
+    if (!node) return null;
     const all = graph.children.get(node.threadId) ?? [];
     return (
-      <li key={node.threadId} className="flex flex-col items-start gap-2 md:flex-row md:gap-0">
-        <div
-          className="w-64 shrink-0 rounded-lg border border-border bg-card p-3 shadow-sm data-[archived=true]:bg-muted/50 data-[archived=true]:text-muted-foreground data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15"
-          data-focused={focus === node.threadId}
-          data-lineage-focus={focus === node.threadId}
-          data-archived={node.archived}
-        >
+      <div
+        className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card p-3 shadow-sm data-[archived=true]:bg-muted/50 data-[archived=true]:text-muted-foreground data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15"
+        data-focused={focus === node.threadId}
+        data-archived={node.archived}
+      >
+        <div className="mb-1.5 flex h-4 shrink-0 items-center gap-1 text-2xs font-medium text-muted-foreground">
           {node.parentThreadId && (
-            <div className="mb-1.5 flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+            <>
               <ArrowRightIcon className="size-3" aria-hidden="true" />
               <EdgeName relation={node.relationship} />
-            </div>
+            </>
           )}
           {node.sourceUnavailable && (
-            <div className="mb-1.5 text-2xs text-muted-foreground">
-              <T>Source thread unavailable</T>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              if (focus === node.threadId && !node.archived) onOpenThread(node.threadId);
-              else
-                update({
-                  ...current,
-                  focus: node.threadId,
-                  disclosure: revealLineageFocus(
-                    node.threadId,
-                    focus,
-                    graph.byId,
-                    current.disclosure,
-                  ),
-                });
-            }}
-            aria-pressed={focus === node.threadId}
-            className="block w-full cursor-pointer rounded-sm text-left text-sm font-medium break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            {node.title}
-          </button>
-          <div className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-2xs text-muted-foreground">
-            {node.threadId === activeThreadId && (
-              <span className="font-medium text-foreground">
-                <T>Current conversation</T>
-              </span>
-            )}
-            {node.archived && (
-              <span>
-                <T>Archived</T>
-              </span>
-            )}
-            {node.running && (
-              <span>
-                <T>Running</T>
-              </span>
-            )}
-            {node.worktree && (
-              <span>
-                <T>Worktree</T>
-              </span>
-            )}
-          </div>
-          <div className="mt-2 h-6">
-            {focus === node.threadId && !node.archived && node.threadId !== activeThreadId && (
-              <Button size="xs" variant="outline" onClick={() => onOpenThread(node.threadId)}>
-                <T>Open conversation</T>
-                <ArrowRightIcon />
-              </Button>
-            )}
-          </div>
-          {all.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1 border-t border-border/60 pt-2">
-              {(["fork", "subagent", "sideChat"] as const).map((relation) => {
-                const count = all.filter(
-                  (child) => (child.relationship ?? "fork") === relation,
-                ).length;
-                if (!count) return null;
-                const key = lineageBranchKey(node.threadId, relation);
-                const expanded =
-                  current.disclosure[key] ?? (relation === "fork" && path.has(node.threadId));
-                return (
-                  <Button
-                    key={relation}
-                    size="xs"
-                    variant="ghost-muted"
-                    aria-expanded={expanded}
-                    onClick={() =>
-                      update({
-                        ...current,
-                        disclosure: { ...current.disclosure, [key]: !expanded },
-                      })
-                    }
-                  >
-                    <span aria-hidden="true">{expanded ? "−" : "+"}</span>
-                    <RelationName relation={relation} /> {count}
-                  </Button>
-                );
-              })}
-            </div>
+            <span className="truncate">
+              · <T>Source thread unavailable</T>
+            </span>
           )}
         </div>
-        {item.children.length > 0 && (
-          <>
-            <div
-              className="ml-5 h-4 border-l border-border md:mt-6 md:ml-0 md:h-0 md:w-8 md:border-t md:border-l-0"
-              aria-hidden="true"
-            />
-            <ul className="ml-5 flex list-none flex-col gap-4 border-l border-border pl-4 md:ml-0 md:gap-5 md:pl-6">
-              {item.children.map(renderNode)}
-            </ul>
-          </>
-        )}
-        {item.hidden > 0 && (
-          <div className="ml-5 md:ml-2">
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() =>
-                update({
-                  ...current,
-                  limits: {
-                    ...current.limits,
-                    [node.threadId]: (current.limits[node.threadId] ?? PAGE) + PAGE,
-                  },
-                })
-              }
+        <SharedTooltipTrigger
+          label={node.title}
+          render={
+            <button
+              type="button"
+              onClick={() => {
+                if (focus === node.threadId && !node.archived) onOpenThread(node.threadId);
+                else
+                  update({
+                    ...current,
+                    focus: node.threadId,
+                    disclosure: revealLineageFocus(
+                      node.threadId,
+                      focus,
+                      graph.byId,
+                      current.disclosure,
+                    ),
+                  });
+              }}
+              aria-pressed={focus === node.threadId}
+              className="line-clamp-2 cursor-pointer rounded-sm text-left text-sm font-medium break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
-              <T>Show more</T>
+              {node.title}
+            </button>
+          }
+        />
+        <div className="mt-1 flex shrink-0 flex-wrap gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+          {node.threadId === activeThreadId && (
+            <span className="font-medium text-foreground">
+              <T>Current conversation</T>
+            </span>
+          )}
+          {node.archived && (
+            <span>
+              <T>Archived</T>
+            </span>
+          )}
+          {node.running && (
+            <span>
+              <T>Running</T>
+            </span>
+          )}
+          {node.worktree && (
+            <span>
+              <T>Worktree</T>
+            </span>
+          )}
+        </div>
+        <div className="mt-auto flex h-6 shrink-0 items-center">
+          {focus === node.threadId && !node.archived && node.threadId !== activeThreadId && (
+            <Button size="xs" variant="outline" onClick={() => onOpenThread(node.threadId)}>
+              <T>Open conversation</T>
+              <ArrowRightIcon />
             </Button>
-          </div>
-        )}
-      </li>
+          )}
+        </div>
+        <div className="mt-1 flex h-7 shrink-0 items-center gap-1 overflow-hidden border-t border-border/60 pt-1">
+          {all.length > 0 &&
+            (["fork", "subagent", "sideChat"] as const).map((relation) => {
+              const count = all.filter(
+                (child) => (child.relationship ?? "fork") === relation,
+              ).length;
+              if (!count) return null;
+              const key = lineageBranchKey(node.threadId, relation);
+              const expanded =
+                current.disclosure[key] ?? (relation === "fork" && path.has(node.threadId));
+              return (
+                <Button
+                  key={relation}
+                  size="xs"
+                  variant="ghost-muted"
+                  aria-expanded={expanded}
+                  onClick={() =>
+                    update({
+                      ...current,
+                      disclosure: { ...current.disclosure, [key]: !expanded },
+                    })
+                  }
+                >
+                  <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+                  <RelationName relation={relation} /> {count}
+                </Button>
+              );
+            })}
+        </div>
+      </div>
     );
   }
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -430,33 +665,17 @@ export function ThreadLineageCanvas({
             )}
           </div>
         </aside>
-        <LineageViewport
+        <LineageCanvasSurface
           key={stateKey}
           groupId={stateKey}
           sessionKey={sessionKey}
-          viewport={viewport}
-          positions={positions}
-          onScroll={savePosition}
-          label={gt`Thread relationship canvas`}
-        >
-          <div className="mb-5 flex items-center gap-2 text-xs text-muted-foreground">
-            <ArrowDownIcon className="size-3 md:hidden" aria-hidden="true" />
-            <ArrowRightIcon className="hidden size-3 md:block" aria-hidden="true" />
-            <T>Source to derived thread</T>
-          </div>
-          <ul className="flex w-max min-w-full list-none flex-col gap-6">{tree.map(renderNode)}</ul>
-          {truncated && (
-            <div className="mt-5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => update({ ...current, budget: current.budget + NODE_PAGE })}
-              >
-                <T>Show more threads</T>
-              </Button>
-            </div>
-          )}
-        </LineageViewport>
+          layout={layout}
+          path={path}
+          centerRequest={centerRequest}
+          renderThread={renderThread}
+          onShowMore={() => update({ ...current, budget: current.budget + NODE_PAGE })}
+          truncated={truncated}
+        />
       </div>
     </div>
   );
