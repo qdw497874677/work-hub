@@ -4441,6 +4441,26 @@ export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
 });
 export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThreadFamilyInput.Type;
 
+/**
+ * Compact, read-only facts for rendering a lineage card without opening the thread. Optional so
+ * clients keep working against servers that predate it.
+ */
+export const ProjectThreadLineageFacts = Schema.Struct({
+  provider: ProviderDriverKind,
+  model: Schema.NullOr(Schema.String),
+  updatedAt: Schema.DateTimeUtc,
+  itemCount: NonNegativeInt,
+  preview: Schema.NullOr(Schema.String),
+  fork: Schema.NullOr(
+    Schema.Struct({
+      kind: Schema.Literals(["run", "node", "providerThread"]),
+      runOrdinal: Schema.NullOr(NonNegativeInt),
+      preview: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type ProjectThreadLineageFacts = typeof ProjectThreadLineageFacts.Type;
+
 export const ProjectThreadLineageNode = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -4454,6 +4474,7 @@ export const ProjectThreadLineageNode = Schema.Struct({
   worktree: Schema.Boolean,
   running: Schema.Boolean,
   createdAt: Schema.DateTimeUtc,
+  facts: Schema.optionalKey(ProjectThreadLineageFacts),
 });
 export type ProjectThreadLineageNode = typeof ProjectThreadLineageNode.Type;
 

@@ -89,6 +89,7 @@ import {
   TurnItemId,
   NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
@@ -10558,6 +10559,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly delegated: number;
         readonly tags: string | null;
         readonly in_page: number;
+        readonly provider: string;
+        readonly updated_at: string;
+        readonly model: string | null;
+        readonly item_count: number | null;
+        readonly preview: string | null;
+        readonly fork_run_ordinal: number | null;
+        readonly fork_preview: string | null;
       }>`
         WITH page AS (
           SELECT t.thread_id
@@ -10578,7 +10586,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1`
           }
         ), selected_threads AS (
-          SELECT t.thread_id, t.title, t.created_at, t.archived_at, t.payload_json,
+          SELECT t.thread_id, t.title, t.created_at, t.updated_at, t.default_provider,
+            t.archived_at, t.payload_json,
             CASE WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
               THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
               ELSE json_extract(t.payload_json, '$.lineage.parentThreadId') END AS parent_id,
@@ -10600,7 +10609,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs r
             WHERE r.thread_id = p.thread_id AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-          ) AS running
+          ) AS running,
+          p.default_provider AS provider,
+          p.updated_at,
+          (SELECT ps.model FROM orchestration_v2_projection_provider_sessions ps
+            WHERE ps.thread_id = p.thread_id
+            ORDER BY ps.updated_at DESC LIMIT 1) AS model,
+          (SELECT c.item_count FROM orchestration_v2_projection_thread_item_counts c
+            WHERE c.thread_id = p.thread_id) AS item_count,
+          (SELECT substr(json_extract(i.payload_json, '$.text'), 1, 240)
+            FROM orchestration_v2_projection_turn_items i
+            WHERE i.thread_id = p.thread_id
+              AND i.type IN ('user_message', 'assistant_message')
+            ORDER BY i.ordinal ASC LIMIT 1) AS preview,
+          (CASE WHEN json_extract(p.payload_json, '$.forkedFrom.type') = 'run'
+            THEN (SELECT r.ordinal FROM orchestration_v2_projection_runs r
+              WHERE r.run_id = json_extract(p.payload_json, '$.forkedFrom.runId')) END)
+            AS fork_run_ordinal,
+          (CASE
+            WHEN json_extract(p.payload_json, '$.forkedFrom.type') = 'run'
+              THEN (SELECT substr(json_extract(i.payload_json, '$.text'), 1, 160)
+                FROM orchestration_v2_projection_turn_items i
+                WHERE i.thread_id = json_extract(p.payload_json, '$.forkedFrom.threadId')
+                  AND i.run_id = json_extract(p.payload_json, '$.forkedFrom.runId')
+                  AND i.type IN ('user_message', 'assistant_message')
+                ORDER BY (i.type = 'user_message') DESC, i.ordinal DESC LIMIT 1)
+            WHEN json_extract(p.payload_json, '$.forkedFrom.type') = 'node'
+              THEN (SELECT substr(json_extract(i.payload_json, '$.text'), 1, 160)
+                FROM orchestration_v2_projection_turn_items i
+                WHERE i.node_id = json_extract(p.payload_json, '$.forkedFrom.nodeId')
+                  AND i.type IN ('user_message', 'assistant_message')
+                ORDER BY (i.type = 'user_message') DESC, i.ordinal DESC LIMIT 1)
+          END) AS fork_preview
         FROM selected_threads p
         LEFT JOIN orchestration_v2_projection_threads parent
           ON parent.thread_id = p.parent_id AND parent.project_id = ${projectId}
@@ -10651,6 +10691,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             worktree: row.worktree === 1,
             running: row.running === 1,
             createdAt: DateTime.makeUnsafe(row.created_at),
+            facts: {
+              provider: ProviderDriverKind.make(row.provider),
+              model: row.model,
+              updatedAt: DateTime.makeUnsafe(row.updated_at),
+              itemCount: row.item_count ?? 0,
+              preview: row.preview,
+              fork:
+                row.fork_type === null
+                  ? null
+                  : {
+                      kind: (row.fork_type === "provider_thread"
+                        ? "providerThread"
+                        : row.fork_type === "node"
+                          ? "node"
+                          : "run") as "run" | "node" | "providerThread",
+                      runOrdinal: row.fork_run_ordinal,
+                      preview: row.fork_preview,
+                    },
+            },
           };
         });
       return {

@@ -39,11 +39,11 @@ describe("thread lineage canvas layout", () => {
     const first = byId.get("first")!;
     const second = byId.get("second")!;
     expect(root.x).toBe(0);
-    expect(first.x).toBe(LINEAGE_NODE_WIDTH + 72);
+    expect(first.x).toBe(LINEAGE_NODE_WIDTH + 80);
     expect(second.y).toBeGreaterThan(first.y);
     expect(second.y - first.y).toBeGreaterThanOrEqual(LINEAGE_NODE_HEIGHT);
     expect(centerY(root)).toBeCloseTo((centerY(first) + centerY(second)) / 2);
-    expect(layout.width).toBe(LINEAGE_NODE_WIDTH * 2 + 72);
+    expect(layout.width).toBe(LINEAGE_NODE_WIDTH * 2 + 80);
     expect(layout.edges.map((edge) => [edge.from, edge.to])).toEqual([
       ["root", "first"],
       ["root", "second"],

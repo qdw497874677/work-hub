@@ -3517,6 +3517,14 @@ it.effect("pages project lineage without leaking unavailable sources", () =>
       worktree: true,
       running: false,
       createdAt: DateTime.makeUnsafe(now),
+      facts: {
+        provider: ProviderDriverKind.make("test"),
+        model: null,
+        updatedAt: DateTime.makeUnsafe(now),
+        itemCount: 0,
+        preview: null,
+        fork: null,
+      },
     });
     assert.strictEqual(first.nodes[2]?.parentThreadId, null);
     assert.strictEqual(first.nodes[2]?.sourceUnavailable, true);
@@ -3643,6 +3651,75 @@ it.effect("pages project lineage without leaking unavailable sources", () =>
       focusThreadId: ThreadId.make("e-deleted"),
     });
     assert.isFalse(deletedFocus.nodes.some((node) => node.threadId === "e-deleted"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("projects lineage facts for previews and fork points", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:lineage-facts");
+    const now = "2026-01-01T00:00:00.000Z";
+    const insertThread = (id: string, payload: object) =>
+      sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, payload_json)
+        VALUES (${id}, ${projectId}, ${id}, 'claudeAgent', 'full-access', 'default', ${now}, ${now},
+          ${JSON.stringify(payload)})
+      `;
+    yield* insertThread("source", { lineage: {} });
+    yield* insertThread("forked", {
+      lineage: { parentThreadId: "source", relationshipToParent: "fork" },
+      forkedFrom: { type: "run", threadId: "source", runId: "run:source:1" },
+    });
+    yield* insertThread("node-fork", {
+      lineage: { parentThreadId: "source", relationshipToParent: "fork" },
+      forkedFrom: { type: "node", nodeId: "node:source:1" },
+    });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('run:source:1', 'source', 1, 'claudeAgent', 'completed', ${now}, ${now}, '{}')
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_sessions
+        (provider_session_id, thread_id, provider, status, model, updated_at, payload_json)
+      VALUES ('session:source', 'source', 'claudeAgent', 'active', 'claude-opus-4-5', ${now}, '{}')
+    `;
+    const insertItem = (id: string, ordinal: number, text: string, nodeId: string | null) =>
+      sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, node_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${id}, 'source', 'run:source:1', ${nodeId}, ${ordinal}, 'user_message', 'completed',
+          ${now}, ${JSON.stringify({ role: "user", text })})
+      `;
+    yield* insertItem("item:source:1", 1, "What should the canvas show?", "node:source:1");
+    yield* insertItem("item:source:2", 2, "It should show lineage.", "node:source:1");
+
+    const page = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("source"),
+    });
+    const source = page.nodes.find((node) => node.threadId === "source")!;
+    assert.strictEqual(source.facts?.provider, "claudeAgent");
+    assert.strictEqual(source.facts?.model, "claude-opus-4-5");
+    assert.strictEqual(source.facts?.itemCount, 2);
+    assert.strictEqual(source.facts?.preview, "What should the canvas show?");
+    assert.strictEqual(source.facts?.fork, null);
+    const forked = page.nodes.find((node) => node.threadId === "forked")!;
+    assert.deepStrictEqual(forked.facts?.fork, {
+      kind: "run",
+      runOrdinal: 1,
+      preview: "It should show lineage.",
+    });
+    const nodeFork = page.nodes.find((node) => node.threadId === "node-fork")!;
+    assert.deepStrictEqual(nodeFork.facts?.fork, {
+      kind: "node",
+      runOrdinal: null,
+      preview: "It should show lineage.",
+    });
+    assert.strictEqual(nodeFork.facts?.preview, null);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -184,7 +184,9 @@ it("focuses a related thread without navigating, preserves the draft, and restor
     .not.toBeInTheDocument();
   await userEvent.click(independentGroup);
   await expect.element(independentGroup).toHaveAttribute("aria-current", "true");
-  await expect.element(sourceGroup.getByText("Conversation", { exact: true })).toBeVisible();
+  await expect
+    .element(sourceGroup.getByRole("img", { name: "Current conversation", exact: true }))
+    .toBeInTheDocument();
   expect(router.state.location.pathname).toBe(sourcePath);
   await userEvent.click(sourceGroup);
   await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");

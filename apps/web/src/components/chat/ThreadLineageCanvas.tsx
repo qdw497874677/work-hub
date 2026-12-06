@@ -1,15 +1,9 @@
 import type { ProjectThreadLineageNode, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import {
-  ArrowRightIcon,
-  CrosshairIcon,
-  GitForkIcon,
-  Maximize2Icon,
-  MinusIcon,
-  PlusIcon,
-} from "lucide-react";
+import { CrosshairIcon, GitForkIcon, Maximize2Icon, MinusIcon, PlusIcon } from "lucide-react";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -18,7 +12,6 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { fitCanvasView, zoomCanvasView } from "~/lib/canvasView";
 import { cn } from "~/lib/utils";
 import {
@@ -30,6 +23,7 @@ import {
   visibleLineageChildren,
 } from "./ThreadLineageCanvasGraph";
 import { edgePath, layoutLineageCanvas, type LineageTreeItem } from "./ThreadLineageCanvasLayout";
+import { ThreadLineageNodeCard } from "./ThreadLineageNodeCard";
 import {
   getLineageSession,
   getLineageView,
@@ -50,12 +44,6 @@ function RelationName({ relation }: { relation: Relation }) {
   if (relation === "subagent") return <T>Agents</T>;
   if (relation === "sideChat") return <T>Side chats</T>;
   return <T>Forks</T>;
-}
-
-function EdgeName({ relation }: { relation: Relation | null }) {
-  if (relation === "subagent") return <T>Agent</T>;
-  if (relation === "sideChat") return <T>Side chat</T>;
-  return <T>Fork</T>;
 }
 
 function makeTree(
@@ -276,6 +264,7 @@ function LineageCanvasSurface({
     if (state.moved) applyView(view.current, true);
   }
 
+  const arrowId = useId();
   const threadIds = new Map(layout.items.map((item) => [item.id, item.threadId]));
 
   return (
@@ -301,6 +290,30 @@ function LineageCanvasSurface({
           className="pointer-events-none absolute top-0 left-0 overflow-visible"
           aria-hidden="true"
         >
+          <defs>
+            <marker
+              id={`${arrowId}-idle`}
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerWidth="5"
+              markerHeight="5"
+              orient="auto"
+            >
+              <path d="M0,0 L8,4 L0,8 Z" className="fill-border" />
+            </marker>
+            <marker
+              id={`${arrowId}-active`}
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerWidth="5"
+              markerHeight="5"
+              orient="auto"
+            >
+              <path d="M0,0 L8,4 L0,8 Z" className="fill-primary/70" />
+            </marker>
+          </defs>
           {layout.edges.map((edge) => {
             const fromId = threadIds.get(edge.to);
             const active =
@@ -312,6 +325,7 @@ function LineageCanvasSurface({
                 d={d ?? undefined}
                 fill="none"
                 strokeWidth={active ? 2 : 1.5}
+                markerEnd={`url(#${arrowId}-${active ? "active" : "idle"})`}
                 className={active ? "stroke-primary/70" : "stroke-border"}
               />
             );
@@ -339,11 +353,6 @@ function LineageCanvasSurface({
             )}
           </div>
         ))}
-      </div>
-
-      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 rounded-md border border-border/60 bg-background/85 px-2 py-1 text-2xs text-muted-foreground backdrop-blur-sm">
-        <ArrowRightIcon className="size-3" aria-hidden="true" />
-        <T>Source to derived thread</T>
       </div>
 
       <div
@@ -499,111 +508,52 @@ export function ThreadLineageCanvas({
     const node = graph.byId.get(threadId);
     if (!node) return null;
     const all = graph.children.get(node.threadId) ?? [];
-    return (
-      <div
-        className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card p-3 shadow-sm data-[archived=true]:bg-muted/50 data-[archived=true]:text-muted-foreground data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15"
-        data-focused={focus === node.threadId}
-        data-archived={node.archived}
-      >
-        <div className="mb-1.5 flex h-4 shrink-0 items-center gap-1 text-2xs font-medium text-muted-foreground">
-          {node.parentThreadId && (
-            <>
-              <ArrowRightIcon className="size-3" aria-hidden="true" />
-              <EdgeName relation={node.relationship} />
-            </>
-          )}
-          {node.sourceUnavailable && (
-            <span className="truncate">
-              · <T>Source thread unavailable</T>
-            </span>
-          )}
-        </div>
-        <SharedTooltipTrigger
-          label={node.title}
-          render={
-            <button
-              type="button"
-              onClick={() => {
-                if (focus === node.threadId && !node.archived) onOpenThread(node.threadId);
-                else
+    const branches =
+      all.length === 0 ? null : (
+        <div className="mt-1 flex h-7 shrink-0 items-center gap-1 overflow-hidden border-t border-border/60 pt-1">
+          {(["fork", "subagent", "sideChat"] as const).map((relation) => {
+            const count = all.filter((child) => (child.relationship ?? "fork") === relation).length;
+            if (!count) return null;
+            const key = lineageBranchKey(node.threadId, relation);
+            const expanded =
+              current.disclosure[key] ?? (relation === "fork" && path.has(node.threadId));
+            return (
+              <Button
+                key={relation}
+                size="xs"
+                variant="ghost-muted"
+                aria-expanded={expanded}
+                onClick={() =>
                   update({
                     ...current,
-                    focus: node.threadId,
-                    disclosure: revealLineageFocus(
-                      node.threadId,
-                      focus,
-                      graph.byId,
-                      current.disclosure,
-                    ),
-                  });
-              }}
-              aria-pressed={focus === node.threadId}
-              className="line-clamp-2 cursor-pointer rounded-sm text-left text-sm font-medium break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              {node.title}
-            </button>
-          }
-        />
-        <div className="mt-1 flex shrink-0 flex-wrap gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
-          {node.threadId === activeThreadId && (
-            <span className="font-medium text-foreground">
-              <T>Current conversation</T>
-            </span>
-          )}
-          {node.archived && (
-            <span>
-              <T>Archived</T>
-            </span>
-          )}
-          {node.running && (
-            <span>
-              <T>Running</T>
-            </span>
-          )}
-          {node.worktree && (
-            <span>
-              <T>Worktree</T>
-            </span>
-          )}
+                    disclosure: { ...current.disclosure, [key]: !expanded },
+                  })
+                }
+              >
+                <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+                <RelationName relation={relation} /> {count}
+              </Button>
+            );
+          })}
         </div>
-        <div className="mt-auto flex h-6 shrink-0 items-center">
-          {focus === node.threadId && !node.archived && node.threadId !== activeThreadId && (
-            <Button size="xs" variant="outline" onClick={() => onOpenThread(node.threadId)}>
-              <T>Open conversation</T>
-              <ArrowRightIcon />
-            </Button>
-          )}
-        </div>
-        <div className="mt-1 flex h-7 shrink-0 items-center gap-1 overflow-hidden border-t border-border/60 pt-1">
-          {all.length > 0 &&
-            (["fork", "subagent", "sideChat"] as const).map((relation) => {
-              const count = all.filter(
-                (child) => (child.relationship ?? "fork") === relation,
-              ).length;
-              if (!count) return null;
-              const key = lineageBranchKey(node.threadId, relation);
-              const expanded =
-                current.disclosure[key] ?? (relation === "fork" && path.has(node.threadId));
-              return (
-                <Button
-                  key={relation}
-                  size="xs"
-                  variant="ghost-muted"
-                  aria-expanded={expanded}
-                  onClick={() =>
-                    update({
-                      ...current,
-                      disclosure: { ...current.disclosure, [key]: !expanded },
-                    })
-                  }
-                >
-                  <span aria-hidden="true">{expanded ? "−" : "+"}</span>
-                  <RelationName relation={relation} /> {count}
-                </Button>
-              );
-            })}
-        </div>
-      </div>
+      );
+    return (
+      <ThreadLineageNodeCard
+        node={node}
+        active={node.threadId === activeThreadId}
+        focused={focus === node.threadId}
+        onTitleClick={() => {
+          if (focus === node.threadId && !node.archived) onOpenThread(node.threadId);
+          else
+            update({
+              ...current,
+              focus: node.threadId,
+              disclosure: revealLineageFocus(node.threadId, focus, graph.byId, current.disclosure),
+            });
+        }}
+        onOpen={() => onOpenThread(node.threadId)}
+        branches={branches}
+      />
     );
   }
 
@@ -639,17 +589,15 @@ export function ThreadLineageCanvas({
                   item.id === group.id && "bg-accent",
                 )}
               >
-                <span className="block truncate font-medium">{item.roots[0]?.title}</span>
-                <span className="mt-0.5 flex flex-wrap gap-x-2 text-2xs text-muted-foreground">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium">{item.roots[0]?.title}</span>
                   {item.id === activeGroup?.id && (
-                    <span>
-                      <T>Conversation</T>
-                    </span>
-                  )}
-                  {item.id === group.id && (
-                    <span>
-                      <T>Viewing</T>
-                    </span>
+                    <span
+                      data-active-group-dot="true"
+                      role="img"
+                      aria-label={gt`Current conversation`}
+                      className="size-1.5 shrink-0 rounded-full bg-primary"
+                    />
                   )}
                 </span>
               </button>

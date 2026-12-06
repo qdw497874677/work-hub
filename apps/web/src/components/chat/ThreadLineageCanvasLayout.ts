@@ -1,9 +1,9 @@
 import type { ProjectThreadLineageNode, ThreadId } from "@t3tools/contracts";
 
-export const LINEAGE_NODE_WIDTH = 240;
-export const LINEAGE_NODE_HEIGHT = 148;
+export const LINEAGE_NODE_WIDTH = 256;
+export const LINEAGE_NODE_HEIGHT = 168;
 const LINEAGE_MORE_HEIGHT = 40;
-const COLUMN_GAP = 72;
+const COLUMN_GAP = 80;
 const ROW_GAP = 20;
 const ROOT_GAP = 32;
 
