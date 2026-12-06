@@ -224,6 +224,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readShellSnapshot: unused,
     getThreadTitles: unused,
     getThreadLinkMetadata: unused,
+    getProjectThreadLineage: unused,
     ensureLegacyTranscript: unused,
     dispatch: unused,
     searchThread: () => Effect.die("unused"),

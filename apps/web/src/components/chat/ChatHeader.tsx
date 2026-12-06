@@ -51,6 +51,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -65,6 +66,7 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  lineageView?: { relations: boolean; setRelations: (next: boolean) => void };
 }
 
 function resolveRenameCommit(input: {
@@ -78,6 +80,7 @@ function resolveRenameCommit(input: {
 }
 
 export const ChatHeader = memo(function ChatHeader({
+  lineageView,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -427,6 +430,24 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {lineageView ? (
+        <div className="shrink-0 [-webkit-app-region:no-drag]">
+          <ToggleGroup
+            aria-label={gt`Thread view`}
+            value={[lineageView.relations ? "relations" : "chat"]}
+            onValueChange={(value) => {
+              if (value.length) lineageView.setRelations(value[0] === "relations");
+            }}
+          >
+            <ToggleGroupItem value="chat">
+              <T>Chat</T>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="relations">
+              <T>Relations</T>
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

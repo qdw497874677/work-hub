@@ -11,6 +11,14 @@ import {
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
+import {
+  CANVAS_FIT_MAX_SCALE as FLEET_FIT_MAX_SCALE,
+  canvasFitPadding as fleetFitPadding,
+  canvasFitScale as fitScale,
+  fitCanvasView,
+  nextCanvasRect,
+  zoomCanvasView,
+} from "~/lib/canvasView";
 
 export const FLEET_CLIENT_NODE_ID = "client";
 
@@ -1842,26 +1850,7 @@ export function nextFleetNode(
   fromId: string,
   direction: FleetDirection,
 ): string | null {
-  const from = rects.get(fromId);
-  if (!from) return null;
-  const horizontal = direction === "left" || direction === "right";
-  const sign = direction === "left" || direction === "up" ? -1 : 1;
-  const center = (rect: FleetRect) => ({
-    x: rect.x + rect.width / 2,
-    y: rect.y + rect.height / 2,
-  });
-  const origin = center(from);
-  let best: { readonly id: string; readonly score: number } | null = null;
-  for (const [id, rect] of rects) {
-    if (id === fromId) continue;
-    const point = center(rect);
-    const along = sign * (horizontal ? point.x - origin.x : point.y - origin.y);
-    const across = Math.abs(horizontal ? point.y - origin.y : point.x - origin.x);
-    if (along < 1) continue;
-    const score = along + across * 2;
-    if (best === null || score < best.score) best = { id, score };
-  }
-  return best?.id ?? null;
+  return nextCanvasRect(rects, fromId, direction);
 }
 
 export interface FleetViewTransform {
@@ -1870,36 +1859,15 @@ export interface FleetViewTransform {
   readonly scale: number;
 }
 
-const FLEET_MIN_SCALE = 0.3;
-const FLEET_MAX_SCALE = 2;
-/** A small setup is enlarged to fill the canvas, but not until two machines look like a poster. */
-const FLEET_FIT_MAX_SCALE = 1.15;
-
 /** The canvas width a layout is made for: steps, so dragging a window edge relays it rarely. */
 export const fleetLayoutWidth = (canvasWidth: number) => Math.floor(canvasWidth / 16) * 16;
-
-/** The margin the fit leaves around the map: a narrow canvas spends less of itself on it. */
-const fleetFitPadding = (canvasWidth: number) => (canvasWidth < 720 ? 16 : 28);
-
-const fitScale = (available: number, extent: number, padding: number) =>
-  Math.max(0.01, (available - padding * 2) / Math.max(1, extent));
 
 /** Centers the whole map in the viewport at the largest scale that shows all of it. */
 export function fitFleetLayout(
   layout: Pick<FleetLayout, "width" | "height">,
   viewport: { readonly width: number; readonly height: number },
 ): FleetViewTransform {
-  const padding = fleetFitPadding(viewport.width);
-  const scale = Math.min(
-    FLEET_FIT_MAX_SCALE,
-    fitScale(viewport.width, layout.width, padding),
-    fitScale(viewport.height, layout.height, padding),
-  );
-  return {
-    scale,
-    x: (viewport.width - layout.width * scale) / 2,
-    y: (viewport.height - layout.height * scale) / 2,
-  };
+  return fitCanvasView(layout, viewport);
 }
 
 /** How tall the canvas wants to be at this width: the fitted map plus padding, within bounds. */
@@ -1921,16 +1889,7 @@ export function zoomFleetView(
   anchor: FleetPoint,
   fitScale = view.scale,
 ): FleetViewTransform {
-  // A fit of a very large setup sits below the manual minimum: zooming out stops at the fit
-  // instead of jumping up, and can return to it after zooming in.
-  const floor = Math.min(FLEET_MIN_SCALE, fitScale, view.scale);
-  const scale = Math.max(floor, Math.min(FLEET_MAX_SCALE, view.scale * factor));
-  const ratio = scale / view.scale;
-  return {
-    scale,
-    x: anchor.x - (anchor.x - view.x) * ratio,
-    y: anchor.y - (anchor.y - view.y) * ratio,
-  };
+  return zoomCanvasView(view, factor, anchor, fitScale);
 }
 
 /** A view that is not the fit: set by hand, or kept in place while a stack opened or closed. */
