@@ -1,6 +1,6 @@
 import type { ProjectThreadLineageNode, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CrosshairIcon, GitForkIcon, Maximize2Icon, MinusIcon, PlusIcon } from "lucide-react";
+import { CrosshairIcon, GitForkIcon, MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -12,7 +12,12 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "../ui/button";
-import { fitCanvasView, zoomCanvasView } from "~/lib/canvasView";
+import {
+  fitCanvasView,
+  nextCanvasRect,
+  zoomCanvasView,
+  type CanvasDirection,
+} from "~/lib/canvasView";
 import { cn } from "~/lib/utils";
 import {
   buildLineageGraph,
@@ -100,6 +105,13 @@ function makeTree(
   };
 }
 
+const ARROW_ROVE: Record<string, CanvasDirection> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+};
+
 function LineageCanvasSurface({
   groupId,
   sessionKey,
@@ -122,7 +134,6 @@ function LineageCanvasSurface({
   const gt = useGT();
   const frame = useRef<HTMLDivElement | null>(null);
   const layer = useRef<HTMLDivElement | null>(null);
-  const zoomLabel = useRef<HTMLSpanElement | null>(null);
   const view = useRef<LineageView>({ x: 0, y: 0, scale: 1 });
   const drag = useRef<{
     pointerId: number;
@@ -139,7 +150,11 @@ function LineageCanvasSurface({
     view.current = next;
     if (layer.current)
       layer.current.style.transform = `translate3d(${next.x}px, ${next.y}px, 0) scale(${next.scale})`;
-    if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(next.scale * 100)}%`;
+    const element = frame.current;
+    if (element) {
+      element.style.backgroundSize = `${24 * next.scale}px ${24 * next.scale}px`;
+      element.style.backgroundPosition = `${next.x}px ${next.y}px`;
+    }
     if (persist) saveLineageView(sessionKey, groupId, next);
   }
 
@@ -187,22 +202,24 @@ function LineageCanvasSurface({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Recenters after the header's locate action, including after a group switch.
   useLayoutEffect(() => {
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Recentering is keyed on the request and content size.
     if (!centerRequest || centerRequest.nonce === appliedCenter.current) return;
     appliedCenter.current = centerRequest.nonce;
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Recentering is keyed on the request and content size.
     centerOn(centerRequest.threadId);
   }, [centerRequest, layout.width, layout.height]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React registers wheel listeners as passive; the canvas must stop the pane from scrolling.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React registers wheel listeners as passive, so the canvas listens natively to stop the page zooming on a pinch.
   useEffect(() => {
     const element = frame.current;
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
+      // A pinch or Ctrl/Cmd + wheel zooms the canvas; plain scrolling stays the page's.
+      if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       const rect = element.getBoundingClientRect();
       // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The listener reads the current view and viewport, and is replaced only when the group changes.
       applyView(
-        zoomCanvasView(view.current, Math.exp(-event.deltaY * 0.0015), {
+        zoomCanvasView(view.current, Math.exp(-event.deltaY * 0.01), {
           x: event.clientX - rect.left,
           y: event.clientY - rect.top,
         }),
@@ -228,7 +245,7 @@ function LineageCanvasSurface({
       y: view.current.y,
       moved: false,
     };
-    element.style.cursor = "grabbing";
+    element.dataset.dragging = "true";
     event.preventDefault();
   }
 
@@ -243,40 +260,89 @@ function LineageCanvasSurface({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "+" || event.key === "=") {
       event.preventDefault();
       zoomBy(1.25);
-    } else if (event.key === "-" || event.key === "_") {
+      return;
+    }
+    if (event.key === "-" || event.key === "_") {
       event.preventDefault();
-      zoomBy(1 / 1.25);
-    } else if (event.key === "0") {
+      zoomBy(0.8);
+      return;
+    }
+    if (event.key === "0") {
       event.preventDefault();
       fit(true);
+      return;
     }
+    const direction = ARROW_ROVE[event.key];
+    const from = (event.target as HTMLElement).closest<HTMLElement>("[data-lineage-node]");
+    if (direction === undefined || from === null) return;
+    event.preventDefault();
+    const next = nextCanvasRect(itemRects, from.dataset.lineageId ?? "", direction);
+    if (next === null) return;
+    layer.current
+      ?.querySelector<HTMLElement>(`[data-lineage-id="${CSS.escape(next)}"] [data-lineage-title]`)
+      ?.focus({ preventScroll: true });
+    reveal(next);
+  }
+
+  function reveal(itemId: string) {
+    const element = frame.current;
+    const item = layout.items.find((candidate) => candidate.id === itemId);
+    if (!element || !item) return;
+    const { width, height } = element.getBoundingClientRect();
+    const { x, y, scale } = view.current;
+    const left = item.x * scale + x;
+    const top = item.y * scale + y;
+    if (
+      left >= 0 &&
+      top >= 0 &&
+      left + item.width * scale <= width &&
+      top + item.height * scale <= height
+    )
+      return;
+    applyView(
+      {
+        scale,
+        x: width / 2 - (item.x + item.width / 2) * scale,
+        y: height / 2 - (item.y + item.height / 2) * scale,
+      },
+      true,
+    );
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
     const state = drag.current;
     if (!state || state.pointerId !== event.pointerId) return;
     drag.current = null;
-    if (frame.current) frame.current.style.cursor = "";
+    if (frame.current) delete frame.current.dataset.dragging;
     if (state.moved) applyView(view.current, true);
   }
 
   const arrowId = useId();
   const threadIds = new Map(layout.items.map((item) => [item.id, item.threadId]));
+  const itemRects = new Map(
+    layout.items
+      .filter((item) => item.threadId !== null)
+      .map((item) => [item.id, { x: item.x, y: item.y, width: item.width, height: item.height }]),
+  );
 
   return (
     <div
       ref={frame}
-      tabIndex={0}
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden overscroll-contain bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      className="relative min-h-0 min-w-0 flex-1 cursor-grab touch-none overflow-hidden overscroll-contain bg-background/50 select-none data-dragging:cursor-grabbing"
+      style={{
+        backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1.5px)",
+        backgroundSize: "24px 24px",
+        backgroundPosition: "0px 0px",
+      }}
       aria-label={gt`Thread relationship canvas`}
     >
       <div
@@ -337,6 +403,9 @@ function LineageCanvasSurface({
             data-lineage-node="true"
             data-lineage-id={item.id}
             className="absolute"
+            onFocus={() => {
+              if (item.threadId) reveal(item.id);
+            }}
             style={{
               left: item.x,
               top: item.y,
@@ -357,24 +426,18 @@ function LineageCanvasSurface({
 
       <div
         data-lineage-control="true"
-        className="absolute right-3 bottom-3 flex items-center gap-1 rounded-md border border-border bg-background/90 p-1 shadow-sm backdrop-blur-sm"
+        className="absolute right-3 bottom-3 flex items-center gap-1 rounded-lg border border-border/60 bg-popover/90 p-0.5 shadow-xs/5"
       >
         <Button
-          size="icon-sm"
+          size="icon-xs"
           variant="ghost"
           aria-label={gt`Zoom out`}
-          onClick={() => zoomBy(1 / 1.25)}
+          onClick={() => zoomBy(0.8)}
         >
           <MinusIcon />
         </Button>
-        <span
-          ref={zoomLabel}
-          className="w-10 text-center text-2xs tabular-nums text-muted-foreground"
-        >
-          100%
-        </span>
         <Button
-          size="icon-sm"
+          size="icon-xs"
           variant="ghost"
           aria-label={gt`Zoom in`}
           onClick={() => zoomBy(1.25)}
@@ -382,12 +445,12 @@ function LineageCanvasSurface({
           <PlusIcon />
         </Button>
         <Button
-          size="icon-sm"
+          size="icon-xs"
           variant="ghost"
           aria-label={gt`Fit to view`}
           onClick={() => fit(true)}
         >
-          <Maximize2Icon />
+          <MaximizeIcon />
         </Button>
       </div>
 
@@ -553,6 +616,7 @@ export function ThreadLineageCanvas({
         }}
         onOpen={() => onOpenThread(node.threadId)}
         branches={branches}
+        tabStop={focus === node.threadId}
       />
     );
   }

@@ -71,6 +71,7 @@ export function ThreadLineageNodeCard({
   onTitleClick,
   onOpen,
   branches,
+  tabStop = false,
 }: {
   node: ProjectThreadLineageNode;
   active: boolean;
@@ -78,6 +79,8 @@ export function ThreadLineageNodeCard({
   onTitleClick: () => void;
   onOpen: () => void;
   branches?: ReactNode;
+  /** The roving tab stop: only the focused card's title is reached with Tab. */
+  tabStop?: boolean;
 }) {
   const facts = node.facts;
   const fork = facts?.fork ?? null;
@@ -93,7 +96,7 @@ export function ThreadLineageNodeCard({
 
   return (
     <div
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card p-3 shadow-sm data-[archived=true]:bg-muted/50 data-[archived=true]:text-muted-foreground data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15"
+      className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card p-3 shadow-sm data-[archived=true]:bg-muted/50 data-[archived=true]:text-muted-foreground data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15 has-[[data-lineage-title]:focus-visible]:ring-2 has-[[data-lineage-title]:focus-visible]:ring-ring has-[[data-lineage-title]:focus-visible]:ring-inset"
       data-focused={focused}
       data-archived={node.archived}
     >
@@ -124,9 +127,11 @@ export function ThreadLineageNodeCard({
         render={
           <button
             type="button"
+            data-lineage-title="true"
+            tabIndex={tabStop ? 0 : -1}
             onClick={onTitleClick}
             aria-pressed={focused}
-            className="line-clamp-2 cursor-pointer rounded-sm text-left text-sm font-medium break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="line-clamp-2 cursor-pointer rounded-sm text-left text-sm font-medium break-words outline-none hover:underline"
           >
             {node.title}
           </button>

@@ -16,6 +16,7 @@ import {
   canvasFitPadding as fleetFitPadding,
   canvasFitScale as fitScale,
   fitCanvasView,
+  nextCanvasRect,
   zoomCanvasView,
 } from "~/lib/canvasView";
 
@@ -1849,26 +1850,7 @@ export function nextFleetNode(
   fromId: string,
   direction: FleetDirection,
 ): string | null {
-  const from = rects.get(fromId);
-  if (!from) return null;
-  const horizontal = direction === "left" || direction === "right";
-  const sign = direction === "left" || direction === "up" ? -1 : 1;
-  const center = (rect: FleetRect) => ({
-    x: rect.x + rect.width / 2,
-    y: rect.y + rect.height / 2,
-  });
-  const origin = center(from);
-  let best: { readonly id: string; readonly score: number } | null = null;
-  for (const [id, rect] of rects) {
-    if (id === fromId) continue;
-    const point = center(rect);
-    const along = sign * (horizontal ? point.x - origin.x : point.y - origin.y);
-    const across = Math.abs(horizontal ? point.y - origin.y : point.x - origin.x);
-    if (along < 1) continue;
-    const score = along + across * 2;
-    if (best === null || score < best.score) best = { id, score };
-  }
-  return best?.id ?? null;
+  return nextCanvasRect(rects, fromId, direction);
 }
 
 export interface FleetViewTransform {
