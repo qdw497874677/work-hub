@@ -1,0 +1,613 @@
+import { expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import {
+  BotError,
+  BotId,
+  ChatAttachmentId,
+  CommandId,
+  RunId,
+  ThreadId,
+  type BotProfile,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import migration from "../persistence/Migrations/132_BotRooms.ts";
+import { makeBotRooms as makeRooms } from "./BotRooms.ts";
+
+const makeBotRooms = (deps: Omit<Parameters<typeof makeRooms>[0], "attachments">) =>
+  makeRooms({
+    ...deps,
+    attachments: {
+      reserve: ({ attachments }) =>
+        attachments.length === 0
+          ? Effect.succeed([])
+          : Effect.fail(new BotError({ reason: "invalid", detail: "Not a pending attachment." })),
+      copyForDelivery: ({ attachments }) => Effect.succeed([...attachments]),
+    },
+  });
+
+it.effect("persists room delivery across retries and suppresses late replies after stop", () =>
+  Effect.gen(function* () {
+    yield* migration;
+    const id = BotId.make("helper");
+    const bot = { id, handle: "helper", displayName: "Helper", paused: false } as BotProfile;
+    const runs = new Map<
+      string,
+      { runId: RunId; state: "pending" | "completed"; reply: string | null }
+    >();
+    let sends = 0;
+    let cancels = 0;
+    let sentThread:
+      | Parameters<NonNullable<Parameters<typeof makeBotRooms>[0]["send"]>>[0]["threadId"]
+      | undefined;
+    const make = makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: () => Effect.succeed(bot),
+      prepare: (_bot, _room, threadId) => Effect.succeed(threadId),
+      send: ({ messageId, threadId }) =>
+        Effect.sync(() => {
+          sentThread = threadId;
+          sends++;
+          const runId = RunId.make("run");
+          runs.set(messageId, { runId, state: "pending", reply: null });
+          return runId;
+        }),
+      findRun: (_thread, messageId) => Effect.succeed(runs.get(messageId) ?? null),
+      cancel: () =>
+        Effect.sync(() => {
+          cancels++;
+        }),
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const rooms = yield* make;
+    const group = yield* rooms.saveGroup({
+      commandId: CommandId.make("group"),
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    const room = yield* rooms.createRoom({
+      commandId: CommandId.make("room"),
+      groupId: group.id,
+      name: "Room",
+    });
+    const input = {
+      roomId: room.id,
+      commandId: CommandId.make("post"),
+      text: "Hello",
+      attachments: [],
+    };
+    const forbidden = yield* Effect.result(
+      rooms.post({
+        ...input,
+        attachments: [
+          {
+            type: "file",
+            id: ChatAttachmentId.make("other-thread-00000000-0000-0000-0000-000000000000-txt"),
+            name: "private.txt",
+            mimeType: "text/plain",
+            sizeBytes: 1,
+          },
+        ],
+      }),
+    );
+    expect(forbidden._tag).toBe("Failure");
+    expect((yield* rooms.room({ roomId: room.id })).posts).toHaveLength(0);
+    expect(sends).toBe(0);
+    const post = yield* rooms.post(input);
+    const nativeThread = (yield* rooms.room({ roomId: room.id })).posts[0];
+    expect(nativeThread?.author.kind).toBe("owner");
+    expect((yield* rooms.post(input)).id).toBe(post.id);
+    const restarted = yield* make;
+    yield* restarted.reconcile();
+    expect(sends).toBe(1);
+    expect(yield* restarted.sourceForRun(sentThread!, RunId.make("run"))).toEqual({
+      botId: id,
+      roomId: room.id,
+      rootId: post.id,
+    });
+    yield* restarted.publishResult({
+      roomId: room.id,
+      rootId: post.id,
+      botId: id,
+      threadId: sentThread!,
+      commandId: CommandId.make("worker-result"),
+      text: "worker result",
+    });
+    yield* restarted.publishResult({
+      roomId: room.id,
+      rootId: post.id,
+      botId: id,
+      threadId: sentThread!,
+      commandId: CommandId.make("worker-result"),
+      text: "worker result",
+    });
+    expect((yield* restarted.room({ roomId: room.id })).posts).toHaveLength(2);
+    yield* restarted.stop({ roomId: room.id });
+    expect(cancels).toBe(1);
+    expect(yield* restarted.sourceForRun(sentThread!, RunId.make("run"))).toBeNull();
+    expect(
+      (yield* Effect.result(
+        restarted.publishResult({
+          roomId: room.id,
+          rootId: post.id,
+          botId: id,
+          threadId: sentThread!,
+          commandId: CommandId.make("late-result"),
+          text: "late",
+        }),
+      ))._tag,
+    ).toBe("Failure");
+    for (const [message, run] of runs)
+      runs.set(message, { ...run, state: "completed", reply: "late" });
+    yield* restarted.reconcile();
+    expect((yield* restarted.room({ roomId: room.id })).posts).toHaveLength(2);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("reports unavailable mentions without delivering stale requests after resume", () =>
+  Effect.gen(function* () {
+    yield* migration;
+    const alice = BotId.make("alice");
+    const bob = BotId.make("bob");
+    let paused = true;
+    const bots = new Map([
+      [alice, { id: alice, handle: "alice", displayName: "Alice", paused: false } as BotProfile],
+      [bob, { id: bob, handle: "bob", displayName: "Bob", paused: false } as BotProfile],
+    ]);
+    const sent: string[] = [];
+    const service = yield* makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: (id) => Effect.succeed({ ...bots.get(id)!, paused: id === bob && paused }),
+      prepare: (bot, _room, thread) =>
+        Effect.sync(() => {
+          sent.push(bot.id);
+          return thread;
+        }),
+      send: ({ messageId }) => Effect.succeed(RunId.make(messageId)),
+      findRun: () => Effect.succeed(null),
+      cancel: () => Effect.void,
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const group = yield* service.saveGroup({
+      commandId: CommandId.make("paused-group"),
+      name: "Group",
+      botIds: [alice, bob],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    const room = yield* service.createRoom({
+      commandId: CommandId.make("paused-room"),
+      groupId: group.id,
+      name: "Room",
+    });
+    const post = yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("paused-post"),
+      text: "@bob @alice",
+      attachments: [],
+    });
+    expect(post.unresolvedMentions).toEqual(["@bob"]);
+    expect(sent).toEqual([alice]);
+    paused = false;
+    yield* service.reconcile();
+    expect(sent).toEqual([alice]);
+    expect((yield* service.room({ roomId: room.id })).posts[0]?.unresolvedMentions).toEqual([
+      "@bob",
+    ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "recovers exact room run provenance during native send before the receipt is persisted",
+  () =>
+    Effect.gen(function* () {
+      yield* migration;
+      const id = BotId.make("helper");
+      const bot = { id, handle: "helper", displayName: "Helper", paused: false } as BotProfile;
+      const accepted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const lookupStarted = yield* Deferred.make<void>();
+      const releaseLookup = yield* Deferred.make<void>();
+      let blockLookup = false;
+      let native: { thread: ThreadId; message: string; run: RunId } | undefined;
+      let sends = 0;
+      const make = makeBotRooms({
+        requireEnabled: Effect.void,
+        getBot: () => Effect.succeed(bot),
+        prepare: (_bot, _room, thread) => Effect.succeed(thread),
+        send: ({ threadId, messageId }) =>
+          Effect.gen(function* () {
+            sends++;
+            native = { thread: threadId, message: messageId, run: RunId.make("accepted-run") };
+            yield* Deferred.succeed(accepted, undefined);
+            yield* Deferred.await(release);
+            return native.run;
+          }),
+        findRun: (thread, message) =>
+          Effect.gen(function* () {
+            if (blockLookup) {
+              blockLookup = false;
+              yield* Deferred.succeed(lookupStarted, undefined);
+              yield* Deferred.await(releaseLookup);
+            }
+            return native && native.thread === thread && native.message === message
+              ? { runId: native.run, state: "pending", reply: null }
+              : null;
+          }),
+        cancel: () => Effect.void,
+        hasReceipt: () => Effect.succeed(false),
+        admit: (effect) => effect,
+      });
+      const service = yield* make;
+      const group = yield* service.saveGroup({
+        commandId: CommandId.make("race-group"),
+        name: "Group",
+        botIds: [id],
+        defaultReply: { mode: "everyone" },
+        maxRounds: 3,
+        maxReplies: 10,
+      });
+      const room = yield* service.createRoom({
+        commandId: CommandId.make("race-room"),
+        groupId: group.id,
+        name: "Room",
+      });
+      const posting = yield* Effect.forkChild(
+        service.post({
+          roomId: room.id,
+          commandId: CommandId.make("race-post"),
+          text: "hello",
+          attachments: [],
+        }),
+      );
+      yield* Deferred.await(accepted);
+      const rootId = (yield* service.room({ roomId: room.id })).posts[0]!.id;
+      const restarted = yield* make;
+      expect(yield* restarted.sourceForRun(native!.thread, native!.run)).toEqual({
+        botId: id,
+        roomId: room.id,
+        rootId,
+      });
+      expect(yield* restarted.sourceForRun(native!.thread, RunId.make("different-run"))).toBeNull();
+      expect(
+        yield* restarted.sourceForRun(ThreadId.make("different-thread"), native!.run),
+      ).toBeNull();
+      blockLookup = true;
+      const lookup = yield* Effect.forkChild(restarted.sourceForRun(native!.thread, native!.run));
+      yield* Deferred.await(lookupStarted);
+      yield* restarted.stop({ roomId: room.id });
+      yield* Deferred.succeed(releaseLookup, undefined);
+      expect(yield* Fiber.join(lookup)).toBeNull();
+      expect(yield* restarted.sourceForRun(native!.thread, native!.run)).toBeNull();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(posting);
+      expect(sends).toBe(1);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "recovers an accepted send after an unknown receipt and publishes only its final reply",
+  () =>
+    Effect.gen(function* () {
+      yield* migration;
+      const id = BotId.make("helper");
+      const bot = { id, handle: "helper", displayName: "Helper", paused: false } as BotProfile;
+      const runs = new Map<string, { runId: RunId; state: "completed"; reply: string }>();
+      let sends = 0;
+      const make = makeBotRooms({
+        requireEnabled: Effect.void,
+        getBot: () => Effect.succeed(bot),
+        prepare: (_bot, _room, threadId) => Effect.succeed(threadId),
+        send: ({ messageId }) =>
+          Effect.gen(function* () {
+            sends++;
+            runs.set(messageId, { runId: RunId.make("run"), state: "completed", reply: "Done" });
+            return yield* new BotError({ reason: "unavailable", detail: "Lost acknowledgement" });
+          }),
+        findRun: (_thread, messageId) => Effect.succeed(runs.get(messageId) ?? null),
+        cancel: () => Effect.void,
+        hasReceipt: () => Effect.succeed(true),
+        admit: (effect) => effect,
+      });
+      const service = yield* make;
+      const group = yield* service.saveGroup({
+        commandId: CommandId.make("group-2"),
+        name: "Group",
+        botIds: [id],
+        defaultReply: { mode: "everyone" },
+        maxRounds: 3,
+        maxReplies: 10,
+      });
+      const room = yield* service.createRoom({
+        commandId: CommandId.make("room-2"),
+        groupId: group.id,
+        name: "Room",
+      });
+      // The native receipt appears only after its first send is attempted.
+      const deps = yield* makeBotRooms({
+        requireEnabled: Effect.void,
+        getBot: () => Effect.succeed(bot),
+        prepare: (_bot, _room, threadId) => Effect.succeed(threadId),
+        send: ({ messageId }) =>
+          Effect.gen(function* () {
+            sends++;
+            runs.set(messageId, { runId: RunId.make("run"), state: "completed", reply: "Done" });
+            return yield* new BotError({ reason: "unavailable", detail: "Lost acknowledgement" });
+          }),
+        findRun: (_thread, messageId) => Effect.succeed(runs.get(messageId) ?? null),
+        cancel: () => Effect.void,
+        hasReceipt: () => Effect.succeed(false),
+        admit: (effect) => effect,
+      });
+      const input = {
+        roomId: room.id,
+        commandId: CommandId.make("post-2"),
+        text: "Hello",
+        attachments: [],
+      };
+      yield* deps.post(input);
+      const restarted = yield* make;
+      yield* restarted.reconcile();
+      yield* restarted.reconcile();
+      const detail = yield* restarted.room({ roomId: room.id });
+      expect(sends).toBe(1);
+      expect(detail.posts.map((p) => p.text)).toEqual(["Hello", "Done"]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("leaves removed member replies behind and rejoins with a fresh thread", () =>
+  Effect.gen(function* () {
+    yield* migration;
+    const id = BotId.make("helper");
+    const bot = { id, handle: "helper", displayName: "Helper", paused: false } as BotProfile;
+    const sent: Array<{ thread: string; message: string }> = [];
+    let completed = false;
+    const service = yield* makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: () => Effect.succeed(bot),
+      prepare: (_bot, _room, thread) => Effect.succeed(thread),
+      send: ({ threadId, messageId }) =>
+        Effect.sync(() => {
+          sent.push({ thread: threadId, message: messageId });
+          return RunId.make(messageId);
+        }),
+      findRun: (_thread, message) =>
+        Effect.succeed(
+          sent.some((s) => s.message === message)
+            ? {
+                runId: RunId.make(message),
+                state: completed ? "completed" : "pending",
+                reply: completed ? "late" : null,
+              }
+            : null,
+        ),
+      cancel: () => Effect.void,
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const group = yield* service.saveGroup({
+      commandId: CommandId.make("g"),
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    const room = yield* service.createRoom({
+      commandId: CommandId.make("r"),
+      groupId: group.id,
+      name: "Room",
+    });
+    yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("first"),
+      text: "one",
+      attachments: [],
+    });
+    yield* service.saveGroup({
+      commandId: CommandId.make("remove"),
+      groupId: group.id,
+      name: "Group",
+      botIds: [],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    yield* service.saveGroup({
+      commandId: CommandId.make("rejoin"),
+      groupId: group.id,
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    completed = true;
+    yield* service.reconcile();
+    expect((yield* service.room({ roomId: room.id })).posts).toHaveLength(1);
+    completed = false;
+    yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("second"),
+      text: "two",
+      attachments: [],
+    });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.thread).not.toBe(sent[1]!.thread);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("delivers independently addressed roots even when a later post sends first", () =>
+  Effect.gen(function* () {
+    yield* migration;
+    const id = BotId.make("helper");
+    const bot = { id, handle: "helper", displayName: "Helper", paused: false } as BotProfile;
+    const firstLookup = yield* Deferred.make<void>();
+    const releaseFirst = yield* Deferred.make<void>();
+    const sent: Array<{ message: string; text: string }> = [];
+    let lookups = 0;
+    const service = yield* makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: () => Effect.succeed(bot),
+      prepare: (_bot, _room, thread) => Effect.succeed(thread),
+      send: ({ messageId, text }) =>
+        Effect.sync(() => {
+          sent.push({ message: messageId, text });
+          return RunId.make(messageId);
+        }),
+      findRun: (_thread, message) =>
+        Effect.gen(function* () {
+          if (++lookups === 1) {
+            yield* Deferred.succeed(firstLookup, undefined);
+            yield* Deferred.await(releaseFirst);
+          }
+          return sent.some((item) => item.message === message)
+            ? { runId: RunId.make(message), state: "pending" as const, reply: null }
+            : null;
+        }),
+      cancel: () => Effect.void,
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const group = yield* service.saveGroup({
+      commandId: CommandId.make("concurrent-group"),
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    const room = yield* service.createRoom({
+      commandId: CommandId.make("concurrent-room"),
+      groupId: group.id,
+      name: "Room",
+    });
+    const firstText = `Request A ${"x".repeat(21_000)} end A`;
+    const first = yield* Effect.forkChild(
+      service.post({
+        roomId: room.id,
+        commandId: CommandId.make("concurrent-a"),
+        text: firstText,
+        attachments: [],
+      }),
+    );
+    yield* Deferred.await(firstLookup);
+    yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("concurrent-b"),
+      text: "Request B",
+      attachments: [],
+    });
+    yield* Deferred.succeed(releaseFirst, undefined);
+    yield* Fiber.join(first);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.text).toContain("Addressed post from Owner:\nRequest B\n");
+    expect(sent[1]!.text).toContain(`Addressed post from Owner:\n${firstText}\n`);
+    expect(sent[1]!.text).not.toContain("Request B");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("pauses for a missing completed reply without replaying it on restart or continue", () =>
+  Effect.gen(function* () {
+    yield* migration;
+    const id = BotId.make("helper");
+    const bot = { id, handle: "helper", displayName: "Helper", paused: false } as BotProfile;
+    const replies = new Map<string, string | null>();
+    let sends = 0;
+    const make = makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: () => Effect.succeed(bot),
+      prepare: (_bot, _room, thread) => Effect.succeed(thread),
+      send: ({ messageId, text }) =>
+        Effect.sync(() => {
+          sends++;
+          replies.set(
+            messageId,
+            text.includes("Addressed post from Owner:\nsilent request\n") ? "  NO_REPLY  " : null,
+          );
+          return RunId.make(messageId);
+        }),
+      findRun: (_thread, message) =>
+        Effect.succeed(
+          replies.has(message)
+            ? { runId: RunId.make(message), state: "completed", reply: replies.get(message)! }
+            : null,
+        ),
+      cancel: () => Effect.void,
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const service = yield* make;
+    const group = yield* service.saveGroup({
+      commandId: CommandId.make("null-group"),
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 3,
+      maxReplies: 10,
+    });
+    const room = yield* service.createRoom({
+      commandId: CommandId.make("null-room"),
+      groupId: group.id,
+      name: "Room",
+    });
+    const missing = yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("null-post"),
+      text: "missing request",
+      attachments: [],
+    });
+    const silent = yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("silent-post"),
+      text: "silent request",
+      attachments: [],
+    });
+    const toEnd = yield* service.post({
+      roomId: room.id,
+      commandId: CommandId.make("end-post"),
+      text: "end request",
+      attachments: [],
+    });
+    const restarted = yield* make;
+    yield* restarted.reconcile();
+    let detail = yield* restarted.room({ roomId: room.id });
+    expect(detail.roots.find((root) => root.id === missing.id)).toMatchObject({
+      status: "paused",
+      reason: expect.stringContaining("Check the member thread"),
+    });
+    expect(detail.roots.find((root) => root.id === silent.id)).toMatchObject({
+      status: "active",
+      reason: null,
+    });
+    expect(detail.posts.map((post) => post.text)).toEqual([
+      "missing request",
+      "silent request",
+      "end request",
+    ]);
+    expect(detail.roots.find((root) => root.id === toEnd.id)?.status).toBe("paused");
+    yield* restarted.resolveRoot({ roomId: room.id, rootId: toEnd.id, action: "end" });
+    expect(
+      (yield* restarted.room({ roomId: room.id })).roots.find((root) => root.id === toEnd.id)
+        ?.status,
+    ).toBe("ended");
+    yield* restarted.resolveRoot({ roomId: room.id, rootId: missing.id, action: "continue" });
+    yield* restarted.reconcile();
+    detail = yield* restarted.room({ roomId: room.id });
+    expect(detail.roots.find((root) => root.id === missing.id)?.status).toBe("active");
+    expect(sends).toBe(3);
+    yield* restarted.resolveRoot({ roomId: room.id, rootId: missing.id, action: "end" });
+    expect(
+      (yield* restarted.room({ roomId: room.id })).roots.find((root) => root.id === missing.id)
+        ?.status,
+    ).toBe("ended");
+    expect(sends).toBe(3);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

@@ -1,0 +1,70 @@
+import { expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import profiles from "../persistence/Migrations/131_BotProfiles.ts";
+import rooms from "../persistence/Migrations/132_BotRooms.ts";
+import work from "../persistence/Migrations/133_BotWork.ts";
+import scheduleResults from "../persistence/Migrations/135_BotScheduleResults.ts";
+import { readBotAttentionFailures } from "./BotAttention.ts";
+
+it.effect(
+  "reads current Bot failures and exact paused-root participants without exposing error text",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* profiles;
+      yield* rooms;
+      yield* work;
+      yield* sql`CREATE TABLE bot_schedule_bindings (task_id TEXT PRIMARY KEY)`;
+      yield* sql`CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY)`;
+      yield* scheduleResults;
+      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES ('bot-a', 'a', 'a', 'A', '', '', '{}', 'full-access', 'now'), ('bot-b', 'b', 'b', 'B', '', '', '{}', 'full-access', 'now')`;
+      yield* sql`INSERT INTO bot_work (id, command_id, bot_id, project_id, data) VALUES ('work-a', 'wa', 'bot-a', 'project', '{"title":"Work A","status":"waiting-owner","waitingReason":"Need input"}')`;
+      yield* sql`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, result, delivered, delivery_error, request) VALUES ('worker-a', 'work-a', 'thread-a', 'message-a', 'completed', 'result', 0, 'secret diagnostic', '{}')`;
+      yield* sql`INSERT INTO scheduled_tasks VALUES ('task-a')`;
+      yield* sql`INSERT INTO bot_schedule_results VALUES ('schedule-message', 'task-a', 'now', 'bot-b', 'source', 'destination', 'command', 'prompt', 0, 'user', 'user', 'pending', 'private failure')`;
+      yield* sql`INSERT INTO bot_groups VALUES ('group', 'group-command', '{"name":"Group"}')`;
+      yield* sql`INSERT INTO bot_rooms VALUES ('room', 'group', 'room-command', '{"name":"Room"}')`;
+      yield* sql`INSERT INTO bot_room_roots (id, room_id, status, max_rounds, max_replies) VALUES ('root', 'room', 'paused', 3, 10)`;
+      yield* sql`INSERT INTO bot_room_posts (id, room_id, root_id, data, seq) VALUES ('post', 'room', 'root', '{}', 1)`;
+      yield* sql`INSERT INTO bot_room_deliveries VALUES ('delivery', 'root', 'post', 'bot-a', 'generation', 'thread', 'message', 'command', NULL, 'failed', 1, NULL)`;
+
+      const snapshot = yield* readBotAttentionFailures();
+      expect(snapshot.failures).toEqual([
+        {
+          kind: "work",
+          botId: "bot-a",
+          workId: "work-a",
+          title: "Work A",
+          threadId: "thread-a",
+          reason: "delivery",
+        },
+        {
+          kind: "schedule",
+          botId: "bot-b",
+          taskId: "task-a",
+          messageId: "schedule-message",
+          sourceThreadId: "source",
+          reason: "delivery",
+        },
+      ]);
+      expect(snapshot.rootParticipants).toEqual([{ rootId: "root", botId: "bot-a" }]);
+      expect(snapshot.waitingItems).toEqual([
+        { id: "work-a", botId: "bot-a", title: "Work A", waitingReason: "Need input" },
+      ]);
+      expect(snapshot.pausedRoots).toEqual([
+        { id: "root", roomId: "room", roomName: "Room", groupName: "Group", reason: null },
+      ]);
+      yield* sql`UPDATE bot_work_workers SET delivered = 1, delivery_error = NULL`;
+      yield* sql`UPDATE bot_schedule_results SET state = 'delivered', error = NULL`;
+      yield* sql`UPDATE bot_room_roots SET status = 'ended'`;
+      yield* sql`UPDATE bot_work SET data = '{"title":"Work A","status":"done"}'`;
+      expect(yield* readBotAttentionFailures()).toEqual({
+        failures: [],
+        rootParticipants: [],
+        waitingItems: [],
+        pausedRoots: [],
+      });
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

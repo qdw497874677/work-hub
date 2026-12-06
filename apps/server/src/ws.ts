@@ -1,11 +1,13 @@
 import {
   AgentToolsListError,
+  BotError,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as Bots from "./bots/Bots.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as Context from "effect/Context";
@@ -114,6 +116,7 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  type ProjectId,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -142,6 +145,7 @@ import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
+import * as BotThreadOwnership from "./bots/BotThreadOwnership.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -1558,6 +1562,7 @@ export const layerWsRpc = (
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const botThreadOwnership = yield* BotThreadOwnership.BotThreadOwnership;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -1602,6 +1607,11 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const maybeBots = yield* Effect.serviceOption(Bots.Bots);
+      const bots = Effect.fromOption(
+        maybeBots,
+        () => new BotError({ reason: "unavailable", detail: "Bots service unavailable" }),
+      );
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2155,6 +2165,102 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      const admitCommand = <A, E, R>(
+        command: OrchestrationV2Command,
+        effect: Effect.Effect<A, E, R>,
+      ) => {
+        if (command.type === "thread.create") {
+          return Effect.all([
+            botThreadOwnership.lookup(command.threadId),
+            botThreadOwnership.lookup(null, command.projectId),
+          ]).pipe(
+            Effect.flatMap((bindings): Effect.Effect<A, E | BotError, R> =>
+              bindings.every((binding) => binding === null)
+                ? effect
+                : Effect.fail(
+                    new BotError({
+                      reason: "forbidden",
+                      detail: "Use a Bot-specific route to create a Bot thread.",
+                    }),
+                  ),
+            ),
+          );
+        }
+        if (command.type === "thread.fork" || command.type === "thread.merge_back") {
+          return Effect.all([
+            botThreadOwnership.lookup(command.sourceThreadId),
+            botThreadOwnership.lookup(command.targetThreadId),
+          ]).pipe(
+            Effect.flatMap((bindings): Effect.Effect<A, E | BotError, R> =>
+              bindings.every((binding) => binding === null)
+                ? effect
+                : Effect.fail(
+                    new BotError({
+                      reason: "forbidden",
+                      detail: "Use a Bot-specific route for Bot threads.",
+                    }),
+                  ),
+            ),
+          );
+        }
+        if (command.type === "delegated_task.request") {
+          return botThreadOwnership.lookup(command.parentThreadId).pipe(
+            Effect.flatMap((binding): Effect.Effect<A, E | BotError, R> =>
+              binding === null
+                ? effect
+                : Effect.fail(
+                    new BotError({
+                      reason: "forbidden",
+                      detail: "Use a Bot-specific route for Bot work.",
+                    }),
+                  ),
+            ),
+          );
+        }
+        if (
+          command.type === "message.dispatch" ||
+          command.type === "queued-run.edit" ||
+          command.type === "queued-message.promote-to-steer" ||
+          command.type === "queued-run.start" ||
+          command.type === "queue.resume" ||
+          command.type === "prepared-run.retry" ||
+          (command.type === "thread.metadata.update" && command.continuation !== undefined)
+        ) {
+          return botThreadOwnership.admitOwnerMessage(command.threadId, effect);
+        }
+        return effect;
+      };
+
+      const admitLaunch = <A, E, R>(
+        input: {
+          readonly threadId?: ThreadId | undefined;
+          readonly projectId: ProjectId;
+          readonly reuseExistingThread?: boolean | undefined;
+        },
+        effect: Effect.Effect<A, E, R>,
+      ) =>
+        Effect.all([
+          botThreadOwnership.lookup(input.threadId ?? null),
+          botThreadOwnership.lookup(null, input.projectId),
+        ]).pipe(
+          Effect.flatMap(([binding, projectBinding]): Effect.Effect<A, E | BotError, R> => {
+            if (binding === null && projectBinding === null) return effect;
+            if (
+              binding?.kind === "chat" &&
+              input.threadId !== undefined &&
+              input.reuseExistingThread === true
+            ) {
+              return botThreadOwnership.admitOwnerMessage(input.threadId, effect);
+            }
+            return Effect.fail(
+              new BotError({
+                reason: "forbidden",
+                detail: "Use a Bot-specific route to launch a Bot thread.",
+              }),
+            );
+          }),
+        );
+
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -2191,20 +2297,23 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            "creationSource" in command ? command.creationSource : "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
-                  ).pipe(Effect.provide(intakeContext)),
+                  admitCommand(
+                    command,
+                    (command.type === "prepared-run.retry"
+                      ? threadLaunch.retryPreparation(command)
+                      : ThreadMessageIntake.dispatchCommand(
+                          ThreadManagementService.withCreationProvenance(command, {
+                            createdBy: "user",
+                            creationSource:
+                              "creationSource" in command ? command.creationSource : "web",
+                          }),
+                          {
+                            managesProviders:
+                              currentSession.scopes.includes(AuthProvidersManageScope),
+                          },
+                        )
+                    ).pipe(Effect.provide(intakeContext)),
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -2373,49 +2482,52 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
-                    Effect.tap((workspaceStrategy) =>
-                      threadLaunch.checkWorktreeBase({
-                        commandId: input.commandId,
-                        projectId: input.projectId,
-                        workspaceStrategy,
-                      }),
+                  admitLaunch(
+                    input,
+                    threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
+                      Effect.tap((workspaceStrategy) =>
+                        threadLaunch.checkWorktreeBase({
+                          commandId: input.commandId,
+                          projectId: input.projectId,
+                          workspaceStrategy,
+                        }),
+                      ),
+                      Effect.flatMap((workspaceStrategy) =>
+                        ThreadMessageIntake.launchThread({
+                          commandId: input.commandId,
+                          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                          ...(input.reuseExistingThread === undefined
+                            ? {}
+                            : { reuseExistingThread: input.reuseExistingThread }),
+                          projectId: input.projectId,
+                          title: input.title,
+                          ...(input.generateTitle === undefined
+                            ? {}
+                            : { generateTitle: input.generateTitle }),
+                          modelSelection: input.modelSelection,
+                          runtimeMode: input.runtimeMode,
+                          interactionMode: input.interactionMode,
+                          workspaceStrategy,
+                          ...(input.initialMessage === undefined
+                            ? {}
+                            : {
+                                initialMessage: {
+                                  ...(input.initialMessage.messageId === undefined
+                                    ? {}
+                                    : { messageId: input.initialMessage.messageId }),
+                                  text: input.initialMessage.text,
+                                  attachments: input.initialMessage.attachments,
+                                  ...(input.initialMessage.context === undefined
+                                    ? {}
+                                    : { context: input.initialMessage.context }),
+                                },
+                              }),
+                          createdBy: "user",
+                          creationSource: input.creationSource ?? "web",
+                        }),
+                      ),
+                      Effect.provide(intakeContext),
                     ),
-                    Effect.flatMap((workspaceStrategy) =>
-                      ThreadMessageIntake.launchThread({
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
-                            }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
-                      }),
-                    ),
-                    Effect.provide(intakeContext),
                   ),
                 )
                 .pipe(
@@ -2442,6 +2554,13 @@ export const layerWsRpc = (
                     projection: projectThreadProjectionForWire(result.projection),
                   })),
                   Effect.catchTags({
+                    BotError: (cause) =>
+                      new OrchestrationV2ThreadLaunchError({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        message: cause.message,
+                        cause,
+                      }),
                     AttachmentClaimError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
@@ -2538,6 +2657,54 @@ export const layerWsRpc = (
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
+        [WS_METHODS.botsList]: () => Effect.flatMap(bots, (service) => service.list),
+        [WS_METHODS.botsDetail]: (input) =>
+          Effect.flatMap(bots, (service) => service.detail(input)),
+        [WS_METHODS.botsCreate]: (input) =>
+          Effect.flatMap(bots, (service) => service.create(input)),
+        [WS_METHODS.botsUpdate]: (input) =>
+          Effect.flatMap(bots, (service) => service.update(input)),
+        [WS_METHODS.botsRemove]: (input) =>
+          Effect.flatMap(bots, (service) => service.remove(input)),
+        [WS_METHODS.botsChat]: (input) => Effect.flatMap(bots, (service) => service.chat(input)),
+        [WS_METHODS.botsReadHome]: (input) =>
+          Effect.flatMap(bots, (service) => service.readHome(input)),
+        [WS_METHODS.botsSaveHome]: (input) =>
+          Effect.flatMap(bots, (service) => service.saveHome(input)),
+        [WS_METHODS.botsSetGrant]: (input) =>
+          Effect.flatMap(bots, (service) => service.setGrant(input)),
+        [WS_METHODS.botsRooms]: () => Effect.flatMap(bots, (service) => service.rooms),
+        [WS_METHODS.botsRoom]: (input) => Effect.flatMap(bots, (service) => service.room(input)),
+        [WS_METHODS.botsSaveGroup]: (input) =>
+          Effect.flatMap(bots, (service) => service.saveGroup(input)),
+        [WS_METHODS.botsCreateRoom]: (input) =>
+          Effect.flatMap(bots, (service) => service.createRoom(input)),
+        [WS_METHODS.botsPost]: (input) => Effect.flatMap(bots, (service) => service.post(input)),
+        [WS_METHODS.botsStopRoom]: (input) =>
+          Effect.flatMap(bots, (service) => service.stopRoom(input)),
+        [WS_METHODS.botsResolveRoot]: (input) =>
+          Effect.flatMap(bots, (service) => service.resolveRoot(input)),
+        [WS_METHODS.botsWatch]: () => Stream.unwrap(Effect.map(bots, (service) => service.watch)),
+        [WS_METHODS.botsListWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.listWork(input)),
+        [WS_METHODS.botsActiveWorkers]: (input) =>
+          Effect.flatMap(bots, (service) => service.activeWorkers(input)),
+        [WS_METHODS.botsThreadBindings]: (input) =>
+          Effect.flatMap(bots, (service) => service.threadBindings(input)),
+        [WS_METHODS.botsAttentionFailures]: () =>
+          Effect.flatMap(bots, (service) => service.attentionFailures),
+        [WS_METHODS.botsGetWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.getWork(input)),
+        [WS_METHODS.botsCreateWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.createWork(input)),
+        [WS_METHODS.botsUpdateWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.updateWork(input)),
+        [WS_METHODS.botsDispatchWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.dispatchWork(input)),
+        [WS_METHODS.botsInstructWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.instructWork(input)),
+        [WS_METHODS.botsStopWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.stopWork(input)),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),

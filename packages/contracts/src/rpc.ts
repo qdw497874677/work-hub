@@ -49,6 +49,45 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import {
+  BotProfile,
+  BotDetail,
+  BotCreateInput,
+  BotUpdateInput,
+  BotLookupInput,
+  BotThreadBindingsInput,
+  BotThreadBinding,
+  BotChatInput,
+  BotChat,
+  BotHomeReadInput,
+  BotHomeFile,
+  BotHomeSaveInput,
+  BotSetGrantInput,
+  BotRoomsSnapshot,
+  BotRoomLookupInput,
+  BotRoomDetail,
+  BotGroupSaveInput,
+  BotGroup,
+  BotRoomCreateInput,
+  BotRoom,
+  BotRoomPostInput,
+  BotRoomPost,
+  BotRoomRootInput,
+  BotError,
+} from "./bot.ts";
+import { BotAttentionSnapshot } from "./botAttention.ts";
+import {
+  BotWork,
+  BotWorkDetail,
+  BotWorkLookupInput,
+  BotActiveWorkersInput,
+  BotActiveWorker,
+  BotWorkCreateInput,
+  BotWorkUpdateInput,
+  BotWorkDispatchInput,
+  BotWorkInstructInput,
+  BotWorkStopInput,
+} from "./botWork.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -57,6 +96,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -690,6 +730,33 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  botsList: "bots.list",
+  botsDetail: "bots.detail",
+  botsCreate: "bots.create",
+  botsUpdate: "bots.update",
+  botsRemove: "bots.remove",
+  botsChat: "bots.chat",
+  botsReadHome: "bots.readHome",
+  botsSaveHome: "bots.saveHome",
+  botsSetGrant: "bots.setGrant",
+  botsRooms: "bots.rooms",
+  botsRoom: "bots.room",
+  botsSaveGroup: "bots.saveGroup",
+  botsCreateRoom: "bots.createRoom",
+  botsPost: "bots.post",
+  botsStopRoom: "bots.stopRoom",
+  botsResolveRoot: "bots.resolveRoot",
+  botsWatch: "bots.watch",
+  botsListWork: "bots.listWork",
+  botsActiveWorkers: "bots.activeWorkers",
+  botsThreadBindings: "bots.threadBindings",
+  botsAttentionFailures: "bots.attentionFailures",
+  botsGetWork: "bots.getWork",
+  botsCreateWork: "bots.createWork",
+  botsUpdateWork: "bots.updateWork",
+  botsDispatchWork: "bots.dispatchWork",
+  botsInstructWork: "bots.instructWork",
+  botsStopWork: "bots.stopWork",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2572,6 +2639,139 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const botRpcError = Schema.Union([BotError, EnvironmentAuthorizationError]);
+const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(BotProfile),
+  error: botRpcError,
+});
+const WsBotsDetailRpc = Rpc.make(WS_METHODS.botsDetail, {
+  payload: BotLookupInput,
+  success: BotDetail,
+  error: botRpcError,
+});
+const WsBotsCreateRpc = Rpc.make(WS_METHODS.botsCreate, {
+  payload: BotCreateInput,
+  success: BotProfile,
+  error: botRpcError,
+});
+const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
+  payload: BotUpdateInput,
+  success: BotProfile,
+  error: botRpcError,
+});
+const WsBotsRemoveRpc = Rpc.make(WS_METHODS.botsRemove, {
+  payload: BotLookupInput,
+  error: botRpcError,
+});
+const WsBotsChatRpc = Rpc.make(WS_METHODS.botsChat, {
+  payload: BotChatInput,
+  success: BotChat,
+  error: botRpcError,
+});
+const WsBotsReadHomeRpc = Rpc.make(WS_METHODS.botsReadHome, {
+  payload: BotHomeReadInput,
+  success: BotHomeFile,
+  error: botRpcError,
+});
+const WsBotsSaveHomeRpc = Rpc.make(WS_METHODS.botsSaveHome, {
+  payload: BotHomeSaveInput,
+  success: BotHomeFile,
+  error: botRpcError,
+});
+const WsBotsSetGrantRpc = Rpc.make(WS_METHODS.botsSetGrant, {
+  payload: BotSetGrantInput,
+  error: botRpcError,
+});
+const WsBotsRoomsRpc = Rpc.make(WS_METHODS.botsRooms, {
+  payload: Schema.Struct({}),
+  success: BotRoomsSnapshot,
+  error: botRpcError,
+});
+const WsBotsRoomRpc = Rpc.make(WS_METHODS.botsRoom, {
+  payload: BotRoomLookupInput,
+  success: BotRoomDetail,
+  error: botRpcError,
+});
+const WsBotsSaveGroupRpc = Rpc.make(WS_METHODS.botsSaveGroup, {
+  payload: BotGroupSaveInput,
+  success: BotGroup,
+  error: botRpcError,
+});
+const WsBotsCreateRoomRpc = Rpc.make(WS_METHODS.botsCreateRoom, {
+  payload: BotRoomCreateInput,
+  success: BotRoom,
+  error: botRpcError,
+});
+const WsBotsPostRpc = Rpc.make(WS_METHODS.botsPost, {
+  payload: BotRoomPostInput,
+  success: BotRoomPost,
+  error: botRpcError,
+});
+const WsBotsStopRoomRpc = Rpc.make(WS_METHODS.botsStopRoom, {
+  payload: BotRoomLookupInput,
+  error: botRpcError,
+});
+const WsBotsResolveRootRpc = Rpc.make(WS_METHODS.botsResolveRoot, {
+  payload: BotRoomRootInput,
+  error: botRpcError,
+});
+const WsBotsWatchRpc = Rpc.make(WS_METHODS.botsWatch, {
+  payload: Schema.Struct({}),
+  success: Schema.Number,
+  error: botRpcError,
+  stream: true,
+});
+const WsBotsListWorkRpc = Rpc.make(WS_METHODS.botsListWork, {
+  payload: BotLookupInput,
+  success: Schema.Array(BotWork),
+  error: botRpcError,
+});
+const WsBotsActiveWorkersRpc = Rpc.make(WS_METHODS.botsActiveWorkers, {
+  payload: BotActiveWorkersInput,
+  success: Schema.Array(BotActiveWorker),
+  error: botRpcError,
+});
+const WsBotsThreadBindingsRpc = Rpc.make(WS_METHODS.botsThreadBindings, {
+  payload: BotThreadBindingsInput,
+  success: Schema.Array(BotThreadBinding),
+  error: botRpcError,
+});
+const WsBotsAttentionFailuresRpc = Rpc.make(WS_METHODS.botsAttentionFailures, {
+  payload: Schema.Struct({}),
+  success: BotAttentionSnapshot,
+  error: botRpcError,
+});
+const WsBotsGetWorkRpc = Rpc.make(WS_METHODS.botsGetWork, {
+  payload: BotWorkLookupInput,
+  success: BotWorkDetail,
+  error: botRpcError,
+});
+const WsBotsCreateWorkRpc = Rpc.make(WS_METHODS.botsCreateWork, {
+  payload: BotWorkCreateInput,
+  success: BotWork,
+  error: botRpcError,
+});
+const WsBotsUpdateWorkRpc = Rpc.make(WS_METHODS.botsUpdateWork, {
+  payload: BotWorkUpdateInput,
+  success: BotWork,
+  error: botRpcError,
+});
+const WsBotsDispatchWorkRpc = Rpc.make(WS_METHODS.botsDispatchWork, {
+  payload: BotWorkDispatchInput,
+  success: Schema.Struct({ threadId: ThreadId, runId: Schema.NullOr(RunId) }),
+  error: botRpcError,
+});
+const WsBotsInstructWorkRpc = Rpc.make(WS_METHODS.botsInstructWork, {
+  payload: BotWorkInstructInput,
+  success: RunId,
+  error: botRpcError,
+});
+const WsBotsStopWorkRpc = Rpc.make(WS_METHODS.botsStopWork, {
+  payload: BotWorkStopInput,
+  error: botRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2666,6 +2866,33 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  WsBotsListRpc,
+  WsBotsDetailRpc,
+  WsBotsCreateRpc,
+  WsBotsUpdateRpc,
+  WsBotsRemoveRpc,
+  WsBotsChatRpc,
+  WsBotsReadHomeRpc,
+  WsBotsSaveHomeRpc,
+  WsBotsSetGrantRpc,
+  WsBotsRoomsRpc,
+  WsBotsRoomRpc,
+  WsBotsSaveGroupRpc,
+  WsBotsCreateRoomRpc,
+  WsBotsPostRpc,
+  WsBotsStopRoomRpc,
+  WsBotsResolveRootRpc,
+  WsBotsWatchRpc,
+  WsBotsListWorkRpc,
+  WsBotsActiveWorkersRpc,
+  WsBotsThreadBindingsRpc,
+  WsBotsAttentionFailuresRpc,
+  WsBotsGetWorkRpc,
+  WsBotsCreateWorkRpc,
+  WsBotsUpdateWorkRpc,
+  WsBotsDispatchWorkRpc,
+  WsBotsInstructWorkRpc,
+  WsBotsStopWorkRpc,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

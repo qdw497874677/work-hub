@@ -266,6 +266,31 @@ interface ActiveTurn {
   startedSteps: number;
   // A reconnect dropped events, so steps may have ended unseen.
   missedEvents: boolean;
+  readonly provenance: {
+    valid: boolean;
+    starts: number;
+    delivered: boolean;
+    step: string | undefined;
+    stopped: boolean;
+    succeeded: boolean;
+    stepText: boolean;
+    text: { assistantMessageID: string; ordinal: number } | undefined;
+    textCount: number;
+  };
+  readonly botActions: {
+    valid: boolean;
+    registration: ThreadState["botMcp"];
+    readonly tools: Map<
+      string,
+      {
+        assistant: string;
+        name: string;
+        status: "started" | "called" | "settled";
+        requestSha256?: string;
+      }
+    >;
+    readonly receipts: Array<{ receipt: string; requestSha256: string }>;
+  };
   steps: number;
   readonly models: Set<string>;
   lastStep: Tokens | undefined;
@@ -402,6 +427,16 @@ interface ThreadState {
   mcp:
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
+  botMcp:
+    | {
+        readonly name: string;
+        readonly directory: string;
+        readonly credential: string;
+        readonly endpoint: string;
+        readonly providerSessionId: string;
+        readonly sessionRevision: number;
+      }
+    | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<{ readonly name: string; readonly directory: string }>;
   instructions: string | undefined;
@@ -479,6 +514,10 @@ const mcpRules = (
         { action: "t3-code-*", resource: "*", effect: "deny" as const },
         { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
       ]),
+  rule("workhubbot_*", "deny"),
+  ...(mcpServerName === null
+    ? []
+    : [rule(`workhubbot_${mcpServerName.slice("t3-code-".length)}_*`, "allow")]),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
   ...(mcpServerName === null && userMcpServers.length === 0 && staleUserMcpServers.length === 0
@@ -997,6 +1036,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       strandedSteers: new Set(),
       externalPrompts: new Map(),
       mcp: undefined,
+      botMcp: undefined,
       userMcp: [],
       instructions: undefined,
     });
@@ -1774,6 +1814,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       usage: { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 },
       startedSteps: 0,
       missedEvents: false,
+      provenance: {
+        valid:
+          options.scope === "" && !options.awaitingStart && promptOf(providerTurn) !== undefined,
+        starts: 0,
+        delivered: false,
+        step: undefined,
+        stopped: false,
+        succeeded: false,
+        stepText: false,
+        text: undefined,
+        textCount: 0,
+      },
+      botActions: {
+        valid:
+          options.scope === "" && !options.awaitingStart && promptOf(providerTurn) !== undefined,
+        registration: undefined,
+        tools: new Map(),
+        receipts: [],
+      },
       steps: 0,
       models: new Set(),
       lastStep: undefined,
@@ -2449,6 +2508,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const turn = state.active;
       if (turn === undefined) return;
+      if (turn.texts.size > 0) turn.provenance.valid = false;
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       state.active = undefined;
       for (const inboxID of turn.steers) state.strandedSteers.add(inboxID);
@@ -2512,10 +2572,54 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       const lastStep = turn.lastStep;
+      const proof = turn.provenance;
+      const botRegistration = turn.botActions.registration;
+      const currentMcpSession =
+        botRegistration === undefined
+          ? undefined
+          : yield* mcpSessions.readVersioned(turn.input.threadId);
+      const botActionReceipts =
+        terminal.status === "completed" &&
+        state.subagent === undefined &&
+        turn.botActions.valid &&
+        botRegistration !== undefined &&
+        state.botMcp === botRegistration &&
+        currentMcpSession?.revision === botRegistration.sessionRevision &&
+        !turn.missedEvents &&
+        proof.starts === 1 &&
+        proof.delivered &&
+        proof.stopped &&
+        proof.succeeded &&
+        proof.step === undefined &&
+        turn.botActions.receipts.length > 0 &&
+        [...turn.botActions.tools.values()].every((tool) => tool.status === "settled")
+          ? [...turn.botActions.receipts]
+          : undefined;
+      const resultMessageId =
+        terminal.status === "completed" &&
+        state.subagent === undefined &&
+        proof.valid &&
+        !turn.missedEvents &&
+        proof.starts === 1 &&
+        proof.delivered &&
+        proof.stopped &&
+        proof.succeeded &&
+        proof.step === undefined &&
+        proof.textCount === 1 &&
+        proof.text !== undefined
+          ? idAllocator.derive.messageFromProviderItem({
+              driver,
+              nativeItemId: `${proof.text.assistantMessageID}:text:${proof.text.ordinal}`,
+            })
+          : undefined;
       yield* emitProviderTurn(turn, {
         ...turn.providerTurn,
         status: terminal.status,
         completedAt,
+        ...(resultMessageId === undefined ? {} : { resultMessageId }),
+        ...(botActionReceipts === undefined
+          ? {}
+          : { botActionReceipts, botActionProviderSessionId: botRegistration!.providerSessionId }),
         ...(promptDropped ? { promptDropped: true } : {}),
         turnTokenUsage: turnTokenUsage(turn, terminal.status),
         ...(lastStep === undefined
@@ -2898,7 +3002,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const sessionOfEvent = (event: OpenCode2Client.OpenCode2StreamEvent) =>
-      event.type === "unreadable.execution.ended" || event.type === "unreadable.execution.started"
+      event.type === "unreadable.execution.ended" ||
+      event.type === "unreadable.execution.started" ||
+      event.type === "unreadable.event"
         ? event.sessionID
         : event.type === "form.created"
           ? event.data.form.sessionID
@@ -2946,6 +3052,138 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       event: OpenCode2Client.OpenCode2StreamEvent,
     ) {
+      const proof = turn.provenance;
+      const actions = turn.botActions;
+      const invalidate = () => {
+        proof.valid = false;
+        actions.valid = false;
+      };
+      switch (event.type) {
+        case "session.execution.started":
+          proof.starts += 1;
+          if (proof.starts !== 1) invalidate();
+          break;
+        case "session.step.started":
+          if (!proof.delivered || proof.starts !== 1 || proof.step !== undefined || proof.stopped)
+            invalidate();
+          proof.step = event.data.assistantMessageID;
+          proof.stepText = false;
+          break;
+        case "session.text.started":
+        case "session.text.delta":
+          if (proof.step !== event.data.assistantMessageID || proof.stopped) proof.valid = false;
+          break;
+        case "session.text.ended":
+          if (proof.step !== event.data.assistantMessageID || proof.stopped) proof.valid = false;
+          proof.textCount += 1;
+          if (event.data.text.length > 0) {
+            proof.text = event.data;
+            proof.stepText = true;
+          }
+          break;
+        case "session.step.ended":
+          if (proof.step !== event.data.assistantMessageID || proof.stopped) invalidate();
+          proof.step = undefined;
+          if (event.data.finish === "stop") {
+            proof.stopped = true;
+            if (!proof.stepText || proof.text?.assistantMessageID !== event.data.assistantMessageID)
+              proof.valid = false;
+          } else if (event.data.finish !== "tool-calls") invalidate();
+          break;
+        case "session.step.failed":
+          invalidate();
+          break;
+        case "session.tool.input.started":
+        case "session.tool.called":
+        case "session.tool.success":
+        case "session.tool.failed":
+          if (proof.stopped) invalidate();
+          break;
+        case "session.execution.succeeded":
+          proof.succeeded = true;
+          break;
+      }
+      if (event.type === "session.tool.input.started") {
+        const data = event.data;
+        if (actions.tools.has(data.id) || proof.step !== data.assistantMessageID || proof.stopped) {
+          actions.valid = false;
+        } else {
+          actions.tools.set(data.id, {
+            assistant: data.assistantMessageID,
+            name: data.name,
+            status: "started",
+          });
+        }
+      } else if (event.type === "session.tool.called") {
+        const data = event.data;
+        const tool = actions.tools.get(data.id);
+        if (
+          tool === undefined ||
+          tool.status !== "started" ||
+          tool.assistant !== data.assistantMessageID ||
+          proof.step !== data.assistantMessageID
+        ) {
+          actions.valid = false;
+        } else {
+          tool.status = "called";
+          if (tool.name === `${actions.registration?.name}_workhub_bot_stage`) {
+            const input = data.input;
+            if (
+              data.executed !== false ||
+              input === null ||
+              typeof input !== "object" ||
+              Array.isArray(input) ||
+              Object.keys(input).length !== 1 ||
+              typeof input.request !== "string"
+            )
+              actions.valid = false;
+            else
+              tool.requestSha256 = Hex.encode(
+                yield* crypto
+                  .digest(Digest.sha256, new TextEncoder().encode(input.request))
+                  .pipe(Effect.orDie),
+              );
+          }
+        }
+      } else if (event.type === "session.tool.success" || event.type === "session.tool.failed") {
+        const data = event.data;
+        const tool = actions.tools.get(data.id);
+        if (
+          tool === undefined ||
+          tool.status !== "called" ||
+          tool.assistant !== data.assistantMessageID ||
+          proof.step !== data.assistantMessageID
+        ) {
+          actions.valid = false;
+        } else {
+          tool.status = "settled";
+          if (
+            tool.name === `${actions.registration?.name}_workhub_bot_stage` &&
+            event.type === "session.tool.failed"
+          )
+            actions.valid = false;
+          if (
+            tool.name === `${actions.registration?.name}_workhub_bot_stage` &&
+            event.type === "session.tool.success"
+          ) {
+            const content = event.data.content;
+            const receipt =
+              content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
+            if (
+              event.data.executed !== false ||
+              receipt === undefined ||
+              tool.requestSha256 === undefined ||
+              !/^workhub-bot-receipt:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+                receipt,
+              ) ||
+              actions.receipts.some((item) => item.receipt === receipt) ||
+              actions.receipts.length >= 32
+            )
+              actions.valid = false;
+            else actions.receipts.push({ receipt, requestSha256: tool.requestSha256 });
+          }
+        }
+      }
       // OpenCode sends nothing when a retry goes through; the provider's first output marks it.
       if (
         turn.retry !== undefined &&
@@ -3439,6 +3677,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "unreadable.event") {
+        for (const state of threads.values()) {
+          if (event.sessionID === undefined || state.sessionId === event.sessionID) {
+            if (state.active !== undefined) {
+              state.active.provenance.valid = false;
+              state.active.botActions.valid = false;
+            }
+          }
+        }
+        return;
+      }
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
         if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
@@ -3551,6 +3800,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "unreadable.execution.started") {
         const turn = threads.get(event.sessionID)?.active;
         if (turn !== undefined) {
+          turn.provenance.valid = false;
+          turn.botActions.valid = false;
           turn.awaitingStart = false;
           turn.heldEnd = undefined;
           return;
@@ -3560,6 +3811,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const state = threads.get(event.sessionID);
         const turn = state?.active;
         if (state === undefined || turn === undefined || turn.awaitingStart) return;
+        turn.provenance.valid = false;
+        turn.botActions.valid = false;
         return yield* endExecution(
           state,
           turn,
@@ -3634,6 +3887,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
         const turn = state.active;
+        if (turn !== undefined && event.type === "session.inbox.delivered") {
+          const proof = turn.provenance;
+          if (
+            proof.delivered ||
+            proof.step !== undefined ||
+            proof.stopped ||
+            event.data.inboxID !== promptOf(turn.providerTurn)
+          ) {
+            proof.valid = false;
+            turn.botActions.valid = false;
+          } else proof.delivered = true;
+        }
         if (turn !== undefined && turn.steers.delete(event.data.inboxID)) {
           turn.settledInbox.add(event.data.inboxID);
           if (event.type === "session.inbox.cancelled") yield* endIfSettled(state, turn);
@@ -3684,7 +3949,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (turn.awaitingStart) {
-        if (event.type === "session.execution.started") turn.awaitingStart = false;
+        if (event.type === "session.execution.started") {
+          turn.awaitingStart = false;
+          turn.provenance.starts += 1;
+          if (turn.provenance.starts !== 1) turn.provenance.valid = false;
+        }
         return;
       }
       return yield* onTurnEvent(state, turn, event);
@@ -4066,6 +4335,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.flatMap(() =>
           Effect.gen(function* () {
             streamFailure = "The OpenCode event stream was lost. Reconnecting.";
+            yield* lock.withPermit(
+              Effect.sync(() => {
+                for (const state of threads.values()) {
+                  if (state.active !== undefined) {
+                    state.active.provenance.valid = false;
+                    state.active.botActions.valid = false;
+                  }
+                }
+              }),
+            );
             yield* Effect.logWarning("Lost the OpenCode event stream; reconnecting.");
             yield* setStartupPhase("connecting");
             // Failures may contain URLs or response text; annotate only the tag and keep details in cause.
@@ -4589,6 +4868,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         [
           ...[...threads.values()].flatMap((state) => [
             ...(state.mcp === undefined ? [] : [state.mcp]),
+            ...(state.botMcp === undefined ? [] : [state.botMcp]),
             ...state.userMcp,
           ]),
           ...strandedUserMcp,
@@ -4672,7 +4952,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
-      const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+      const versionedMcpSession = yield* mcpSessions.readVersioned(turnInput.threadId);
+      const mcpSession = versionedMcpSession?.config;
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach Work Hub's MCP endpoint, as with 1.x.
@@ -4719,6 +5000,56 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
         }
+      }
+      const botWanted =
+        mcpSession?.botToolsAvailable === true && !connection.external
+          ? {
+              name: `workhubbot_${name.slice("t3-code-".length)}`,
+              directory,
+              credential: mcpSession.authorizationHeader,
+              endpoint: mcpSession.endpoint,
+              providerSessionId: mcpSession.providerSessionId,
+              sessionRevision: versionedMcpSession!.revision,
+            }
+          : undefined;
+      if (
+        state.botMcp !== undefined &&
+        (botWanted === undefined ||
+          state.botMcp.directory !== botWanted.directory ||
+          state.botMcp.credential !== botWanted.credential ||
+          state.botMcp.endpoint !== botWanted.endpoint ||
+          state.botMcp.providerSessionId !== botWanted.providerSessionId)
+      ) {
+        if (!(yield* removeMcp(state.botMcp))) strandedUserMcp.push(state.botMcp);
+        state.botMcp = undefined;
+      }
+      if (botWanted !== undefined) {
+        const fresh = state.botMcp === undefined;
+        const available = yield* client.mcp
+          .add({
+            server: botWanted.name,
+            location: { directory },
+            config: new Mcp.RemoteConfig({
+              type: "remote",
+              url: botWanted.endpoint,
+              headers: { Authorization: botWanted.credential, "t3-bot-tools": "direct" },
+              oauth: false,
+              codemode: false,
+            }),
+          })
+          .pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not add Work Hub's Bot MCP server to OpenCode.", cause).pipe(
+                Effect.as(false),
+              ),
+            ),
+          );
+        if (available) state.botMcp = botWanted;
+        else state.botMcp = undefined;
+        if (available && fresh && compareSemverVersions(connection.version, "2.2.6") < 0)
+          yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
       yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
       const instructions = [
@@ -4769,6 +5100,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         completedAt: null,
       };
       const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+      turn.botActions.registration = state.botMcp;
+      if (isContinuation(turnInput)) {
+        turn.provenance.valid = false;
+        turn.botActions.valid = false;
+      }
       if (streamFailure !== undefined) {
         return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
           driver,
@@ -5002,6 +5338,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* finishControl;
       }
       if (bare && text === "/compact") {
+        turn.provenance.valid = false;
+        turn.botActions.valid = false;
         if (!sending()) return;
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
@@ -5014,6 +5352,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.orElseSucceed(() => []),
         );
         if (commands.some((entry) => entry.name === command.name)) {
+          turn.provenance.valid = false;
+          turn.botActions.valid = false;
           // session.command neither accepts nor returns our ID; record the preceding history boundary.
           const newest = yield* client.message.list({ sessionID, order: "desc", limit: 1 });
           const before = newest.data[0]?.id ?? null;
@@ -5661,6 +6001,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           threads.delete(child);
         }
         if (state.mcp !== undefined) yield* removeMcp(state.mcp);
+        if (state.botMcp !== undefined && !(yield* removeMcp(state.botMcp)))
+          strandedUserMcp.push(state.botMcp);
         strandedUserMcp.push(
           ...(yield* Effect.filter(
             state.userMcp,

@@ -141,6 +141,12 @@ import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
 import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
 import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
 import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
+import Migration0131 from "./Migrations/131_BotProfiles.ts";
+import Migration0132 from "./Migrations/132_BotRooms.ts";
+import Migration0133 from "./Migrations/133_BotWork.ts";
+import Migration0134 from "./Migrations/134_BotSchedules.ts";
+import Migration0135 from "./Migrations/135_BotScheduleResults.ts";
+import Migration0136 from "./Migrations/136_BotActionStore.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -274,6 +280,12 @@ const migrationEntries = [
   [128, "RunRestartContinuationIndex", Migration0128],
   [129, "PendingSettleScripts", Migration0129],
   [130, "CleanMessageSearchIndex", Migration0130],
+  [131, "BotProfiles", Migration0131],
+  [132, "BotRooms", Migration0132],
+  [133, "BotWork", Migration0133],
+  [134, "BotSchedules", Migration0134],
+  [135, "BotScheduleResults", Migration0135],
+  [136, "BotActionStore", Migration0136],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

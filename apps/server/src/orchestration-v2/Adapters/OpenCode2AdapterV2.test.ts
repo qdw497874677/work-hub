@@ -98,6 +98,8 @@ const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
+  { action: "workhubbot_*", resource: "*", effect: "deny" },
+  { action: "workhubbot_c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
@@ -205,7 +207,7 @@ const withInstructions = (
         "rpc.call",
       ].includes(String(entry.frame.type)),
   );
-  const after = entries.findIndex(
+  const after = entries.findLastIndex(
     (entry, index) =>
       index < first &&
       entry.type === "emit_inbound" &&
@@ -515,6 +517,317 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
 });
 
 it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
+  it.effect.each([
+    "success",
+    "tools",
+    "synthetic",
+    "missing",
+    "multiple",
+    "later-step",
+    "unreadable",
+    "unreadable-global",
+    "mismatch",
+    "second-start",
+  ] as const)("proves result message ownership: %s", (scenario) =>
+    Effect.gen(function* () {
+      const prompt = `msg_t3_turn_${SESSION}:attempt:opencode2-adapter`;
+      const assistantMessageID = "msg_result";
+      const step = { sessionID: SESSION, assistantMessageID };
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, id: prompt, text: "<any>" }),
+        replyData("session.prompt", {
+          id: prompt,
+          sessionID: SESSION,
+          time: { created: 1 },
+          type: "user",
+          payload: { text: "hi" },
+          delivery: "steer",
+        }),
+        event("session.execution.started", { sessionID: SESSION }),
+        ...(scenario === "missing"
+          ? []
+          : [event("session.inbox.delivered", { sessionID: SESSION, inboxID: prompt })]),
+        ...(scenario === "synthetic"
+          ? [event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_synthetic" })]
+          : []),
+        ...(scenario === "unreadable"
+          ? [event("session.future.unknown", { sessionID: SESSION })]
+          : []),
+        ...(scenario === "unreadable-global" ? [event("unknown.future", {})] : []),
+        ...(scenario === "second-start"
+          ? [event("session.execution.started", { sessionID: SESSION })]
+          : []),
+        ...(scenario === "tools"
+          ? [
+              event("session.step.started", {
+                sessionID: SESSION,
+                assistantMessageID: "msg_tool",
+                agent: "build",
+                model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+                started: 1,
+              }),
+              event("session.step.ended", {
+                sessionID: SESSION,
+                assistantMessageID: "msg_tool",
+                finish: "tool-calls",
+                cost: 0,
+                tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+              }),
+            ]
+          : []),
+        event("session.step.started", {
+          ...step,
+          agent: "build",
+          model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+          started: 1,
+        }),
+        event("session.text.ended", { ...step, ordinal: 0, text: "Result" }),
+        ...(scenario === "multiple"
+          ? [event("session.text.ended", { ...step, ordinal: 1, text: "Another" })]
+          : []),
+        event("session.step.ended", {
+          ...step,
+          ...(scenario === "mismatch" ? { assistantMessageID: "msg_other" } : {}),
+          finish: "stop",
+          cost: 0,
+          tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+        }),
+        ...(scenario === "later-step"
+          ? [
+              event("session.step.started", {
+                ...step,
+                agent: "build",
+                model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+                started: 2,
+              }),
+            ]
+          : []),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const collected = yield* runtime.events.pipe(
+        Stream.takeUntil((e) => e.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const events = yield* Fiber.join(collected);
+      const result = events.findLast(
+        (e) => e.type === "provider_turn.updated" && e.providerTurn.completedAt !== null,
+      );
+      const message = events.find(
+        (e) => e.type === "message.updated" && e.message.text === "Result",
+      );
+      assert.isDefined(result);
+      if (result?.type !== "provider_turn.updated") return;
+      if (scenario === "success" || scenario === "tools") {
+        assert.isDefined(result.providerTurn.resultMessageId);
+        assert.isTrue(
+          message?.type === "message.updated" &&
+            result.providerTurn.resultMessageId === message.message.id,
+        );
+      } else assert.notProperty(result.providerTurn, "resultMessageId");
+    }),
+  );
+  it.effect.each([
+    "success",
+    "narration",
+    "duplicate",
+    "spoof",
+    "mismatch",
+    "extra-argument",
+    "hosted",
+    "missing-success",
+    "synthetic",
+    "unreadable",
+    "multistep",
+  ] as const)("proves Bot action receipt: %s", (scenario) =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+        threadId,
+        providerSessionId: "mcp:opencode2-adapter",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+        botToolsAvailable: true,
+      });
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      const generic = "t3-code-c26f2f1fb6fbbcc2";
+      const server = "workhubbot_c26f2f1fb6fbbcc2";
+      const name = `${server}_workhub_bot_stage`;
+      const receipt = "workhub-bot-receipt:00000000-0000-4000-8000-000000000001";
+      const request = '{"type":"example","text":"你好"}';
+      const prompt = `msg_t3_turn_${SESSION}:attempt:opencode2-adapter`;
+      const step = { sessionID: SESSION, assistantMessageID: "msg_tool" };
+      const tool = { ...step, id: "call-stage" };
+      const tokens = { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("mcp.add", {
+            server: generic,
+            "location[directory]": WORK,
+            config: {
+              type: "remote",
+              url: "http://127.0.0.1:3773/mcp",
+              headers: { Authorization: "Bearer thread-credential" },
+              oauth: false,
+            },
+          }),
+          reply("mcp.add", null),
+          out("mcp.add", {
+            server,
+            "location[directory]": WORK,
+            config: {
+              type: "remote",
+              url: "http://127.0.0.1:3773/mcp",
+              headers: { Authorization: "Bearer thread-credential", "t3-bot-tools": "direct" },
+              oauth: false,
+              codemode: false,
+            },
+          }),
+          reply("mcp.add", null),
+          out("session.prompt", { sessionID: SESSION, id: prompt, text: "<any>" }),
+          replyData("session.prompt", {
+            id: prompt,
+            sessionID: SESSION,
+            time: { created: 1 },
+            type: "user",
+            payload: { text: "hi" },
+            delivery: "steer",
+          }),
+          event("session.execution.started", { sessionID: SESSION }),
+          event("session.inbox.delivered", { sessionID: SESSION, inboxID: prompt }),
+          ...(scenario === "synthetic"
+            ? [event("session.inbox.delivered", { sessionID: SESSION, inboxID: "synthetic" })]
+            : []),
+          ...(scenario === "unreadable"
+            ? [event("session.future.unknown", { sessionID: SESSION })]
+            : []),
+          ...(scenario === "success"
+            ? [event("artifact.updated", {}), event("session.step.first-token", step)]
+            : []),
+          event("session.step.started", {
+            ...step,
+            agent: "build",
+            model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+            started: 1,
+          }),
+          ...(scenario === "narration"
+            ? [event("session.text.ended", { ...step, ordinal: 0, text: receipt })]
+            : [
+                event("session.tool.input.started", {
+                  ...tool,
+                  name: scenario === "spoof" ? `evil_${name}` : name,
+                }),
+                event("session.tool.called", {
+                  ...tool,
+                  input: scenario === "extra-argument" ? { request, extra: true } : { request },
+                  executed: scenario === "hosted",
+                }),
+                ...(scenario === "missing-success"
+                  ? []
+                  : [
+                      event(
+                        "session.tool.success",
+                        {
+                          ...tool,
+                          ...(scenario === "mismatch" ? { id: "other" } : {}),
+                          content: [{ type: "text", text: receipt }],
+                          metadata: {},
+                          executed: false,
+                        },
+                        undefined,
+                        2,
+                      ),
+                      ...(scenario === "duplicate"
+                        ? [
+                            event(
+                              "session.tool.success",
+                              {
+                                ...tool,
+                                content: [{ type: "text", text: receipt }],
+                                metadata: {},
+                                executed: false,
+                              },
+                              undefined,
+                              2,
+                            ),
+                          ]
+                        : []),
+                    ]),
+              ]),
+          event("session.step.ended", { ...step, finish: "tool-calls", cost: 0, tokens }),
+          ...(scenario === "multistep"
+            ? [
+                event("session.step.started", {
+                  sessionID: SESSION,
+                  assistantMessageID: "msg_extra",
+                  agent: "build",
+                  model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+                  started: 2,
+                }),
+                event("session.step.ended", {
+                  sessionID: SESSION,
+                  assistantMessageID: "msg_extra",
+                  finish: "tool-calls",
+                  cost: 0,
+                  tokens,
+                }),
+              ]
+            : []),
+          event("session.step.started", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_result",
+            agent: "build",
+            model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+            started: 3,
+          }),
+          event("session.text.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_result",
+            ordinal: 0,
+            text: "Done",
+          }),
+          event("session.step.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_result",
+            finish: "stop",
+            cost: 0,
+            tokens,
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          out("mcp.remove", { server: generic, "location[directory]": WORK }),
+          out("mcp.remove", { server, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+          reply("mcp.remove", null),
+        ],
+        { version: "2.2.6" },
+      );
+      const collected = yield* runtime.events.pipe(
+        Stream.takeUntil((e) => e.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const events = yield* Fiber.join(collected);
+      const result = events.findLast(
+        (e) => e.type === "provider_turn.updated" && e.providerTurn.completedAt !== null,
+      );
+      assert.isDefined(result);
+      if (result?.type !== "provider_turn.updated") return;
+      if (scenario === "success" || scenario === "multistep") {
+        assert.deepEqual(result.providerTurn.botActionReceipts, [
+          {
+            receipt,
+            requestSha256: "49ebd484fde5a3d37f297c8704becd86ed0fafe8cdec87e3a5767862a980f3e8",
+          },
+        ]);
+        assert.equal(result.providerTurn.botActionProviderSessionId, "mcp:opencode2-adapter");
+      } else assert.notProperty(result.providerTurn, "botActionReceipts");
+    }),
+  );
   it.effect("switches the session's model and variant before a turn that changed them", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
@@ -871,8 +1184,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                   }),
                 ]).flat()
               : stop === "unicode"
-                ? ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"]
-                    .map((output, page) => [
+                ? ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"].flatMap(
+                    (output, page) => [
                       out("shell.output", { cursor: String(9 + page * 65536) }),
                       reply("shell.output", {
                         location: { directory: WORK },
@@ -883,8 +1196,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                           truncated: false,
                         },
                       }),
-                    ])
-                    .flat()
+                    ],
+                  )
                 : [
                     out("shell.output", "<any>"),
                     reply("shell.output", {
@@ -4797,6 +5110,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
+            { action: "workhubbot_*", resource: "*", effect: "deny" },
+            { action: "workhubbot_7c81f4ba96860743_*", resource: "*", effect: "allow" },
             { action: "t3u-*", resource: "*", effect: "deny" },
           ],
         }),

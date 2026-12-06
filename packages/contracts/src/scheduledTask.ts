@@ -17,6 +17,7 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
+import { BotId } from "./bot.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
@@ -251,6 +252,18 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+export const ScheduledTaskBotTarget = Schema.Struct({
+  botId: BotId,
+  target: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("current_home") }),
+    Schema.Struct({ type: Schema.Literal("thread"), threadId: ThreadId }),
+  ]),
+  resultTarget: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ type: Schema.Literal("thread"), threadId: ThreadId })),
+  ),
+});
+export type ScheduledTaskBotTarget = typeof ScheduledTaskBotTarget.Type;
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -276,6 +289,7 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  botSchedule: Schema.optionalKey(ScheduledTaskBotTarget),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -300,6 +314,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   prompt: TrimmedNonEmptyString,
   enabled: Schema.Boolean,
   schedule: ScheduledTaskUpsertSchedule,
+  source: Schema.optionalKey(Schema.Literal("template_import")),
   projectId: ProjectId,
   /** Omitted or null: keep the stored thread, which a first run may have bound since the form opened. */
   threadId: Schema.optional(Schema.NullOr(ThreadId)),
@@ -313,6 +328,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Omitted on edit keeps the existing Bot ownership and target. */
+  botSchedule: Schema.optionalKey(ScheduledTaskBotTarget),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

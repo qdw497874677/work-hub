@@ -74,6 +74,11 @@ export class McpProviderSessions extends Context.Service<
   {
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
+    readonly readVersioned: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
+      { readonly config: McpProviderSessionConfig; readonly revision: number } | undefined
+    >;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
     readonly recordHtmlRender: (
       threadId: ThreadId,
@@ -257,7 +262,13 @@ const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): Too
 };
 
 const make = Effect.gen(function* () {
-  const sessions = yield* Ref.make(new Map<ThreadId, McpProviderSessionConfig>());
+  const sessions = yield* Ref.make({
+    revision: 0,
+    entries: new Map<
+      ThreadId,
+      { readonly config: McpProviderSessionConfig; readonly revision: number }
+    >(),
+  });
   const htmlRenders = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptHtmlRender>>());
   const toolResultState = yield* Ref.make<ToolResultState>({
     entries: new Map(),
@@ -285,7 +296,9 @@ const make = Effect.gen(function* () {
   return McpProviderSessions.of({
     set: Effect.fn("McpProviderSessions.set")(function* (config) {
       const current = yield* Ref.get(sessions);
-      if (current.get(config.threadId)?.providerSessionId !== config.providerSessionId) {
+      if (
+        current.entries.get(config.threadId)?.config.providerSessionId !== config.providerSessionId
+      ) {
         yield* Ref.update(htmlRenders, (kept) => {
           const next = new Map(kept);
           next.delete(config.threadId);
@@ -296,16 +309,23 @@ const make = Effect.gen(function* () {
         );
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
       }
-      yield* Ref.update(sessions, (current) => new Map(current).set(config.threadId, config));
+      yield* Ref.update(sessions, (current) => {
+        const revision = current.revision + 1;
+        return {
+          revision,
+          entries: new Map(current.entries).set(config.threadId, { config, revision }),
+        };
+      });
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
-      return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)));
+      return Ref.get(sessions).pipe(Effect.map((current) => current.entries.get(threadId)?.config));
+    }),
+    readVersioned: Effect.fn("McpProviderSessions.readVersioned")(function (threadId) {
+      return Ref.get(sessions).pipe(Effect.map((current) => current.entries.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
       return Ref.update(sessions, (current) => {
-        const next = new Map(current);
-        next.delete(threadId);
-        return next;
+        return { ...current, entries: withoutThread(current.entries, threadId) };
       }).pipe(
         Effect.andThen(
           Ref.update(htmlRenders, (current) => {
@@ -373,7 +393,7 @@ const make = Effect.gen(function* () {
       function* (threadId, toolName, input, output, options) {
         const providerSessionId = options?.providerSessionId;
         if (providerSessionId !== undefined) {
-          const activeSession = (yield* Ref.get(sessions)).get(threadId);
+          const activeSession = (yield* Ref.get(sessions)).entries.get(threadId)?.config;
           // A handler finishing after session replacement must not populate the new session.
           if (
             activeSession !== undefined &&

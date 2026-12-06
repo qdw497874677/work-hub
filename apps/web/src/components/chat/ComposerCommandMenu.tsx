@@ -80,6 +80,13 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "bot";
+      handle: string;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "thread";
       thread: ScopedThreadRef;
       label: string;
@@ -340,6 +347,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
+      {props.item.type === "bot" ? (
+        <UserRoundIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon

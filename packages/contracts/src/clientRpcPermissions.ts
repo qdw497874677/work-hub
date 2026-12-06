@@ -19,6 +19,22 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsChat]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsSaveHome]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsSetGrant]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsSaveGroup]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsCreateRoom]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsPost]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsStopRoom]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsResolveRoot]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsCreateWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsUpdateWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsDispatchWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsInstructWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsStopWork]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,

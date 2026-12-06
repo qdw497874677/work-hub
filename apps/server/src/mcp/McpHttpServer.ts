@@ -35,6 +35,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as BotThreadOwnership from "../bots/BotThreadOwnership.ts";
+import * as Bots from "../bots/Bots.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -129,6 +131,12 @@ const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
   requestUrl(request).pipe(
     Option.map((url) => `${url.origin}/.well-known/oauth-protected-resource/mcp`),
   );
+
+const BOT_TOOLS_HEADER = "t3-bot-tools";
+const BOT_STAGE_TOOL = "workhub_bot_stage";
+class DirectBotTools extends Context.Reference<boolean>("work-hub/mcp/DirectBotTools", {
+  defaultValue: () => false,
+}) {}
 
 /** Launched agents cannot open OAuth browsers; OAuth would mint credentials outliving their session. */
 const unauthorized = (input: {
@@ -426,10 +434,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const directBotTools = request.headers[BOT_TOOLS_HEADER] === "direct";
+    if (directBotTools && (admitted.thread === undefined || admitted.client !== undefined)) {
+      return HttpServerResponse.empty({ status: 403 });
+    }
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.provideService(DirectBotTools, directBotTools),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
@@ -1410,6 +1423,43 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, tracingServer));
 });
 
+/** Generic tools must not grant a Bot authority outside its Bot-specific routes. */
+const withBotCallerGuard = Effect.fn("McpHttpServer.withBotCallerGuard")(function* <A, E, R>(
+  registration: Effect.Effect<A, E, R>,
+) {
+  const server = yield* McpServer.McpServer;
+  const ownership = yield* BotThreadOwnership.BotThreadOwnership;
+  const guardedServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      return server.addTool({
+        ...options,
+        handle: Effect.fnUntraced(function* (payload) {
+          const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+          const thread = Option.getOrUndefined(scope)?.thread;
+          if (thread !== undefined) {
+            const binding = yield* ownership
+              .lookup(thread.threadId)
+              .pipe(
+                Effect.mapError(
+                  () => new McpSchema.InternalError({ message: "Tool access is unavailable." }),
+                ),
+              );
+            if (binding !== null) {
+              return new McpSchema.CallToolResult({
+                isError: true,
+                content: [{ type: "text", text: "Tool access is unavailable." }],
+              });
+            }
+          }
+          return yield* options.handle(payload);
+        }),
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, guardedServer));
+});
+
 /**
  * A toolkit handler returns its tool's result type, so it cannot answer with a request for the
  * client's input. It leaves one in `McpClientInput` and ends, and that request is the answer.
@@ -1497,7 +1547,12 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withBotCallerGuard(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
@@ -1516,9 +1571,9 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   register: Effect.Effect<A, E, R>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
-  Layer.effectDiscard(withToolAnalytics(withToolResultCapture(withToolSpans(register)))).pipe(
-    Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
-  );
+  Layer.effectDiscard(
+    withToolAnalytics(withToolResultCapture(withToolSpans(withBotCallerGuard(register)))),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)));
 
 export const layerHtmlToolkit = Layer.mergeAll(
   toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
@@ -1684,12 +1739,14 @@ const layerToolExposure = Layer.effect(
     const server = yield* McpServer.McpServer;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool, annotations }) => ({
-          name: tool.name,
-          description: tool.description ?? "",
-          inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
-        })),
+        server.tools
+          .filter(({ tool }) => tool.name !== BOT_STAGE_TOOL)
+          .map(({ tool, annotations }) => ({
+            name: tool.name,
+            description: tool.description ?? "",
+            inputSchema: tool.inputSchema,
+            isEnabled: () => isToolRegistrationEnabled(annotations),
+          })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1747,7 +1804,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
         }
-        if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
+        if (
+          name === McpToolExposure.TOOL_CALL ||
+          name === McpToolExposure.TOOL_SEARCH ||
+          name === BOT_STAGE_TOOL
+        ) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
           );
@@ -1835,6 +1896,7 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
+      if (headers[BOT_TOOLS_HEADER] === "direct") return target === BOT_STAGE_TOOL;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
@@ -1845,6 +1907,69 @@ const layerDeferredListing = McpServer.visibility(
     });
   }),
   { global: true },
+);
+
+export const layerBotToolsVisibility = McpServer.visibility(
+  ({ method, target, headers }) => {
+    if (method !== "tools/list" && method !== "tools/call") return Effect.succeed(true);
+    const direct = headers[BOT_TOOLS_HEADER] === "direct";
+    return Effect.succeed(direct ? target === BOT_STAGE_TOOL : target !== BOT_STAGE_TOOL);
+  },
+  { global: true },
+);
+
+export const layerBotStageTool = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const bots = yield* Bots.Bots;
+    yield* server.addTool({
+      annotations: Context.empty(),
+      tool: new McpSchema.Tool({
+        name: BOT_STAGE_TOOL,
+        description:
+          "Stage a Bot action now; it is validated after the exact turn and has no effects at invocation.",
+        inputSchema: {
+          type: "object",
+          properties: { request: { type: "string" } },
+          required: ["request"],
+          additionalProperties: false,
+        },
+      }),
+      handle: Effect.fnUntraced(function* (payload) {
+        const direct = yield* DirectBotTools;
+        const scope = Option.getOrUndefined(
+          yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+        );
+        if (!direct || scope?.thread === undefined || scope.client !== undefined) {
+          return yield* new McpSchema.InternalError({ message: "Tool access is unavailable." });
+        }
+        if (
+          typeof payload !== "object" ||
+          payload === null ||
+          Array.isArray(payload) ||
+          Object.keys(payload).length !== 1 ||
+          !("request" in payload) ||
+          typeof payload.request !== "string"
+        ) {
+          return yield* new McpSchema.InvalidParams({
+            message: "Expected only a string request.",
+          });
+        }
+        const receipt = yield* bots
+          .stageAction({
+            threadId: scope.thread.threadId,
+            providerSessionId: scope.thread.providerSessionId,
+            request: payload.request,
+          })
+          .pipe(
+            Effect.mapError(
+              () => new McpSchema.InternalError({ message: "Tool access is unavailable." }),
+            ),
+          );
+        return new McpSchema.CallToolResult({ content: [{ type: "text", text: receipt }] });
+      }),
+    });
+  }),
 );
 
 /** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
@@ -1916,7 +2041,11 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerBotStageTool,
+    layerBotToolsVisibility,
+  ).pipe(Layer.provide(ToolFailures.layer)),
 );
