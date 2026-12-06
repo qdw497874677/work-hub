@@ -25,10 +25,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "bare web addresses that URL normalization rewrites",
       plain:
-        "See https://work-hub.example, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://work-hub.example:443/docs, http://work-hub.example:80/docs, https://work-hub.example?q=1, and https://work-hub.example#top.",
-      html: '<p>See <a href="https://work-hub.example/">https://work-hub.example</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://work-hub.example/docs">https://T3.CODES/docs</a>, <a href="https://work-hub.example/docs">https://work-hub.example:443/docs</a>, <a href="http://work-hub.example/docs">http://work-hub.example:80/docs</a>, <a href="https://work-hub.example/?q=1">https://work-hub.example?q=1</a>, and <a href="https://work-hub.example/#top">https://work-hub.example#top</a>.</p>',
+        "See https://work-hub.example, https://de.wikipedia.org/wiki/Straße, https://WORK-HUB.EXAMPLE/docs, https://work-hub.example:443/docs, http://work-hub.example:80/docs, https://work-hub.example?q=1, and https://work-hub.example#top.",
+      html: '<p>See <a href="https://work-hub.example/">https://work-hub.example</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://work-hub.example/docs">https://WORK-HUB.EXAMPLE/docs</a>, <a href="https://work-hub.example/docs">https://work-hub.example:443/docs</a>, <a href="http://work-hub.example/docs">http://work-hub.example:80/docs</a>, <a href="https://work-hub.example/?q=1">https://work-hub.example?q=1</a>, and <a href="https://work-hub.example/#top">https://work-hub.example#top</a>.</p>',
       expected:
-        "See https://work-hub.example, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://work-hub.example:443/docs, http://work-hub.example:80/docs, https://work-hub.example?q=1, and https://work-hub.example#top.",
+        "See https://work-hub.example, https://de.wikipedia.org/wiki/Straße, https://WORK-HUB.EXAMPLE/docs, https://work-hub.example:443/docs, http://work-hub.example:80/docs, https://work-hub.example?q=1, and https://work-hub.example#top.",
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
