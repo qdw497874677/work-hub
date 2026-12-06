@@ -1,8 +1,15 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  RunId,
+  ThreadId,
+  WS_METHODS,
+  type ProjectThreadLineageNode,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -109,6 +116,73 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+it("focuses a related thread without navigating, preserves the draft, and restores focus on Back", async () => {
+  const source = threadWithHistory("lineage-source", 1);
+  const fork = threadWithHistory("lineage-fork", 1);
+  const independent = threadWithHistory("lineage-independent", 1);
+  using _environment = installFakeEnvironment([source, fork, independent], {
+    projectThreadLineage: true,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const nodes: ProjectThreadLineageNode[] = [source, fork, independent].map((thread) => ({
+    threadId: thread.id,
+    title: thread.title,
+    parentThreadId: thread === fork ? source.id : null,
+    relationship: thread === fork ? "fork" : null,
+    sourceUnavailable: false,
+    archived: false,
+    worktree: thread === independent,
+    running: false,
+    createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+  }));
+  using _lineage = answerRpc(ORCHESTRATION_V2_WS_METHODS.getProjectThreadLineage, () =>
+    Effect.succeed({ nodes, nextCursor: null }),
+  );
+
+  const sourcePath = `/${ENVIRONMENT_ID}/${source.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [sourcePath] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Unsent lineage draft");
+  await userEvent.click(page.getByRole("button", { name: "Relations", exact: true }));
+  const forkNode = page.getByRole("button", { name: fork.title, exact: true });
+  await expect.element(forkNode).toBeVisible();
+  await userEvent.click(forkNode);
+  await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
+  expect(router.state.location.pathname).toBe(sourcePath);
+
+  const groups = page.getByRole("complementary", { name: "Thread groups" });
+  const sourceGroup = groups.getByRole("button", { name: /Thread lineage-source/ });
+  const independentGroup = groups.getByRole("button", { name: /Thread lineage-independent/ });
+  await userEvent.click(independentGroup);
+  await expect.element(independentGroup).toHaveAttribute("aria-current", "true");
+  await expect.element(sourceGroup.getByText("Conversation", { exact: true })).toBeVisible();
+  expect(router.state.location.pathname).toBe(sourcePath);
+  await userEvent.click(sourceGroup);
+  await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.click(page.getByRole("button", { name: "Chat", exact: true }));
+  await expect.element(editor).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Unsent lineage draft");
+  await userEvent.click(page.getByRole("button", { name: "Relations", exact: true }));
+  await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(forkNode);
+  await expect
+    .element(page.getByText("Answer 0 for lineage-fork.", { exact: false }))
+    .toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${fork.id}`);
+
+  router.history.back();
+  await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
+  expect(router.state.location.pathname).toBe(sourcePath);
+});
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);

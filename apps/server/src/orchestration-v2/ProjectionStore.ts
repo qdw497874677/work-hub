@@ -9,6 +9,8 @@ import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
+  GetProjectThreadLineageInput,
+  ProjectThreadLineagePage,
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -739,6 +741,9 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, ProjectionStoreV2Error>;
+  readonly getProjectThreadLineage: (
+    input: GetProjectThreadLineageInput,
+  ) => Effect.Effect<ProjectThreadLineagePage, ProjectionStoreV2Error>;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
@@ -10493,6 +10498,80 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const getProjectThreadLineage: ProjectionStoreV2Shape["getProjectThreadLineage"] = Effect.fn(
+      "ProjectionStore.getProjectThreadLineage",
+    )(function* ({ projectId, cursor }) {
+      const pageSize = 250;
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly title: string;
+        readonly created_at: string;
+        readonly archived_at: string | null;
+        readonly worktree: number;
+        readonly running: number;
+        readonly parent_id: string | null;
+        readonly visible_parent_id: string | null;
+        readonly relationship: string | null;
+        readonly side_chat: number | null;
+        readonly fork_type: string | null;
+        readonly delegated: number;
+      }>`
+        WITH page AS (
+          SELECT t.thread_id, t.title, t.created_at, t.archived_at, t.payload_json,
+            CASE WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+              THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
+              ELSE json_extract(t.payload_json, '$.lineage.parentThreadId') END AS parent_id
+          FROM orchestration_v2_projection_threads t
+          WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
+            AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+            ${cursor === undefined ? sql`` : sql`AND t.thread_id > ${cursor}`}
+          ORDER BY t.thread_id ASC LIMIT ${pageSize + 1}
+        )
+        SELECT p.thread_id, p.title, p.created_at, p.archived_at, p.parent_id,
+          parent.thread_id AS visible_parent_id,
+          json_extract(p.payload_json, '$.lineage.relationshipToParent') AS relationship,
+          json_extract(p.payload_json, '$.lineage.sideChat') AS side_chat,
+          json_extract(p.payload_json, '$.forkedFrom.type') AS fork_type,
+          json_type(p.payload_json, '$.delegatedFrom') IS 'object' AS delegated,
+          json_extract(p.payload_json, '$.worktreePath') IS NOT NULL AS worktree,
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs r
+            WHERE r.thread_id = p.thread_id AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+          ) AS running
+        FROM page p
+        LEFT JOIN orchestration_v2_projection_threads parent
+          ON parent.thread_id = p.parent_id AND parent.project_id = ${projectId}
+          AND parent.deleted_at IS NULL
+          AND json_extract(parent.payload_json, '$.lineage.workflowStep') IS NOT 1
+        ORDER BY p.thread_id ASC
+      `;
+      const nodes = rows.slice(0, pageSize).map((row) => {
+        const relationship: "fork" | "subagent" | "sideChat" | null =
+          row.side_chat === 1
+            ? "sideChat"
+            : row.relationship === "subagent"
+              ? "subagent"
+              : row.parent_id !== null || row.fork_type !== null
+                ? "fork"
+                : null;
+        return {
+          threadId: ThreadId.make(row.thread_id),
+          title: row.title,
+          parentThreadId:
+            row.visible_parent_id === null ? null : ThreadId.make(row.visible_parent_id),
+          relationship,
+          sourceUnavailable:
+            (row.parent_id !== null && row.visible_parent_id === null) ||
+            (row.parent_id === null && (row.fork_type !== null || row.delegated === 1)),
+          archived: row.archived_at !== null,
+          worktree: row.worktree === 1,
+          running: row.running === 1,
+          createdAt: DateTime.makeUnsafe(row.created_at),
+        };
+      });
+      return { nodes, nextCursor: rows.length > pageSize ? nodes[pageSize - 1]!.threadId : null };
+    }, Effect.mapError(shellSnapshotReadError));
+
     const getThreadLinkMetadata = Effect.fn("ProjectionStore.getThreadLinkMetadata")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -10697,6 +10776,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
+      getProjectThreadLineage: readOnReader(getProjectThreadLineage),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),

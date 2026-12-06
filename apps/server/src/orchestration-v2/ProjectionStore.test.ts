@@ -3450,6 +3450,88 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("pages project lineage without leaking unavailable sources", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:lineage");
+    const now = "2026-01-01T00:00:00.000Z";
+    const insert = (
+      id: string,
+      project: string,
+      payload: object,
+      archived: boolean,
+      deleted: boolean,
+    ) =>
+      sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+             interaction_mode, created_at, updated_at, archived_at, deleted_at, payload_json)
+          VALUES (${id}, ${project}, ${id}, 'test', 'test', 'full-access', 'default', ${now}, ${now},
+            ${archived ? now : null}, ${deleted ? now : null}, ${JSON.stringify(payload)})
+        `;
+    yield* insert("a-parent", projectId, { lineage: {} }, true, false);
+    yield* insert("b-other", "project:other", { lineage: {} }, false, false);
+    yield* insert(
+      "c-local",
+      projectId,
+      {
+        lineage: { parentThreadId: "a-parent", relationshipToParent: "subagent", sideChat: true },
+        worktreePath: "/worktree",
+      },
+      false,
+      false,
+    );
+    yield* insert(
+      "d-external",
+      projectId,
+      {
+        lineage: { parentThreadId: "b-other", relationshipToParent: "fork" },
+      },
+      false,
+      false,
+    );
+    yield* insert("e-deleted", projectId, { lineage: {} }, false, true);
+    yield* insert("f-step", projectId, { lineage: { workflowStep: true } }, false, false);
+    yield* sql`
+        WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 249)
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+           interaction_mode, created_at, updated_at, payload_json)
+        SELECT 'z-' || printf('%03d', i), ${projectId}, 'bulk', 'test', 'test', 'full-access',
+          'default', ${now}, ${now}, '{"lineage":{}}' FROM n
+      `;
+    const first = yield* store.getProjectThreadLineage({ projectId });
+    assert.strictEqual(first.nodes.length, 250);
+    assert.strictEqual(first.nodes[0]?.archived, true);
+    assert.deepStrictEqual(first.nodes[1], {
+      threadId: ThreadId.make("c-local"),
+      title: "c-local",
+      parentThreadId: ThreadId.make("a-parent"),
+      relationship: "sideChat",
+      sourceUnavailable: false,
+      archived: false,
+      worktree: true,
+      running: false,
+      createdAt: DateTime.makeUnsafe(now),
+    });
+    assert.strictEqual(first.nodes[2]?.parentThreadId, null);
+    assert.strictEqual(first.nodes[2]?.sourceUnavailable, true);
+    assert.strictEqual(
+      first.nodes.some((node) => ["b-other", "e-deleted", "f-step"].includes(node.threadId)),
+      false,
+    );
+    assert.isNotNull(first.nextCursor);
+    const second = yield* store.getProjectThreadLineage({ projectId, cursor: first.nextCursor! });
+    assert.strictEqual(second.nodes.length, 3);
+    assert.strictEqual(second.nextCursor, null);
+    assert.strictEqual(
+      new Set([...first.nodes, ...second.nodes].map((node) => node.threadId)).size,
+      253,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
   it.effect("indexes streamed payload timestamps without parsing the payload JSON", () =>

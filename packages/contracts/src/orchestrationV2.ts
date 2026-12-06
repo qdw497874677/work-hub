@@ -4304,6 +4304,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
+  getProjectThreadLineage: "orchestration.getProjectThreadLineage",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
@@ -4439,6 +4440,30 @@ export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThreadFamilyInput.Type;
+
+export const ProjectThreadLineageNode = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  parentThreadId: Schema.NullOr(ThreadId),
+  relationship: Schema.NullOr(Schema.Literals(["fork", "subagent", "sideChat"])),
+  sourceUnavailable: Schema.Boolean,
+  archived: Schema.Boolean,
+  worktree: Schema.Boolean,
+  running: Schema.Boolean,
+  createdAt: Schema.DateTimeUtc,
+});
+export type ProjectThreadLineageNode = typeof ProjectThreadLineageNode.Type;
+
+export const GetProjectThreadLineageInput = Schema.Struct({
+  projectId: ProjectId,
+  cursor: Schema.optionalKey(ThreadId),
+});
+export type GetProjectThreadLineageInput = typeof GetProjectThreadLineageInput.Type;
+export const ProjectThreadLineagePage = Schema.Struct({
+  nodes: Schema.Array(ProjectThreadLineageNode),
+  nextCursor: Schema.NullOr(ThreadId),
+});
+export type ProjectThreadLineagePage = typeof ProjectThreadLineagePage.Type;
 
 /**
  * The active threads that share the requested thread's `lineage.rootThreadId`: the root, its
@@ -4994,6 +5019,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadFamily: {
     input: OrchestrationV2GetThreadFamilyInput,
     output: OrchestrationV2ThreadFamily,
+  },
+  getProjectThreadLineage: {
+    input: GetProjectThreadLineageInput,
+    output: ProjectThreadLineagePage,
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,
