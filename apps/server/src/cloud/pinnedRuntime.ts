@@ -729,7 +729,10 @@ export function isVersionExecutable(
 ): boolean {
   const relative = path.relative(versionsDir, path.resolve(candidate));
   // On another Windows drive, relative() returns the absolute path, like `D:\work-hub.exe`.
-  return !path.isAbsolute(relative) && /^(?!\.\.)[^\\/]+[\\/]t3(?:\.exe)?$/i.test(relative);
+  // `t3` is the pre-rebrand name; installs made before the rename keep working.
+  return (
+    !path.isAbsolute(relative) && /^(?!\.\.)[^\\/]+[\\/](?:work-hub|t3)(?:\.exe)?$/i.test(relative)
+  );
 }
 
 /** The executable a `work-hub.cmd` shim written by the install script or `work-hub update` runs. */

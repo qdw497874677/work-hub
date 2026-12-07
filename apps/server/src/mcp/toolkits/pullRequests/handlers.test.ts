@@ -344,7 +344,7 @@ describe("pull request toolkit handlers", () => {
   it.effect("treats a duplicate link as alreadyLinked rather than an error", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
-        thread: makeThread([makeLink(123)]),
+        thread: makeThread([{ ...makeLink(123), repository: "qdw497874677/work-hub" }]),
         reject: (command) =>
           command.type === "thread.pull-request.link" ? "already linked" : null,
       });
@@ -387,15 +387,18 @@ describe("pull request toolkit handlers", () => {
   it.effect("links several pull requests in one call", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
-        thread: makeThread([makeLink(1), { ...makeLink(2), source: "stack-dismissed" }]),
+        thread: makeThread([
+          { ...makeLink(1), repository: "qdw497874677/work-hub" },
+          { ...makeLink(2), source: "stack-dismissed" },
+        ]),
       });
       const url = (number: number) => `https://github.com/qdw497874677/work-hub/pull/${number}`;
       const result = yield* harness.call("link_pull_requests", {
         urls: [url(1), url(2), url(3), url(3), "https://example.com/not-a-pr"],
       });
       expect(result).toEqual({
-        linked: [{ host: "github.com", repository: "t3tools/t3code", numbers: [2, 3] }],
-        alreadyLinked: [{ host: "github.com", repository: "t3tools/t3code", numbers: [1] }],
+        linked: [{ host: "github.com", repository: "qdw497874677/work-hub", numbers: [2, 3] }],
+        alreadyLinked: [{ host: "github.com", repository: "qdw497874677/work-hub", numbers: [1] }],
         linkedCount: 3,
         invalidUrls: ["https://example.com/not-a-pr"],
       });

@@ -755,7 +755,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           { path: plain, git: null, threadCount: 1 },
           {
             path: repo,
-            git: { remoteKey: "github.com/qdw497874677/work-hub", repository: "pingdotgg/t3code" },
+            git: {
+              remoteKey: "github.com/qdw497874677/work-hub",
+              repository: "qdw497874677/work-hub",
+            },
             threadCount: 2,
           },
         ]);
