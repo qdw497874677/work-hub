@@ -32,7 +32,7 @@ const connect = Effect.gen(function* () {
 
 describe("OpenCode2Client events", () => {
   it.effect(
-    "keeps an execution's end and start it cannot decode, and skips other unknown events",
+    "reports unreadable events with their session and distinguishes execution start and end",
     () =>
       Effect.gen(function* () {
         const { events } = yield* connect.pipe(
@@ -67,6 +67,7 @@ describe("OpenCode2Client events", () => {
         );
         const received = yield* (yield* events).pipe(Stream.runCollect);
         assert.deepStrictEqual(received, [
+          { type: "unreadable.event", sessionID: "ses_x" },
           { type: "unreadable.execution.started", sessionID: "ses_x" },
           {
             type: "unreadable.execution.ended",
