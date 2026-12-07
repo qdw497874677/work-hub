@@ -19,7 +19,7 @@ const projects = [
 const target = {
   environmentId: "laptop",
   projectId: "t3",
-  repository: "pingdotgg/t3code",
+  repository: "qdw497874677/work-hub",
   host: "github.com",
 };
 const environment = (

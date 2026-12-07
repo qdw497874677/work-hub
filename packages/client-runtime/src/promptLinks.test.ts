@@ -27,7 +27,7 @@ describe("findPromptLinkProjects", () => {
       },
       { id: "none", repositoryIdentity: null },
       { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/T3Code") },
-      { id: "older", repositoryIdentity: identity("github.com/qdw497874677/work-hub") },
+      { id: "older", repositoryIdentity: identity("github.com/PingDotGG/T3Code") },
     ];
     const ids = (owner: string, name: string) =>
       findPromptLinkProjects(projects, { owner, name }).map((project) => project.id);

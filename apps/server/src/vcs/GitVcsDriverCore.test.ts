@@ -6056,14 +6056,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const reusedForSshPort = yield* driver.ensureRemote({
           cwd,
           preferredName: "pingdotgg",
-          url: "ssh://git@github.com:22/pingdotgg/t3code",
+          url: "ssh://git@github.com:22/qdw497874677/work-hub",
         });
         assert.equal(reusedForSshPort, "origin");
 
         const reusedForSshWithPort = yield* driver.ensureRemote({
           cwd,
           preferredName: "pingdotgg",
-          url: "ssh://git@github.com:22/pingdotgg/t3code.git",
+          url: "ssh://git@github.com:22/qdw497874677/work-hub.git",
         });
         assert.equal(reusedForSshWithPort, "origin");
 

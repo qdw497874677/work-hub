@@ -12,7 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-import migration from "../persistence/Migrations/132_BotRooms.ts";
+import migration from "../persistence/Migrations/133_BotRooms.ts";
 import { makeBotRooms as makeRooms } from "./BotRooms.ts";
 
 const makeBotRooms = (deps: Omit<Parameters<typeof makeRooms>[0], "attachments">) =>

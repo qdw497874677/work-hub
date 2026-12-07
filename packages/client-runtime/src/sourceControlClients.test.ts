@@ -118,12 +118,12 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
   it("survives trailing segments, a trailing slash and a query string", () => {
     expect(parse("https://github.com/qdw497874677/work-hub/pull/123/files?w=1")).toEqual({
       host: "github.com",
-      repository: "t3tools/t3code",
+      repository: "qdw497874677/work-hub",
       number: 123,
     });
     expect(parse("https://github.com/qdw497874677/work-hub/pull/123/")).toEqual({
       host: "github.com",
-      repository: "t3tools/t3code",
+      repository: "qdw497874677/work-hub",
       number: 123,
     });
   });
@@ -160,7 +160,7 @@ describe("sourceControlClients.isSameChangeRequest", () => {
     expect(
       sourceControlClients.isSameChangeRequest(
         linked,
-        "https://github.com/PingDotGG/T3Code/pull/42/files",
+        "https://github.com/QDW497874677/Work-Hub/pull/42/files",
       ),
     ).toBe(true);
   });
@@ -189,7 +189,7 @@ describe("sourceControlClients.recognizeRemote", () => {
 describe("sourceControlClients repository keys", () => {
   // Persisted as `repositoryIdentity.canonicalKey` and in thread pull request keys.
   it.each([
-    ["git@github.com:T3Tools/T3Code.git", "github.com/qdw497874677/work-hub"],
+    ["git@github.com:T3Tools/T3Code.git", "github.com/t3tools/t3code"],
     ["ssh://git@gitlab.company.com:2222/team/project.git", "gitlab.company.com/team/project"],
     [
       "git@ssh.dev.azure.com:v3/T3Tools/Platform/T3Code",

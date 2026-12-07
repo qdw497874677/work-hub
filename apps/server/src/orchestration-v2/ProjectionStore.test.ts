@@ -3450,6 +3450,279 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("pages project lineage without leaking unavailable sources", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:lineage");
+    const now = "2026-01-01T00:00:00.000Z";
+    const insert = (
+      id: string,
+      project: string,
+      payload: object,
+      archived: boolean,
+      deleted: boolean,
+    ) =>
+      sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+             interaction_mode, created_at, updated_at, archived_at, deleted_at, payload_json)
+          VALUES (${id}, ${project}, ${id}, 'test', 'test', 'full-access', 'default', ${now}, ${now},
+            ${archived ? now : null}, ${deleted ? now : null}, ${JSON.stringify(payload)})
+        `;
+    yield* insert("a-parent", projectId, { lineage: {}, tags: ["private"] }, true, false);
+    yield* insert("b-other", "project:other", { lineage: {} }, false, false);
+    yield* insert(
+      "c-local",
+      projectId,
+      {
+        lineage: { parentThreadId: "a-parent", relationshipToParent: "subagent", sideChat: true },
+        worktreePath: "/worktree",
+      },
+      false,
+      false,
+    );
+    yield* insert(
+      "d-external",
+      projectId,
+      {
+        lineage: { parentThreadId: "b-other", relationshipToParent: "fork" },
+      },
+      false,
+      false,
+    );
+    yield* insert("e-deleted", projectId, { lineage: {} }, false, true);
+    yield* insert("f-step", projectId, { lineage: { workflowStep: true } }, false, false);
+    yield* sql`
+        WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 249)
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+           interaction_mode, created_at, updated_at, payload_json)
+        SELECT 'z-' || printf('%03d', i), ${projectId}, 'bulk', 'test', 'test', 'full-access',
+          'default', ${now}, ${now}, '{"lineage":{}}' FROM n
+      `;
+    const first = yield* store.getProjectThreadLineage({ projectId });
+    assert.strictEqual(first.nodes.length, 250);
+    assert.strictEqual(first.nodes[0]?.archived, true);
+    assert.deepStrictEqual(first.nodes[1], {
+      threadId: ThreadId.make("c-local"),
+      title: "c-local",
+      parentThreadId: ThreadId.make("a-parent"),
+      relationship: "sideChat",
+      sourceUnavailable: false,
+      tags: [],
+      visibilityParentThreadId: ThreadId.make("a-parent"),
+      visibilitySourceUnavailable: false,
+      archived: false,
+      worktree: true,
+      running: false,
+      createdAt: DateTime.makeUnsafe(now),
+      facts: {
+        provider: ProviderDriverKind.make("test"),
+        model: null,
+        updatedAt: DateTime.makeUnsafe(now),
+        itemCount: 0,
+        preview: null,
+        fork: null,
+      },
+    });
+    assert.strictEqual(first.nodes[2]?.parentThreadId, null);
+    assert.strictEqual(first.nodes[2]?.sourceUnavailable, true);
+    assert.strictEqual(
+      first.nodes.some((node) => ["b-other", "e-deleted", "f-step"].includes(node.threadId)),
+      false,
+    );
+    assert.isNotNull(first.nextCursor);
+    const second = yield* store.getProjectThreadLineage({ projectId, cursor: first.nextCursor! });
+    assert.strictEqual(second.nodes.length, 3);
+    assert.strictEqual(second.nextCursor, null);
+    assert.strictEqual(
+      new Set([...first.nodes, ...second.nodes].map((node) => node.threadId)).size,
+      253,
+    );
+
+    yield* insert(
+      "zz-focus",
+      projectId,
+      { lineage: { parentThreadId: "c-local", relationshipToParent: "fork" }, tags: ["focus"] },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-visibility",
+      projectId,
+      {
+        lineage: { parentThreadId: "a-parent", relationshipToParent: "subagent" },
+        forkedFrom: { type: "run", threadId: "zz-focus", runId: "run:1" },
+      },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-external",
+      projectId,
+      {
+        lineage: { parentThreadId: "b-other", sideChat: true },
+      },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-delegated",
+      projectId,
+      { lineage: {}, delegatedFrom: { threadId: "b-other" } },
+      false,
+      false,
+    );
+    yield* sql`
+      WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 15)
+      INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+         interaction_mode, created_at, updated_at, payload_json)
+      SELECT 'zz-child-' || printf('%02d', i), ${projectId}, 'child', 'test', 'test', 'full-access',
+        'default', ${now}, ${now}, '{"lineage":{"parentThreadId":"zz-focus","relationshipToParent":"fork"}}' FROM n
+    `;
+    const focused = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("zz-focus"),
+    });
+    assert.strictEqual(focused.nextCursor, first.nextCursor);
+    assert.strictEqual(
+      new Set(focused.nodes.map((node) => node.threadId)).size,
+      focused.nodes.length,
+    );
+    assert.deepStrictEqual(focused.nodes.find((node) => node.threadId === "zz-focus")?.tags, [
+      "focus",
+    ]);
+    assert.strictEqual(
+      focused.nodes.filter((node) => node.threadId.startsWith("zz-child-")).length,
+      16,
+    );
+    assert.deepStrictEqual(focused.nodes.find((node) => node.threadId === "a-parent")?.tags, [
+      "private",
+    ]);
+    const next = yield* store.getProjectThreadLineage({
+      projectId,
+      cursor: focused.nextCursor!,
+      focusThreadId: ThreadId.make("a-parent"),
+    });
+    assert.isFalse(next.nodes.some((node) => node.threadId === "a-parent"));
+    const visible = next.nodes.find((node) => node.threadId === "zz-visibility")!;
+    assert.strictEqual(visible.parentThreadId, "zz-focus");
+    assert.strictEqual(visible.visibilityParentThreadId, "a-parent");
+    assert.strictEqual(visible.visibilitySourceUnavailable, false);
+    const external = next.nodes.find((node) => node.threadId === "zz-external")!;
+    assert.strictEqual(external.visibilityParentThreadId, null);
+    assert.strictEqual(external.visibilitySourceUnavailable, true);
+    assert.strictEqual(
+      next.nodes.find((node) => node.threadId === "zz-delegated")?.visibilitySourceUnavailable,
+      true,
+    );
+    const visibilityFocus = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("zz-visibility"),
+    });
+    assert.isTrue(visibilityFocus.nodes.some((node) => node.threadId === "zz-focus"));
+    assert.isTrue(visibilityFocus.nodes.some((node) => node.threadId === "a-parent"));
+    assert.isFalse(visibilityFocus.nodes.some((node) => node.threadId === "b-other"));
+    yield* insert(
+      "zz-cycle-a",
+      projectId,
+      { lineage: { parentThreadId: "zz-cycle-b", relationshipToParent: "fork" } },
+      false,
+      false,
+    );
+    yield* insert(
+      "zz-cycle-b",
+      projectId,
+      { lineage: { parentThreadId: "zz-cycle-a", relationshipToParent: "fork" } },
+      false,
+      false,
+    );
+    const cycle = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("zz-cycle-a"),
+    });
+    assert.isTrue(cycle.nodes.some((node) => node.threadId === "zz-cycle-a"));
+    assert.isTrue(cycle.nodes.some((node) => node.threadId === "zz-cycle-b"));
+    assert.strictEqual(new Set(cycle.nodes.map((node) => node.threadId)).size, cycle.nodes.length);
+    const deletedFocus = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("e-deleted"),
+    });
+    assert.isFalse(deletedFocus.nodes.some((node) => node.threadId === "e-deleted"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("projects lineage facts for previews and fork points", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:lineage-facts");
+    const now = "2026-01-01T00:00:00.000Z";
+    const insertThread = (id: string, payload: object) =>
+      sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, payload_json)
+        VALUES (${id}, ${projectId}, ${id}, 'claudeAgent', 'full-access', 'default', ${now}, ${now},
+          ${JSON.stringify(payload)})
+      `;
+    yield* insertThread("source", { lineage: {} });
+    yield* insertThread("forked", {
+      lineage: { parentThreadId: "source", relationshipToParent: "fork" },
+      forkedFrom: { type: "run", threadId: "source", runId: "run:source:1" },
+    });
+    yield* insertThread("node-fork", {
+      lineage: { parentThreadId: "source", relationshipToParent: "fork" },
+      forkedFrom: { type: "node", nodeId: "node:source:1" },
+    });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('run:source:1', 'source', 1, 'claudeAgent', 'completed', ${now}, ${now}, '{}')
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_sessions
+        (provider_session_id, thread_id, provider, status, model, updated_at, payload_json)
+      VALUES ('session:source', 'source', 'claudeAgent', 'active', 'claude-opus-4-5', ${now}, '{}')
+    `;
+    const insertItem = (id: string, ordinal: number, text: string, nodeId: string | null) =>
+      sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, node_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${id}, 'source', 'run:source:1', ${nodeId}, ${ordinal}, 'user_message', 'completed',
+          ${now}, ${JSON.stringify({ role: "user", text })})
+      `;
+    yield* insertItem("item:source:1", 1, "What should the canvas show?", "node:source:1");
+    yield* insertItem("item:source:2", 2, "It should show lineage.", "node:source:1");
+
+    const page = yield* store.getProjectThreadLineage({
+      projectId,
+      focusThreadId: ThreadId.make("source"),
+    });
+    const source = page.nodes.find((node) => node.threadId === "source")!;
+    assert.strictEqual(source.facts?.provider, "claudeAgent");
+    assert.strictEqual(source.facts?.model, "claude-opus-4-5");
+    assert.strictEqual(source.facts?.itemCount, 2);
+    assert.strictEqual(source.facts?.preview, "What should the canvas show?");
+    assert.strictEqual(source.facts?.fork, null);
+    const forked = page.nodes.find((node) => node.threadId === "forked")!;
+    assert.deepStrictEqual(forked.facts?.fork, {
+      kind: "run",
+      runOrdinal: 1,
+      preview: "It should show lineage.",
+    });
+    const nodeFork = page.nodes.find((node) => node.threadId === "node-fork")!;
+    assert.deepStrictEqual(nodeFork.facts?.fork, {
+      kind: "node",
+      runOrdinal: null,
+      preview: "It should show lineage.",
+    });
+    assert.strictEqual(nodeFork.facts?.preview, null);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
   it.effect("indexes streamed payload timestamps without parsing the payload JSON", () =>
@@ -10747,7 +11020,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       const link = {
         host: "github.com",
-        repository: "pingdotgg/t3code",
+        repository: "qdw497874677/work-hub",
         number: 7,
         url: "https://github.com/qdw497874677/work-hub/pull/7",
         source: "agent" as const,

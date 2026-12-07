@@ -605,6 +605,12 @@ export interface OrchestratorV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, OrchestratorV2Error>;
+  readonly getProjectThreadLineage: (
+    input: Parameters<ProjectionStoreV2["Service"]["getProjectThreadLineage"]>[0],
+  ) => Effect.Effect<
+    Effect.Success<ReturnType<ProjectionStoreV2["Service"]["getProjectThreadLineage"]>>,
+    OrchestratorV2Error
+  >;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
@@ -18843,6 +18849,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getThreadLinkMetadata: Effect.fn("OrchestratorV2.getThreadLinkMetadata")(function (threadIds) {
       return projectionStore
         .getThreadLinkMetadata(threadIds)
+        .pipe(Effect.mapError(shellProjectionError));
+    }),
+    getProjectThreadLineage: Effect.fn("OrchestratorV2.getProjectThreadLineage")(function (input) {
+      return projectionStore
+        .getProjectThreadLineage(input)
         .pipe(Effect.mapError(shellProjectionError));
     }),
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {

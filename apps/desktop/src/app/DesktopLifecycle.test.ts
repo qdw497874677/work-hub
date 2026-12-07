@@ -264,7 +264,7 @@ describe("DesktopLifecycle", () => {
         Effect.provideService(HostProcess.Arguments, [
           "/opt/Work Hub/t3code",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
+          "work-hub://pair?token=spent",
           "work-hub://new?prompt=hello",
         ]),
       );

@@ -4,7 +4,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import migration from "../persistence/Migrations/136_BotActionStore.ts";
+import migration from "../persistence/Migrations/137_BotActionStore.ts";
 import { makeBotActionStore } from "./BotActionStore.ts";
 import { decodeBotActionRequest } from "./BotActionRequest.ts";
 

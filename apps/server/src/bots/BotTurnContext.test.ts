@@ -9,9 +9,9 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import profilesMigration from "../persistence/Migrations/131_BotProfiles.ts";
-import roomsMigration from "../persistence/Migrations/132_BotRooms.ts";
-import workMigration from "../persistence/Migrations/133_BotWork.ts";
+import profilesMigration from "../persistence/Migrations/132_BotProfiles.ts";
+import roomsMigration from "../persistence/Migrations/133_BotRooms.ts";
+import workMigration from "../persistence/Migrations/134_BotWork.ts";
 import { makeBotHome } from "./BotHome.ts";
 import * as BotTurnContext from "./BotTurnContext.ts";
 

@@ -596,6 +596,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    readonly projectThreadLineage?: boolean;
   },
 ): Disposable {
   threads = fixtures;
@@ -607,6 +608,7 @@ export function installFakeEnvironment(
       options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.projectThreadLineage === true ? { projectThreadLineage: true } : {}),
   };
   if (configSubscriber !== null) {
     Effect.runSync(Queue.offer(configSubscriber, configSnapshot()));

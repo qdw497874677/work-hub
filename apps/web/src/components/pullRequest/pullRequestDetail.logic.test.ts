@@ -985,16 +985,23 @@ describe("cached pull request detail", () => {
       },
       provider: SourceControlProviderKind.make("github"),
     } as const;
-    const pr = { projectId: reference.projectId, repository: "pingdotgg/t3code", number: 49038 };
-    expect(pullRequestReferenceHostTarget({ ...pr, host: "source.tanstack.com" }, github)).toEqual({
+    const foreignPr = {
+      projectId: reference.projectId,
+      repository: "pingdotgg/t3code",
+      number: 49038,
+    };
+    const ownPr = { ...foreignPr, repository: "qdw497874677/work-hub" };
+    expect(
+      pullRequestReferenceHostTarget({ ...foreignPr, host: "source.tanstack.com" }, github),
+    ).toEqual({
       provider: "tanstack-source",
       url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
     });
-    expect(pullRequestReferenceHostTarget(pr, github)).toEqual({
+    expect(pullRequestReferenceHostTarget(ownPr, github)).toEqual({
       provider: "github",
       url: "https://github.com/qdw497874677/work-hub/pull/49038",
     });
-    expect(pullRequestReferenceHostTarget({ ...pr, host: "github.com" }, github).provider).toBe(
+    expect(pullRequestReferenceHostTarget({ ...ownPr, host: "github.com" }, github).provider).toBe(
       "github",
     );
     // A self-hosted host has no public definition and stays the project's.
@@ -1009,7 +1016,7 @@ describe("cached pull request detail", () => {
     } as const;
     expect(
       pullRequestReferenceHostTarget(
-        { ...pr, repository: "team/web", host: "gitlab.acme.dev" },
+        { ...foreignPr, repository: "team/web", host: "gitlab.acme.dev" },
         gitlab,
       ).provider,
     ).toBe("gitlab");

@@ -2084,6 +2084,7 @@ export const layerWsRpc = (
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
+          projectThreadLineage: true,
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
@@ -2404,6 +2405,16 @@ export const layerWsRpc = (
           readOmittableShellRows(
             { location: "active", familyOf: input.threadId },
             "Failed to load the thread family",
+          ),
+        [ORCHESTRATION_V2_WS_METHODS.getProjectThreadLineage]: (input) =>
+          threadManagement.getProjectThreadLineage(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to load project thread lineage",
+                  cause,
+                }),
+            ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
           threadManagement.getThreadLinkMetadata(input.threadIds).pipe(

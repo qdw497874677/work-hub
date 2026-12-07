@@ -4310,6 +4310,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
+  getProjectThreadLineage: "orchestration.getProjectThreadLineage",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
@@ -4445,6 +4446,55 @@ export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThreadFamilyInput.Type;
+
+/**
+ * Compact, read-only facts for rendering a lineage card without opening the thread. Optional so
+ * clients keep working against servers that predate it.
+ */
+export const ProjectThreadLineageFacts = Schema.Struct({
+  provider: ProviderDriverKind,
+  model: Schema.NullOr(Schema.String),
+  updatedAt: Schema.DateTimeUtc,
+  itemCount: NonNegativeInt,
+  preview: Schema.NullOr(Schema.String),
+  fork: Schema.NullOr(
+    Schema.Struct({
+      kind: Schema.Literals(["run", "node", "providerThread"]),
+      runOrdinal: Schema.NullOr(NonNegativeInt),
+      preview: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type ProjectThreadLineageFacts = typeof ProjectThreadLineageFacts.Type;
+
+export const ProjectThreadLineageNode = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  parentThreadId: Schema.NullOr(ThreadId),
+  relationship: Schema.NullOr(Schema.Literals(["fork", "subagent", "sideChat"])),
+  sourceUnavailable: Schema.Boolean,
+  tags: Schema.Array(Schema.String),
+  visibilityParentThreadId: Schema.NullOr(ThreadId),
+  visibilitySourceUnavailable: Schema.Boolean,
+  archived: Schema.Boolean,
+  worktree: Schema.Boolean,
+  running: Schema.Boolean,
+  createdAt: Schema.DateTimeUtc,
+  facts: Schema.optionalKey(ProjectThreadLineageFacts),
+});
+export type ProjectThreadLineageNode = typeof ProjectThreadLineageNode.Type;
+
+export const GetProjectThreadLineageInput = Schema.Struct({
+  projectId: ProjectId,
+  cursor: Schema.optionalKey(ThreadId),
+  focusThreadId: Schema.optionalKey(ThreadId),
+});
+export type GetProjectThreadLineageInput = typeof GetProjectThreadLineageInput.Type;
+export const ProjectThreadLineagePage = Schema.Struct({
+  nodes: Schema.Array(ProjectThreadLineageNode),
+  nextCursor: Schema.NullOr(ThreadId),
+});
+export type ProjectThreadLineagePage = typeof ProjectThreadLineagePage.Type;
 
 /**
  * The active threads that share the requested thread's `lineage.rootThreadId`: the root, its
@@ -5000,6 +5050,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadFamily: {
     input: OrchestrationV2GetThreadFamilyInput,
     output: OrchestrationV2ThreadFamily,
+  },
+  getProjectThreadLineage: {
+    input: GetProjectThreadLineageInput,
+    output: ProjectThreadLineagePage,
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,
