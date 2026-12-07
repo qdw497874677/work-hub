@@ -29,6 +29,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { noBotTargets } from "../scheduledTasks/ScheduledTaskService.testkit.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -353,7 +354,12 @@ it.effect.each(deliveries)(
                   CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
                 ),
                 Layer.provide(
-                  Layer.mergeAll(NodeCrypto.layer, Scheduler.layer, SqlitePersistence.layerMemory),
+                  Layer.mergeAll(
+                    NodeCrypto.layer,
+                    Scheduler.layer,
+                    SqlitePersistence.layerMemory,
+                    noBotTargets,
+                  ),
                 ),
               ),
             ),
