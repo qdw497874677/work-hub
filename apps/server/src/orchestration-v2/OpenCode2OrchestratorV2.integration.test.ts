@@ -64,17 +64,21 @@ const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntr
   entry.type === "runtime_exit" ? entry : { ...entry, label };
 /**
  * MCP rules are last-match-wins; allow this thread after denying all Work Hub servers.
- * No thread's own MCP servers are allowed, since these threads have none.
+ * These fixtures have no user-configured MCP servers.
  */
-const mcpRules = (name: string) => [
-  { action: "t3-code-*", resource: "*", effect: "deny" },
-  {
-    action: `t3-code-${NodeCrypto.createHash("sha256").update(`thread:${name}`).digest("hex").slice(0, 16)}_*`,
-    resource: "*",
-    effect: "allow",
-  },
-  { action: "t3u-*", resource: "*", effect: "deny" },
-];
+const mcpRules = (name: string) => {
+  const suffix = NodeCrypto.createHash("sha256")
+    .update(`thread:${name}`)
+    .digest("hex")
+    .slice(0, 16);
+  return [
+    { action: "t3-code-*", resource: "*", effect: "deny" },
+    { action: `t3-code-${suffix}_*`, resource: "*", effect: "allow" },
+    { action: "workhubbot_*", resource: "*", effect: "deny" },
+    { action: `workhubbot_${suffix}_*`, resource: "*", effect: "allow" },
+    { action: "t3u-*", resource: "*", effect: "deny" },
+  ];
+};
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
 
 const t3Rules = (name: string) => [...FULL_ACCESS, ...mcpRules(name)];
