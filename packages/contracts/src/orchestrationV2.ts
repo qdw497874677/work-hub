@@ -1448,6 +1448,12 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** An answer tied to this turn by the native runtime, independent of presentation phase. */
+  resultMessageId: Schema.optionalKey(MessageId),
+  botActionProviderSessionId: Schema.optionalKey(Schema.String),
+  botActionReceipts: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ receipt: Schema.String, requestSha256: Schema.String })),
+  ),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
   /** The model the provider reported running this turn's root agent, which can differ from the requested one. */

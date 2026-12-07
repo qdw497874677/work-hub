@@ -53,7 +53,8 @@ export class OpenCode2SilentStreamError extends Schema.TaggedError<OpenCode2Sile
 export type OpenCode2StreamEvent =
   | OpenCodeEvent
   | OpenCode2UnreadableTerminal
-  | OpenCode2UnreadableStart;
+  | OpenCode2UnreadableStart
+  | { readonly type: "unreadable.event"; readonly sessionID: string | undefined };
 
 const ShellJobs = Schema.Struct({
   data: Schema.Array(
@@ -148,6 +149,9 @@ const undecodable = Effect.fnUntraced(function* (data: string) {
   const envelope = decodeEnvelope(data);
   const type = envelope._tag === "Some" ? envelope.value.type.slice(0, 80) : "<unreadable>";
   const sessionID = envelope._tag === "Some" ? envelope.value.data?.sessionID : undefined;
+  // Newer servers publish these advisory records outside the pinned event schema.
+  if (type === "session.step.first-token" || type === "artifact.updated")
+    return Result.fail(undefined);
   if (isExecutionEnd(type) && sessionID !== undefined) {
     yield* Effect.logWarning(
       "Ended an OpenCode execution from an event this build cannot decode.",
@@ -169,7 +173,7 @@ const undecodable = Effect.fnUntraced(function* (data: string) {
     });
   }
   yield* Effect.logDebug("Skipped an OpenCode event this build cannot decode.", { type });
-  return Result.failVoid;
+  return Result.succeed<OpenCode2StreamEvent>({ type: "unreadable.event", sessionID });
 });
 
 const readEvents = HttpClient.HttpClient.pipe(

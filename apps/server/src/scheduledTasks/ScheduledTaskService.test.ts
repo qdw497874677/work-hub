@@ -4,6 +4,10 @@ import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  BotError,
+  BotId,
+  CommandId,
+  RunId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskError,
@@ -33,13 +37,399 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as BotSchedule from "../bots/BotSchedule.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
+const ordinaryTargets = Layer.succeed(BotSchedule.BotsForSchedule, {
+  classifyTarget: () => Effect.succeed(false),
+  requireActive: () => Effect.void,
+  openHome: () => Effect.fail(new BotError({ reason: "unavailable", detail: "unused" })),
+  withAdmission: (effect) => effect,
+  findRun: () => Effect.succeed(null),
+  hasReceipt: () => Effect.succeed(false),
+  sendResult: () => Effect.void,
+});
+
+it.effect(
+  "Bot schedules resolve current Home and retain a visible failure when the Bot is paused",
+  () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("bot:scheduler");
+      const home = yield* Ref.make(ThreadId.make("thread:home-1"));
+      const enabled = yield* Ref.make(true);
+      const sent = yield* Ref.make<readonly ThreadId[]>([]);
+      const projectId = ProjectId.make("project:test");
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              sendToThread: (input) =>
+                Ref.update(sent, (threads) => [...threads, input.threadId]).pipe(
+                  Effect.as({} as never),
+                ),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.succeed(BotSchedule.BotsForSchedule, {
+              requireActive: () =>
+                Ref.get(enabled).pipe(
+                  Effect.flatMap((active) =>
+                    active
+                      ? Effect.void
+                      : Effect.fail(new BotError({ reason: "paused", detail: "paused" })),
+                  ),
+                ),
+              openHome: () => Ref.get(home),
+              classifyTarget: () => Effect.succeed(true),
+              withAdmission: (effect) => effect,
+              findRun: () => Effect.succeed(null),
+              hasReceipt: () => Effect.succeed(false),
+              sendResult: () => Effect.void,
+            }),
+            NodeCrypto.layer,
+            Scheduler.layer,
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'bot-create', 'bot', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES ('thread:home-1', 'home-1', ${botId}, 'home', '2026-01-01T00:00:00.000Z'), ('thread:home-2', 'home-2', ${botId}, 'home', '2026-01-01T00:00:00.000Z')`;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const actionCommand = CommandId.make("bot-action:schedule");
+        const actionRun = RunId.make("run:bot-action");
+        yield* sql`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, run_id)
+          VALUES (${actionCommand}, 'thread:home-1', 'provider', 'hash', '{}', 1, ${actionRun})`;
+        const botAction = {
+          commandId: actionCommand,
+          title: "Self-created schedule",
+          prompt: "Run",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60_000 },
+          projectId,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          botSchedule: { botId, target: { type: "current_home" as const } },
+        };
+        yield* service.createBotActionLocked(botAction, actionRun);
+        const actionTaskId = ScheduledTaskService.scheduledTaskIdForCommand(actionCommand);
+        yield* service.setEnabled({ id: actionTaskId, enabled: false });
+        yield* service.createBotActionLocked(botAction, actionRun);
+        assert.equal(
+          (yield* service.list()).tasks.find((task) => task.id === actionTaskId)?.enabled,
+          false,
+        );
+        yield* service.delete({ id: actionTaskId });
+        yield* service.createBotActionLocked(botAction, actionRun);
+        assert.isUndefined((yield* service.list()).tasks.find((task) => task.id === actionTaskId));
+        const templateCommand = CommandId.make("bot-action:template");
+        yield* sql`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, run_id)
+          VALUES (${templateCommand}, 'thread:home-1', 'provider', 'hash', '{}', 1, ${actionRun})`;
+        yield* service.createBotActionLocked(
+          { ...botAction, commandId: templateCommand, source: "template_import" },
+          actionRun,
+        );
+        assert.equal(
+          (yield* service.list()).tasks.find(
+            (task) => task.id === ScheduledTaskService.scheduledTaskIdForCommand(templateCommand),
+          )?.enabled,
+          false,
+        );
+        yield* service.delete({
+          id: ScheduledTaskService.scheduledTaskIdForCommand(templateCommand),
+        });
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:bot"),
+          title: "Bot task",
+          prompt: "Run",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          botSchedule: { botId, target: { type: "current_home" } },
+        });
+        yield* service.runNow({ id: task.id });
+        yield* Ref.set(home, ThreadId.make("thread:home-2"));
+        yield* service.runNow({ id: task.id });
+        const inputs = {
+          id: task.id,
+          title: task.title,
+          prompt: task.prompt,
+          enabled: task.enabled,
+          schedule: task.schedule,
+          projectId,
+          workspaceStrategy: task.workspaceStrategy,
+          modelSelection: task.modelSelection,
+          runtimeMode: task.runtimeMode,
+          interactionMode: task.interactionMode,
+        };
+        const invalid = yield* service
+          .upsert({
+            ...inputs,
+            botSchedule: {
+              botId,
+              target: { type: "thread", threadId: ThreadId.make("thread:not-owned") },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.include(invalid.message, "no longer available");
+        yield* service.upsert({
+          ...inputs,
+          botSchedule: {
+            botId,
+            target: { type: "thread", threadId: ThreadId.make("thread:home-1") },
+          },
+        });
+        yield* service.runNow({ id: task.id });
+        yield* Ref.set(enabled, false);
+        yield* service.runNow({ id: task.id });
+        assert.deepEqual(yield* Ref.get(sent), [
+          ThreadId.make("thread:home-1"),
+          ThreadId.make("thread:home-2"),
+          ThreadId.make("thread:home-1"),
+        ]);
+        const [stored] = (yield* service.list()).tasks;
+        assert.equal(stored?.lastRunStatus, "failed");
+        assert.include(stored?.lastRunError ?? "", "Bot is paused");
+        assert.equal(stored?.botSchedule?.botId, botId);
+        yield* service.deleteForBot(botId);
+        assert.lengthOf((yield* service.list()).tasks, 0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
 
 const threadShell = (
   projectId: ProjectId,
   state: { archivedAt?: string | null; deletedAt?: string | null } = {},
 ) => ({ projectId, archivedAt: null, deletedAt: null, ...state }) as never;
+
+it.effect(
+  "Bot schedule results use the exact run and snapshot, retry delivery, and import paused",
+  () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("bot:results");
+      const source = ThreadId.make("thread:source");
+      const dest = ThreadId.make("thread:destination");
+      const projectId = ProjectId.make("project:test");
+      const completed = yield* Ref.make(false);
+      const receipt = yield* Ref.make(false);
+      const sends = yield* Ref.make<readonly { threadId: ThreadId; text: string }[]>([]);
+      const sourceSends = yield* Ref.make(0);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              sendToThread: () =>
+                Ref.update(sourceSends, (n) => n + 1).pipe(Effect.as({} as never)),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.succeed(BotSchedule.BotsForSchedule, {
+              requireActive: () => Effect.void,
+              openHome: () => Effect.succeed(source),
+              classifyTarget: () => Effect.succeed(true),
+              withAdmission: (effect) => effect,
+              findRun: (threadId, messageId) =>
+                Ref.get(completed).pipe(
+                  Effect.map((done) => {
+                    assert.equal(threadId, source);
+                    assert.include(messageId, "scheduled-task-message:");
+                    return {
+                      runId: RunId.make("run:exact"),
+                      state: done ? ("completed" as const) : ("pending" as const),
+                      reply: done ? "certified answer" : null,
+                    };
+                  }),
+                ),
+              hasReceipt: () => Ref.get(receipt),
+              sendResult: (input) =>
+                Effect.gen(function* () {
+                  yield* Ref.update(sends, (items) => [
+                    ...items,
+                    { threadId: input.threadId, text: input.text },
+                  ]);
+                  yield* Ref.set(receipt, true);
+                  return yield* new BotError({ reason: "unavailable", detail: "unknown receipt" });
+                }),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'result-create', 'result', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${source}, 'result-source', ${botId}, 'home', '2026-01-01T00:00:00.000Z'), (${dest}, 'result-dest', ${botId}, 'chat', '2026-01-01T00:00:00.000Z')`;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const input = {
+          id: ScheduledTaskId.make("task:results"),
+          title: "Result",
+          prompt: "run",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60_000 },
+          projectId,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          botSchedule: {
+            botId,
+            target: { type: "thread" as const, threadId: source },
+            resultTarget: { type: "thread" as const, threadId: dest },
+          },
+        };
+        const imported = yield* service.upsert({
+          ...input,
+          id: ScheduledTaskId.make("task:import"),
+          source: "template_import",
+        });
+        assert.isFalse(imported.task.enabled);
+        assert.isNull(imported.task.nextRunAt);
+        yield* service
+          .upsert({ ...input, id: imported.task.id, source: "template_import" })
+          .pipe(Effect.flip);
+        yield* service.upsert(input);
+        yield* service.runNow({ id: input.id });
+        yield* service.upsert({
+          ...input,
+          botSchedule: { ...input.botSchedule, resultTarget: null },
+        });
+        yield* sql`DELETE FROM bot_chats WHERE thread_id = ${dest}`;
+        yield* service.reconcileBotResults(source);
+        const blocked = (yield* service.list()).tasks.find((task) => task.id === input.id);
+        assert.equal(blocked?.lastRunStatus, "failed");
+        assert.include(blocked?.lastRunError ?? "", "unavailable");
+        yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${dest}, 'result-dest', ${botId}, 'chat', '2026-01-01T00:00:00.000Z')`;
+        yield* service.reconcileBotResults(source);
+        assert.lengthOf(yield* Ref.get(sends), 0);
+        yield* Ref.set(completed, true);
+        yield* service.reconcileBotResults(source);
+        yield* service.reconcileBotResults(source);
+        assert.deepEqual(yield* Ref.get(sends), [{ threadId: dest, text: "certified answer" }]);
+        assert.equal(yield* Ref.get(sourceSends), 1);
+        const recovered = (yield* service.list()).tasks.find((task) => task.id === input.id);
+        assert.equal(recovered?.lastRunStatus, "succeeded");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "generic schedules reject Bot targets and fail visibly if a legacy target becomes protected",
+  () =>
+    Effect.gen(function* () {
+      const protectedTarget = yield* Ref.make(false);
+      const sends = yield* Ref.make(0);
+      const launches = yield* Ref.make(0);
+      const projectId = ProjectId.make("project:test");
+      const botThread = ThreadId.make("thread:bot");
+      const botProject = ProjectId.make("project:bot-home");
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launch: () =>
+                Ref.update(launches, (n) => n + 1).pipe(
+                  Effect.as({ threadId: botThread } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              sendToThread: () => Ref.update(sends, (n) => n + 1).pipe(Effect.as({} as never)),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.succeed(BotSchedule.BotsForSchedule, {
+              requireActive: () => Effect.void,
+              openHome: () => Effect.succeed(botThread),
+              classifyTarget: (threadId, project) =>
+                Ref.get(protectedTarget).pipe(
+                  Effect.map(
+                    (active) => active && (threadId === botThread || project === botProject),
+                  ),
+                ),
+              withAdmission: (effect) => effect,
+              findRun: () => Effect.succeed(null),
+              hasReceipt: () => Effect.succeed(false),
+              sendResult: () => Effect.void,
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const input = {
+          id: ScheduledTaskId.make("task:legacy-bot-thread"),
+          title: "Legacy",
+          prompt: "run",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60_000 },
+          projectId,
+          threadId: botThread,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+        };
+        yield* service.upsert(input);
+        yield* service.upsert({
+          ...input,
+          id: ScheduledTaskId.make("task:legacy-bot-project"),
+          projectId: botProject,
+          threadId: null,
+        });
+        yield* Ref.set(protectedTarget, true);
+        const rejectedThread = yield* service
+          .upsert({ ...input, id: ScheduledTaskId.make("task:new-bot-thread") })
+          .pipe(Effect.flip);
+        assert.include(rejectedThread.message, "Bot destinations");
+        const rejectedProject = yield* service
+          .upsert({
+            ...input,
+            id: ScheduledTaskId.make("task:new-bot-project"),
+            projectId: botProject,
+            threadId: null,
+          })
+          .pipe(Effect.flip);
+        assert.include(rejectedProject.message, "Bot destinations");
+        yield* service.upsert({ ...input, title: "Still editable", enabled: false });
+        yield* service.runNow({ id: input.id });
+        yield* service.runNow({ id: ScheduledTaskId.make("task:legacy-bot-project") });
+        assert.equal(yield* Ref.get(sends), 0);
+        assert.equal(yield* Ref.get(launches), 0);
+        const tasks = (yield* service.list()).tasks;
+        assert.lengthOf(tasks, 2);
+        for (const task of tasks) {
+          assert.equal(task.lastRunStatus, "failed");
+          assert.include(task.lastRunError ?? "", "Bot destinations");
+          yield* service.delete({ id: task.id });
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
 
 const insertRow = (
   sql: SqlClient.SqlClient,
@@ -219,6 +609,7 @@ it.effect(
                 Layer.mock(ThreadManagementService.ThreadManagementService)({}),
                 Layer.mock(SecretRequests.SecretRequests)({}),
                 NodeCrypto.layer,
+                ordinaryTargets,
                 Scheduler.layer,
               ),
             ),
@@ -319,6 +710,7 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
               Layer.mock(ThreadManagementService.ThreadManagementService)({}),
               Layer.mock(SecretRequests.SecretRequests)({}),
               NodeCrypto.layer,
+              ordinaryTargets,
               Scheduler.layer,
             ),
           ),
@@ -418,6 +810,7 @@ const restartAfterInterruptedFixedTimeRun = (options: {
               Layer.mock(ThreadManagementService.ThreadManagementService)({}),
               Layer.mock(SecretRequests.SecretRequests)({}),
               NodeCrypto.layer,
+              ordinaryTargets,
               Scheduler.layer,
             ),
           ),
@@ -501,6 +894,7 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          ordinaryTargets,
           Scheduler.layer,
         ),
       ),
@@ -602,6 +996,7 @@ it.effect.each([
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          ordinaryTargets,
           Scheduler.layer,
         ),
       ),
@@ -673,6 +1068,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          ordinaryTargets,
           Scheduler.layer,
         ),
       ),
@@ -750,6 +1146,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          ordinaryTargets,
           Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
         ),
       ),
@@ -831,6 +1228,7 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          ordinaryTargets,
           Scheduler.layer,
         ),
       ),
@@ -913,6 +1311,7 @@ it.effect("checks a task's destination thread only when the destination changes"
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          ordinaryTargets,
           Scheduler.layer,
         ),
       ),

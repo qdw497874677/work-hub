@@ -606,6 +606,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
+    id: "bots-beta",
+    title: msg("Bots"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta bots group conversations")],
+  },
+  {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",

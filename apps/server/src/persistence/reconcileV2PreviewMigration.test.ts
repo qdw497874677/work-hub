@@ -110,6 +110,14 @@ describe("V2 preview upgrade", () => {
         [129, "PendingSettleScripts"],
         [130, "CleanMessageSearchIndex"],
         [131, "ProjectThreadLineageIndexes"],
+        [132, "BotProfiles"],
+        [133, "BotRooms"],
+        [134, "BotWork"],
+        [135, "BotSchedules"],
+        [136, "BotScheduleResults"],
+        [137, "BotActionStore"],
+        [138, "BotWorkOwnerAnswers"],
+        [139, "BotRecoveryIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -130,6 +138,30 @@ describe("V2 preview upgrade", () => {
         VALUES ('github', 'github.com', 'owner/repo', 1, 'viewer', 'file.ts', 'revision', '2026-09-17')
       `;
       assert.strictEqual((yield* sql`SELECT * FROM pull_request_files_viewed`).length, 1);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("upgrades a database with the published lineage migration", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 131 });
+      const lineage = yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id = 131`;
+      assert.strictEqual(lineage[0]?.name, "ProjectThreadLineageIndexes");
+      assert.deepStrictEqual(yield* runMigrations(), [
+        [132, "BotProfiles"],
+        [133, "BotRooms"],
+        [134, "BotWork"],
+        [135, "BotSchedules"],
+        [136, "BotScheduleResults"],
+        [137, "BotActionStore"],
+        [138, "BotWorkOwnerAnswers"],
+        [139, "BotRecoveryIndexes"],
+      ]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id = 131`,
+        lineage,
+      );
+      assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

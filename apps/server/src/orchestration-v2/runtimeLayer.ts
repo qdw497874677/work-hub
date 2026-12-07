@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -66,6 +67,12 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as Bots from "../bots/Bots.ts";
+import * as BotProfiles from "../bots/BotProfiles.ts";
+import { BotsForSchedule } from "../bots/BotSchedule.ts";
+import { BotThreadOwnership } from "../bots/BotThreadOwnership.ts";
+import { makeBotThreads } from "../bots/BotThreads.ts";
+import * as BotTurnContext from "../bots/BotTurnContext.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -197,6 +204,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       layerRuntimePolicyProvided,
+      BotTurnContext.layer,
       TurnItemPositionStore.layer,
       layerThreadWorktreeRestore,
     ),
@@ -343,6 +351,61 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerBotProfilesProvided = BotProfiles.layer.pipe(
+  Layer.provide(
+    Layer.merge(layerThreadLaunchProvided, layerThreadManagementProvided).pipe(
+      Layer.provideMerge(layerProjectService),
+    ),
+  ),
+);
+const layerBotThreadOwnership = Layer.effect(
+  BotThreadOwnership,
+  Effect.map(BotProfiles.BotProfiles, (bots) => bots.ownership),
+).pipe(Layer.provide(layerBotProfilesProvided));
+const layerBotsForSchedule = Layer.effect(
+  BotsForSchedule,
+  Effect.gen(function* () {
+    const bots = yield* BotProfiles.BotProfiles;
+    const native = yield* makeBotThreads;
+    return {
+      requireActive: Effect.fn("BotsForSchedule.requireActive")((botId) =>
+        bots.requireActive(botId).pipe(Effect.asVoid),
+      ),
+      openHome: Effect.fn("BotsForSchedule.openHome")((botId, commandId) =>
+        bots
+          .openChatLocked({ botId, commandId, target: "home" })
+          .pipe(Effect.map((chat) => chat.threadId)),
+      ),
+      withAdmission: bots.withAdmission,
+      findRun: native.findRun,
+      hasReceipt: native.hasReceipt,
+      sendResult: Effect.fn("BotsForSchedule.sendResult")((input) =>
+        native.send({
+          threadId: input.threadId,
+          commandId: input.commandId,
+          messageId: input.messageId,
+          senderThreadId: input.sourceThreadId,
+          createdBy: "system",
+          text: input.text,
+          attachments: [],
+        }),
+      ),
+      classifyTarget: Effect.fn("BotsForSchedule.classifyTarget")((threadId, projectId) =>
+        bots.ownership
+          .lookup(threadId, projectId ?? undefined)
+          .pipe(Effect.map((binding) => binding !== null)),
+      ),
+    };
+  }),
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerBotProfilesProvided,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ).pipe(Layer.provideMerge(layerProjectService)),
+  ),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -350,7 +413,20 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerThreadManagementProvided,
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
+      layerBotsForSchedule,
     ),
+  ),
+);
+const layerBotsProvided = Bots.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerBotProfilesProvided,
+      layerScheduledTaskProvided,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+      layerManagedProjectFoldersProvided,
+      layerEventSink,
+    ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
 const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
@@ -458,6 +534,8 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,
+  layerBotsProvided,
+  layerBotThreadOwnership,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,

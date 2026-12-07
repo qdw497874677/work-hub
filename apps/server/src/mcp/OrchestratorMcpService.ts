@@ -122,6 +122,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { BotThreadOwnership } from "../bots/BotThreadOwnership.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1459,6 +1460,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const botOwnership = yield* BotThreadOwnership;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -3936,6 +3938,18 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread);
+      const botThread = yield* botOwnership
+        .lookup(input.threadId, target.thread.projectId)
+        .pipe(
+          Effect.mapError(() =>
+            failure("orchestration_error", "Unable to verify the thread target."),
+          ),
+        );
+      if (botThread !== null)
+        return yield* failure(
+          "invalid_request",
+          "Use the Bot's chat, room, or item to send messages.",
+        );
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);

@@ -773,10 +773,12 @@ export function ComposerAttachInput({
 export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
+  disabled = false,
 }: {
   readonly onOpenPicker: () => void;
   /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
   readonly onPickFolder?: (() => void) | undefined;
+  readonly disabled?: boolean;
 }) {
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
@@ -789,6 +791,7 @@ export function ComposerAttachButton({
             type="button"
             variant="ghost"
             size="icon-sm"
+            disabled={disabled}
             onPointerDown={(event) => event.preventDefault()}
             onClick={onOpenPicker}
             aria-label={gt`Attach files`}
@@ -809,11 +812,13 @@ export function ComposerAttachButton({
       <SharedTooltipTrigger
         render={
           <MenuTrigger
+            disabled={disabled}
             render={
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                disabled={disabled}
                 aria-label={gt`Attach files or a folder`}
               />
             }

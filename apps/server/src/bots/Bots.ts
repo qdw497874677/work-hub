@@ -1,0 +1,348 @@
+import {
+  BotError,
+  BotId,
+  MessageId,
+  RunId,
+  ThreadId,
+  type BotCreateInput,
+  type BotLookupInput,
+  type BotSetGrantInput,
+  type BotThreadBindingsInput,
+  type ProjectId,
+  type BotWorkCreateInput,
+  type BotWorkLookupInput,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { makeBotActions } from "./BotActions.ts";
+import { readBotAttentionFailures } from "./BotAttention.ts";
+import { BotProfiles } from "./BotProfiles.ts";
+import { makeBotRoomAttachments } from "./BotRoomAttachments.ts";
+import { makeBotRooms } from "./BotRooms.ts";
+import { readBotThreadBindings } from "./BotThreadBindings.ts";
+import { makeBotThreads } from "./BotThreads.ts";
+import { makeBotWork } from "./BotWork.ts";
+
+const disabled = new BotError({ reason: "disabled", detail: "Enable Bots in Labs first." });
+const storageError = () =>
+  new BotError({ reason: "unavailable", detail: "Bot state is unavailable." });
+const isBotError = Schema.is(BotError);
+
+const make = Effect.gen(function* () {
+  const profiles = yield* BotProfiles;
+  const scheduled = yield* ScheduledTasks.ScheduledTaskService;
+  const events = yield* EventSink.EventSinkV2;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
+  const native = yield* makeBotThreads;
+  const revision = yield* SubscriptionRef.make(0);
+  const notify = SubscriptionRef.update(revision, (value) => value + 1);
+  const changed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(Effect.tap(() => notify));
+
+  const rooms = yield* makeBotRooms({
+    attachments: yield* makeBotRoomAttachments(),
+    requireEnabled: profiles.requireEnabled,
+    getBot: (id) =>
+      profiles.getBot(id).pipe(
+        Effect.filterOrFail(
+          (bot) => bot !== null,
+          () => new BotError({ reason: "not-found", detail: "Bot not found." }),
+        ),
+      ),
+    prepare: (bot, room, threadId, commandId) =>
+      profiles.prepare(bot).pipe(
+        Effect.flatMap((projectId) =>
+          native.openChat({
+            bot,
+            projectId,
+            threadId,
+            commandId,
+            title: `${room.name} · ${bot.displayName}`,
+          }),
+        ),
+      ),
+    send: native.send,
+    findRun: (threadId, messageId) =>
+      threads.getThreadShell(threadId).pipe(
+        Effect.mapError(storageError),
+        Effect.flatMap((shell) =>
+          shell === null || shell.deletedAt !== null
+            ? Effect.succeed(null)
+            : native.findRun(threadId, messageId),
+        ),
+      ),
+    cancel: native.cancel,
+    hasReceipt: native.hasReceipt,
+    admit: profiles.withAdmission,
+  });
+  const work = yield* makeBotWork({
+    requireEnabled: profiles.requireEnabled,
+    requireActive: profiles.requireActive,
+    getGrant: profiles.getGrant,
+    withAdmission: profiles.withAdmission,
+    deliverOwnerAnswer: Effect.fn("Bots.deliverOwnerAnswer")(
+      function* ({ work, question, answer, commandId }) {
+        const text = `Recorded owner answer for item ${work.id} (${work.title}):\n\n${
+          question === null ? "" : `Question:\n${question}\n\n`
+        }Answer:\n${answer}`;
+        if (work.source?.kind === "room") {
+          const [origin] = yield* sql<{ thread_id: string; run_id: string }>`
+            SELECT a.thread_id, a.run_id FROM bot_work w JOIN bot_action_store a
+              ON a.receipt = w.command_id OR
+                 (substr(w.command_id, -7) = ':create' AND a.receipt = substr(w.command_id, 1, length(w.command_id) - 7))
+            WHERE w.id = ${work.id} AND a.run_id IS NOT NULL LIMIT 1
+          `.pipe(Effect.mapError(storageError));
+          if (origin === undefined)
+            return { ok: false as const, reason: "The original room turn is unavailable." };
+          const roomThreadId = ThreadId.make(origin.thread_id);
+          yield* rooms.enqueueOwnerAnswerLocked({
+            roomId: work.source.roomId,
+            rootId: work.source.rootId,
+            botId: work.botId,
+            threadId: roomThreadId,
+            runId: RunId.make(origin.run_id),
+            commandId,
+            text,
+          });
+          return { ok: true as const, roomThreadId };
+        }
+        if (yield* native.hasReceipt(commandId)) return { ok: true as const };
+        const chat =
+          work.source === null
+            ? yield* profiles.openChatLocked({ botId: work.botId, target: "home", commandId })
+            : yield* profiles.getLiveChat(work.botId, work.source.threadId);
+        yield* native.send({
+          threadId: chat.threadId,
+          commandId,
+          messageId: MessageId.make(commandId),
+          createdBy: "system",
+          text,
+          attachments: [],
+        });
+        return { ok: true as const };
+      },
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          reason: error.reason === "unavailable" ? "Could not deliver this answer." : error.detail,
+        }),
+      ),
+    ),
+    deliverResult: Effect.fn("Bots.deliverResult")(
+      function* (input) {
+        yield* profiles.requireEnabled;
+        const text = `Worker result for ${input.workId}:\n\n${input.result}`;
+        if (input.source.kind === "room") {
+          yield* rooms.publishResult({
+            roomId: input.source.roomId,
+            rootId: input.source.rootId,
+            botId: input.botId,
+            threadId: input.threadId,
+            commandId: input.commandId,
+            text,
+          });
+        } else {
+          yield* native.send({
+            threadId: input.source.threadId,
+            commandId: input.commandId,
+            messageId: MessageId.make(input.commandId),
+            senderThreadId: input.threadId,
+            createdBy: "agent",
+            text,
+            attachments: [],
+          });
+        }
+        return { ok: true as const };
+      },
+      Effect.catch((error) => Effect.succeed({ ok: false as const, reason: error.message })),
+    ),
+  });
+  const actions = yield* makeBotActions({ profiles, rooms, native, work, scheduled });
+
+  const safe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(Effect.mapError((error) => (isBotError(error) ? error : storageError())));
+  const remove = Effect.fn("Bots.remove")(function* ({ botId }: BotLookupInput) {
+    yield* profiles.withAdmission(
+      Effect.gen(function* () {
+        yield* sql.withTransaction(
+          profiles.softDeleteLocked(botId).pipe(Effect.andThen(rooms.removeBot(botId))),
+        );
+        yield* scheduled.deleteForBot(botId).pipe(Effect.mapError(storageError));
+      }),
+    );
+    yield* rooms.reconcile();
+    yield* notify;
+  });
+  const createWork = Effect.fn("Bots.createWork")(function* (input: BotWorkCreateInput) {
+    if (input.source !== null) {
+      // This owner-facing call has no authenticated originating Bot turn.
+      return yield* new BotError({
+        reason: "forbidden",
+        detail: "This action cannot assign a Bot turn as its source.",
+      });
+    }
+    return yield* work.create(input);
+  });
+  const update = Effect.fn("Bots.update")(function* (
+    input: Parameters<typeof profiles.updateLocked>[0],
+  ) {
+    return yield* profiles
+      .withAdmission(
+        Effect.gen(function* () {
+          const bot = yield* profiles.updateLocked(input);
+          if (input.paused === true) yield* rooms.expireWaitingLocked(bot.id);
+          return bot;
+        }),
+      )
+      .pipe(Effect.mapError((error) => (isBotError(error) ? error : storageError())));
+  });
+  const settle = Effect.fn("Bots.settle")(function* (threadId?: ThreadId) {
+    const actionChanged = yield* actions
+      .reconcile(threadId)
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Bot action reconciliation did not complete", cause).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+    const roomThread = threadId === undefined || (yield* rooms.ownsThread(threadId));
+    const workerThread =
+      threadId === undefined ||
+      (yield* sql<{ found: number }>`
+      SELECT 1 AS found FROM bot_work_workers WHERE thread_id = ${threadId}
+    `.pipe(Effect.map(([row]) => row !== undefined)));
+    const answerThreads = workerThread ? yield* work.reconcile() : [];
+    if (roomThread) yield* rooms.reconcile(threadId);
+    if (threadId !== undefined)
+      for (const answerThread of answerThreads)
+        if (!roomThread || answerThread !== threadId) yield* rooms.reconcile(answerThread);
+    yield* scheduled.reconcileBotResults(threadId);
+    if (roomThread || workerThread || actionChanged) yield* notify;
+  });
+  const report = (cause: unknown) =>
+    Effect.logWarning("Bot reconciliation did not complete", cause);
+  const deliverOwnerAnswers = Effect.fn("Bots.deliverOwnerAnswers")(function* () {
+    for (const threadId of yield* work.reconcileOwnerAnswers()) yield* rooms.reconcile(threadId);
+  }, Effect.catch(report));
+  const reconcileRemovedBots = profiles.withAdmission(
+    Effect.gen(function* () {
+      const pending = yield* sql<{ readonly id: string }>`
+        SELECT p.id FROM bot_profiles p
+        WHERE p.deleted_at IS NOT NULL AND (
+          EXISTS (SELECT 1 FROM bot_schedule_bindings b WHERE b.bot_id = p.id)
+          OR EXISTS (SELECT 1 FROM bot_schedule_results r WHERE r.bot_id = p.id)
+        )
+      `;
+      for (const { id } of pending) yield* scheduled.deleteForBot(BotId.make(id));
+    }),
+  );
+  const changes = yield* settings.subscribeChanges;
+  yield* changes.pipe(
+    Stream.map((value) => value.botsEnabled),
+    Stream.changes,
+    Stream.runForEach((enabled) =>
+      (enabled ? settle() : profiles.withAdmission(rooms.expireWaitingLocked())).pipe(
+        Effect.andThen(notify),
+        Effect.catch(report),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+  yield* scheduled.changes.pipe(
+    Stream.runForEach(() =>
+      profiles.readEnabled.pipe(Effect.flatMap((enabled) => (enabled ? notify : Effect.void))),
+    ),
+    Effect.forkScoped,
+  );
+  yield* Effect.gen(function* () {
+    const afterSequence = yield* events.latestSequence();
+    yield* reconcileRemovedBots;
+    if (yield* profiles.readEnabled) yield* settle().pipe(Effect.catch(report));
+    yield* events.stream({ afterSequence, eventType: "run.updated" }).pipe(
+      Stream.runForEach(({ event }) => {
+        if (
+          event.type !== "run.updated" ||
+          !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
+            event.payload.status,
+          )
+        )
+          return Effect.void;
+        return profiles.readEnabled.pipe(
+          Effect.flatMap((enabled) => (enabled ? settle(event.payload.threadId) : Effect.void)),
+          Effect.catch(report),
+        );
+      }),
+    );
+  }).pipe(Effect.tapError(report), Effect.retry(Schedule.spaced("1 second")), Effect.forkScoped);
+
+  const watch = SubscriptionRef.changes(revision).pipe(
+    Stream.mapEffect((value) =>
+      profiles.readEnabled.pipe(
+        Effect.flatMap((enabled) => (enabled ? Effect.succeed(value) : Effect.fail(disabled))),
+      ),
+    ),
+  );
+  return {
+    stageAction: actions.stage,
+    list: profiles.list,
+    attentionFailures: safe(
+      profiles.requireEnabled.pipe(
+        Effect.andThen(readBotAttentionFailures()),
+        Effect.provideService(SqlClient.SqlClient, sql),
+      ),
+    ),
+    threadBindings: (input: BotThreadBindingsInput) =>
+      safe(readBotThreadBindings(input).pipe(Effect.provideService(SqlClient.SqlClient, sql))),
+    detail: ({ botId }: BotLookupInput) => profiles.detail(botId),
+    create: (input: BotCreateInput) => changed(profiles.create(input)),
+    update: (input: Parameters<typeof profiles.updateLocked>[0]) =>
+      changed(update(input).pipe(Effect.tap(() => deliverOwnerAnswers()))),
+    remove: (input: BotLookupInput) => safe(remove(input)),
+    chat: (input: Parameters<typeof profiles.openChat>[0]) => changed(profiles.openChat(input)),
+    readHome: profiles.readHome,
+    saveHome: (input: Parameters<typeof profiles.saveHome>[0]) => changed(profiles.saveHome(input)),
+    setGrant: (input: BotSetGrantInput) => changed(profiles.setGrant(input)),
+    rooms: safe(rooms.snapshot),
+    room: (input: Parameters<typeof rooms.room>[0]) => safe(rooms.room(input)),
+    saveGroup: (input: Parameters<typeof rooms.saveGroup>[0]) =>
+      changed(safe(rooms.saveGroup(input))),
+    createRoom: (input: Parameters<typeof rooms.createRoom>[0]) =>
+      changed(safe(rooms.createRoom(input))),
+    post: (input: Parameters<typeof rooms.post>[0]) => changed(safe(rooms.post(input))),
+    stopRoom: (input: Parameters<typeof rooms.stop>[0]) => changed(safe(rooms.stop(input))),
+    resolveRoot: (input: Parameters<typeof rooms.resolveRoot>[0]) =>
+      changed(safe(rooms.resolveRoot(input))),
+    listWork: ({ botId }: BotLookupInput) => safe(work.list(botId)),
+    getWork: ({ workId }: BotWorkLookupInput) => safe(work.get(workId)),
+    activeWorkers: ({ botId, projectId }: BotLookupInput & { readonly projectId?: ProjectId }) =>
+      safe(work.activeWorkers(botId, projectId)),
+    createWork: (input: BotWorkCreateInput) => changed(safe(createWork(input))),
+    updateWork: (input: Parameters<typeof work.update>[0]) =>
+      changed(safe(work.update(input)).pipe(Effect.tap(() => deliverOwnerAnswers()))),
+    dispatchWork: (input: Parameters<typeof work.dispatch>[0]) =>
+      changed(safe(work.dispatch(input))),
+    instructWork: (input: Parameters<typeof work.instruct>[0]) =>
+      changed(safe(work.instruct(input))),
+    stopWork: (input: Parameters<typeof work.stop>[0]) => changed(safe(work.stop(input))),
+    watch,
+  };
+});
+
+export class Bots extends Context.Service<Bots, Effect.Success<typeof make>>()(
+  "work-hub/bots/Bots",
+) {}
+
+export const layer = Layer.effect(Bots, make);

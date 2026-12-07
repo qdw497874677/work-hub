@@ -3018,6 +3018,125 @@ describe("AcpAdapterV2", () => {
 
   it.effect.each([
     {
+      label: "a completed foreground tool separates narration from the reply",
+      steps: [
+        answer(undefined, "Inspecting."),
+        {
+          sessionUpdate: "plan",
+          entries: [{ content: "Inspect", priority: "medium", status: "in_progress" }],
+        },
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "read",
+          title: "Read",
+          kind: "read",
+          status: "in_progress",
+        },
+        { sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed" },
+        answer(undefined, "Done."),
+      ],
+      expected: "Done.",
+    },
+    {
+      label: "multiple distinct closing messages are ambiguous",
+      steps: [answer("first", "First."), answer("second", "Second.")],
+      expected: null,
+    },
+    {
+      label: "a native tool is still running at prompt settlement",
+      steps: [
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "busy",
+          title: "Busy",
+          kind: "execute",
+          status: "in_progress",
+        },
+        answer(undefined, "Done."),
+      ],
+      expected: null,
+    },
+    {
+      label: "a named message spans a tool boundary",
+      steps: [
+        answer("shared", "Inspecting. "),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "read",
+          title: "Read",
+          kind: "read",
+          status: "completed",
+        },
+        answer("shared", "Done."),
+      ],
+      expected: null,
+    },
+    {
+      label: "a previously closed named message resumes after a tool",
+      steps: [
+        answer("shared", "Inspecting. "),
+        thought("thought", "Thinking."),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "read",
+          title: "Read",
+          kind: "read",
+          status: "completed",
+        },
+        answer("shared", "Done."),
+      ],
+      expected: null,
+    },
+    {
+      label: "a pre-tool message id is assigned to a new unnamed segment",
+      steps: [
+        answer("shared", "Inspecting."),
+        thought("thought", "Thinking."),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "read",
+          title: "Read",
+          kind: "read",
+          status: "completed",
+        },
+        answer(undefined, "Done"),
+        answer("shared", "."),
+      ],
+      expected: null,
+    },
+  ] satisfies ReadonlyArray<{
+    readonly label: string;
+    readonly steps: ReadonlyArray<ScriptedTextStep>;
+    readonly expected: string | null;
+  }>)("certifies native ACP reply identity only when $label", ({ steps, expected }) =>
+    Effect.gen(function* () {
+      const events = yield* runScriptedTextTurn(steps);
+      const terminalTurn = [...events].findLast(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.isDefined(terminalTurn);
+      assert.equal(terminalTurn.type, "provider_turn.updated");
+      if (terminalTurn.type !== "provider_turn.updated") return;
+      if (expected === null) {
+        assert.isUndefined(terminalTurn.providerTurn.resultMessageId);
+        return;
+      }
+      const reply = [...events].findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.text === expected,
+      );
+      assert.isDefined(reply);
+      assert.equal(reply.type, "turn_item.updated");
+      if (reply.type !== "turn_item.updated" || reply.turnItem.type !== "assistant_message") return;
+      assert.equal(terminalTurn.providerTurn.resultMessageId, reply.turnItem.messageId);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
       label: "a thought with its own id interrupts a named assistant message",
       steps: [
         answer("answer", "First. "),

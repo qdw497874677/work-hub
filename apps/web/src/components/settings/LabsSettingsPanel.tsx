@@ -42,6 +42,7 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has Work Hub Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
+        <BotsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
@@ -199,6 +200,29 @@ function LinkedEnvironmentsRow() {
             updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
           }
           aria-label={gt`Linked environments`}
+        />
+      }
+    />
+  );
+}
+
+function BotsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bots-beta")}
+      settingKeys={["botsEnabled"]}
+      description={gt`Enable Bots and group conversations on this machine.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["botsEnabled"]}
+          checked={settings.botsEnabled}
+          onCheckedChange={(checked) => updateSettings({ botsEnabled: Boolean(checked) })}
+          aria-label={gt`Bots`}
         />
       }
     />

@@ -3,6 +3,8 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -19,6 +21,23 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsChat]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsReadHome]: AuthFilesystemReadScope,
+  [WS_METHODS.botsSaveHome]: AuthFilesystemWriteScope,
+  [WS_METHODS.botsSetGrant]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsSaveGroup]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsCreateRoom]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsPost]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsStopRoom]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsResolveRoot]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsCreateWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsUpdateWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsDispatchWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsInstructWork]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsStopWork]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
@@ -124,6 +143,10 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.botsReadHome)
+    return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+  if (method === WS_METHODS.botsSaveHome)
+    return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

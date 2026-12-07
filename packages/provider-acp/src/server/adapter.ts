@@ -2048,6 +2048,8 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
+  assistantCrossedToolBoundary: boolean;
+  readonly assistantMessageIdsBeforeTool: Set<string>;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -4445,6 +4447,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           yield* closeTextStream(context, "user");
+          if (context.assistant.current !== null) context.assistantCrossedToolBoundary = true;
+          for (const id of context.assistant.closedNamedSegments.keys()) {
+            context.assistantMessageIdsBeforeTool.add(id);
+          }
           context.closingAssistantSegments.length = 0;
         });
 
@@ -4456,6 +4462,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const stream = textStreamFor(context, kind);
           const closed =
             sourceMessageId === null ? undefined : stream.closedNamedSegments.get(sourceMessageId);
+          if (
+            kind === "assistant" &&
+            sourceMessageId !== null &&
+            context.assistantMessageIdsBeforeTool.has(sourceMessageId)
+          ) {
+            context.assistantCrossedToolBoundary = true;
+          }
           // A new object, so a flush scheduled before the close stays a no-op.
           const segment: ActiveTextSegment =
             closed === undefined
@@ -4488,6 +4501,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           const stream = textStreamFor(context, kind);
           const sourceMessageId = messageId || null;
+          if (
+            kind === "assistant" &&
+            sourceMessageId !== null &&
+            context.assistantMessageIdsBeforeTool.has(sourceMessageId)
+          ) {
+            context.assistantCrossedToolBoundary = true;
+          }
           if (
             stream.current !== null &&
             sourceMessageId !== null &&
@@ -10513,6 +10533,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           options?: {
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
+            readonly nativeEndTurn?: true;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -10614,7 +10635,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.executedModel === undefined
               ? undefined
               : yield* flavor.executedModel(context.nativeThreadId);
-          const settledTurn = providerTurnPayload(context, settledStatus, now);
+          const closingReply =
+            options?.nativeEndTurn === true &&
+            settledStatus === "completed" &&
+            context.closingAssistantSegments.length === 1
+              ? context.closingAssistantSegments[0]
+              : undefined;
+          const settledTurn = {
+            ...providerTurnPayload(context, settledStatus, now),
+            ...(closingReply !== undefined && closingReply.text.trim().length > 0
+              ? { resultMessageId: providerMessageId(closingReply.nativeItemId) }
+              : {}),
+          };
           const turn: OrchestrationV2ProviderTurn =
             executedModel === undefined
               ? settledTurn
@@ -11379,7 +11411,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     return;
                   }
-                  yield* finalizeTurn(context, status);
+                  yield* finalizeTurn(
+                    context,
+                    status,
+                    undefined,
+                    result.stopReason === "end_turn" &&
+                      settle.compactSession === undefined &&
+                      sequence === 1 &&
+                      context.pendingPromptSteers.length === 0 &&
+                      context.completedPreSteerReply === null &&
+                      !context.assistantCrossedToolBoundary &&
+                      context.subagents.size === 0 &&
+                      context.pendingSubagentNotifications.size === 0 &&
+                      context.backgroundCommands.size === 0 &&
+                      context.persistentBackgroundTaskIds.size === 0 &&
+                      context.unawaitedToolCallIds.size === 0 &&
+                      context.awaitingBackgroundHydration.size === 0 &&
+                      context.pendingInjectedReport.size === 0 &&
+                      [...context.tools.values()].every((tool) =>
+                        ["completed", "failed"].includes(toolStatus(tool.status)),
+                      )
+                      ? { nativeEndTurn: true }
+                      : undefined,
+                  );
                 }),
               ).pipe(
                 Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
@@ -11614,6 +11668,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistantSegments: [],
+              assistantCrossedToolBoundary: false,
+              assistantMessageIdsBeforeTool: new Set(),
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),

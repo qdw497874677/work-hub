@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   DEFAULT_UNIFIED_SETTINGS,
+  BotId,
+  type BotDetail,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -19,7 +21,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { act, render } from "../../../test/render";
-import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
+import { ScheduledTaskEditorDialog, ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -249,7 +251,159 @@ async function fillTitleAndPrompt() {
   await userEvent.fill(page.getByRole("textbox", { name: "Prompt", exact: true }), "Review issues");
 }
 
+function botDetail(): BotDetail {
+  return {
+    bot: {
+      id: BotId.make("bot-1"),
+      handle: "helper",
+      displayName: "Helper",
+      avatar: "",
+      purpose: "Help",
+      modelSelection: task.modelSelection,
+      runtimeMode: "full-access",
+      paused: false,
+      homeThreadId: null,
+      createdAt: task.createdAt,
+    },
+    homeProjectId: ProjectId.make("bot-home:helper"),
+    chats: [],
+    grants: [],
+  };
+}
+
 describe("ScheduledTasksSettings", () => {
+  it("creates a Bot schedule before its home project or first chat exists", async () => {
+    setupEffortTask();
+    const bot = botDetail();
+    await using _screen = await render(
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        task={null}
+        bot={bot}
+        onClose={() => {}}
+      />,
+    );
+    await expect
+      .element(page.getByRole("combobox", { name: "Send to" }))
+      .toHaveTextContent("Current Home chat");
+    await expect
+      .element(page.getByRole("combobox", { name: "Send result to" }))
+      .toHaveTextContent("No result destination");
+    await fillTitleAndPrompt();
+    await page.getByRole("button", { name: "Every interval" }).click();
+    await page.getByRole("button", { name: "Create task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          projectId: bot.homeProjectId,
+          workspaceStrategy: { type: "root" },
+          botSchedule: { botId: bot.bot.id, target: { type: "current_home" }, resultTarget: null },
+          schedule: { type: "interval", everyMs: 900_000 },
+        }),
+      }),
+    );
+  });
+
+  it("retargets a signed webhook without clearing its security or recreating it", async () => {
+    setupEffortTask();
+    const bot = botDetail();
+    const missingThread = ThreadId.make("missing");
+    const webhookTask: ScheduledTask = {
+      ...task,
+      projectId: bot.homeProjectId,
+      threadId: null,
+      schedule: {
+        type: "webhook",
+        signature: { header: "x-signature", encoding: "hex", prefix: "sha256=" },
+        maxDeliveryAgeMinutes: null,
+      },
+      webhook: { hasSecret: true, path: "/webhook", url: null },
+      botSchedule: {
+        botId: bot.bot.id,
+        target: { type: "thread", threadId: missingThread },
+        resultTarget: null,
+      },
+    };
+    state.tasks = [webhookTask];
+    await using _screen = await render(
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        task={webhookTask}
+        bot={bot}
+        onClose={() => {}}
+      />,
+    );
+    await expect
+      .element(page.getByText("The conversation target is no longer available. Choose another."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("combobox", { name: "Send to" }))
+      .toHaveTextContent("Unavailable");
+    await page.getByRole("combobox", { name: "Send to" }).click();
+    await page.getByRole("option", { name: "Current Home chat" }).click();
+    await expect
+      .element(page.getByRole("combobox", { name: "Send to" }))
+      .toHaveTextContent("Current Home chat");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          id: task.id,
+          requireExisting: true,
+          botSchedule: { botId: bot.bot.id, target: { type: "current_home" }, resultTarget: null },
+          schedule: expect.objectContaining({
+            signature: { header: "x-signature", encoding: "hex", prefix: "sha256=" },
+          }),
+        }),
+      }),
+    );
+  });
+  it("shows readable labels for saved and newly selected Bot chats", async () => {
+    setupEffortTask();
+    const home = {
+      threadId: ThreadId.make("internal-home-id"),
+      kind: "home" as const,
+      createdAt: task.createdAt,
+    };
+    const chat = {
+      threadId: ThreadId.make("internal-chat-id"),
+      kind: "chat" as const,
+      createdAt: task.createdAt,
+    };
+    const bot = { ...botDetail(), chats: [home, chat] };
+    const botTask: ScheduledTask = {
+      ...task,
+      projectId: bot.homeProjectId,
+      threadId: null,
+      botSchedule: {
+        botId: bot.bot.id,
+        target: { type: "thread", threadId: home.threadId },
+        resultTarget: { type: "thread", threadId: chat.threadId },
+      },
+    };
+    state.tasks = [botTask];
+    await using _screen = await render(
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        task={botTask}
+        bot={bot}
+        onClose={() => {}}
+      />,
+    );
+    expect(page.getByRole("combobox", { name: "Send to" }).element().textContent).toContain(
+      "Home chat ·",
+    );
+    expect(page.getByRole("combobox", { name: "Send result to" }).element().textContent).toContain(
+      "Chat ·",
+    );
+    await page.getByRole("combobox", { name: "Send to" }).click();
+    await page.getByRole("option", { name: /^Chat ·/ }).click();
+    expect(page.getByRole("combobox", { name: "Send to" }).element().textContent).toContain(
+      "Chat ·",
+    );
+  });
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
     await using screen = await render(

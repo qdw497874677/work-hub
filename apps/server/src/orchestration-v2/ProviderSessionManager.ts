@@ -774,6 +774,13 @@ export const layerWithOptions = (
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
                 );
+                const botToolsAvailable =
+                  !subagent &&
+                  Option.isSome(serverSettings) &&
+                  (yield* serverSettings.value.getSettings.pipe(
+                    Effect.map((settings) => settings.botsEnabled),
+                    Effect.orElseSucceed(() => false),
+                  ));
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -808,6 +815,7 @@ export const layerWithOptions = (
                     yield* Effect.gen(function* () {
                       yield* mcpSessions.set({
                         ...existing,
+                        botToolsAvailable,
                         ...gatewaySignInRequiredFor(threadId),
                         tools: yield* routeThroughGateway(
                           threadId,
@@ -848,6 +856,7 @@ export const layerWithOptions = (
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
+                  botToolsAvailable,
                   ...gatewaySignInRequiredFor(threadId),
                   tools: yield* routeThroughGateway(
                     threadId,

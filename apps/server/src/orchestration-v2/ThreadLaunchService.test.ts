@@ -55,6 +55,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import { noBotTargets } from "../scheduledTasks/ScheduledTaskService.testkit.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -415,6 +416,7 @@ it.effect.each(
       Layer.provide(
         Layer.mergeAll(
           harness.layer,
+          noBotTargets,
           NodeCrypto.layer,
           Scheduler.layer,
           Layer.mock(SecretRequests.SecretRequests)({}),
@@ -523,6 +525,7 @@ it.effect("runs a thread-bound automation on the provider the thread uses now", 
     Layer.provide(
       Layer.mergeAll(
         harness.layer,
+        noBotTargets,
         NodeCrypto.layer,
         Scheduler.layer,
         Layer.mock(SecretRequests.SecretRequests)({}),
@@ -1061,6 +1064,7 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
     Layer.provide(
       Layer.mergeAll(
         harness.layer,
+        noBotTargets,
         NodeCrypto.layer,
         Scheduler.layer,
         Layer.mock(SecretRequests.SecretRequests)({}),
