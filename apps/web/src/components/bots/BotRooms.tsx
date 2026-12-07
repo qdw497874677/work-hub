@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAssetUrls } from "~/assets/assetUrls";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import {
@@ -34,6 +34,8 @@ import { prepareImageForAttachment } from "~/lib/imageCompression";
 import { randomUUID } from "~/lib/utils";
 import { environmentServerConfigsAtom } from "~/state/server";
 import { AttachmentImage } from "../media/AttachmentImage";
+import { ComposerAttachButton, ComposerAttachInput } from "../chat/ComposerAttachmentStrip";
+import { ComposerSurface } from "../chat/ComposerSurface";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
@@ -70,6 +72,14 @@ export function BotRooms({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const refreshRoomRef = useRef<(() => Promise<void>) | null>(null);
   const loadEarlierRef = useRef<(() => Promise<void>) | null>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  const historyPositionRef = useRef<{
+    scope: string;
+    first: BotPostId | undefined;
+    last: BotPostId | undefined;
+    height: number;
+  } | null>(null);
+  const followHistoryRef = useRef(true);
   const [editing, setEditing] = useState<BotGroup | "new" | null>(null);
   const [roomName, setRoomName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -215,10 +225,31 @@ export function BotRooms({
       unsubscribe();
     };
   }, [commands, selected, rootId, selectedRef, rootRef, refreshRoomRef, loadEarlierRef]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the history scroll position with appended and prepended posts
+  useLayoutEffect(() => {
+    const history = historyRef.current;
+    if (editing || !history || !detail || detail.room.id !== selected) {
+      historyPositionRef.current = null;
+      return;
+    }
+    const scope = `${selected}:${rootId ?? ""}`;
+    const first = detail.posts[0]?.id;
+    const last = detail.posts.at(-1)?.id;
+    const previous = historyPositionRef.current;
+    if (!previous || previous.scope !== scope) {
+      history.scrollTop = history.scrollHeight;
+      followHistoryRef.current = true;
+    } else if (first !== previous.first && last === previous.last) {
+      history.scrollTop += history.scrollHeight - previous.height;
+    } else if (last !== previous.last && followHistoryRef.current) {
+      history.scrollTop = history.scrollHeight;
+    }
+    historyPositionRef.current = { scope, first, last, height: history.scrollHeight };
+  }, [detail, selected, rootId, editing]);
   const group = snapshot?.groups.find((g) => g.id === detail?.room.groupId);
   return (
-    <div className="grid min-h-0 gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
-      <aside className="space-y-5">
+    <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-6 md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-1">
+      <aside className="max-h-40 space-y-5 overflow-y-auto md:max-h-none">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold">
             <T>Groups</T>
@@ -289,7 +320,7 @@ export function BotRooms({
           </section>
         ))}
       </aside>
-      <div className="min-w-0 space-y-5">
+      <div className="flex min-h-0 min-w-0 flex-col gap-5 overflow-y-auto">
         {error ? (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -310,7 +341,7 @@ export function BotRooms({
           />
         ) : detail ? (
           <>
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex shrink-0 flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold">{detail.room.name}</h2>
                 <p className="text-sm text-muted-foreground">{group?.name}</p>
@@ -334,152 +365,165 @@ export function BotRooms({
                 </Button>
               </div>
             </div>
-            {rootId ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
-                <span className="text-muted-foreground">
-                  <T>Showing one discussion</T>
-                </span>
-                <Button variant="ghost" size="sm" onClick={() => openRoom(detail.room.id)}>
-                  <T>Return to room history</T>
-                </Button>
-              </div>
-            ) : null}
-            {detail.pausedRoots
-              .filter((root) => !detail.posts.some((post) => post.id === root.id))
-              .map((root) => (
-                <div key={root.id} className="space-y-2 rounded-md border border-border p-3">
-                  <p className="text-sm font-medium">
-                    <T>Paused discussion</T>
-                  </p>
-                  <p className="text-sm text-muted-foreground">{root.reason}</p>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      disabled={!commands.canWrite || busy}
-                      onClick={() =>
-                        void act(async () => {
-                          await commands.resolveRoot({
-                            roomId: detail.room.id,
-                            rootId: root.id,
-                            action: "continue",
-                          });
-                          await refreshRoomRef.current?.();
-                        })
-                      }
-                    >
-                      <T>Continue</T>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!commands.canWrite || busy}
-                      onClick={() =>
-                        void act(async () => {
-                          await commands.resolveRoot({
-                            roomId: detail.room.id,
-                            rootId: root.id,
-                            action: "end",
-                          });
-                          await refreshRoomRef.current?.();
-                        })
-                      }
-                    >
-                      <T>End</T>
-                    </Button>
-                  </div>
+            <div
+              ref={historyRef}
+              role="region"
+              aria-label={gt`Conversation history`}
+              tabIndex={0}
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-anchor:none]"
+              onScroll={(event) => {
+                const history = event.currentTarget;
+                followHistoryRef.current =
+                  history.scrollHeight - history.scrollTop - history.clientHeight < 48;
+              }}
+            >
+              {rootId ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
+                  <span className="text-muted-foreground">
+                    <T>Showing one discussion</T>
+                  </span>
+                  <Button variant="ghost" size="sm" onClick={() => openRoom(detail.room.id)}>
+                    <T>Return to room history</T>
+                  </Button>
                 </div>
-              ))}
-            <div className="space-y-4">
-              {earlierCursor ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={loadingEarlier}
-                  onClick={() => void loadEarlierRef.current?.()}
-                >
-                  {loadingEarlier ? <T>Loading…</T> : <T>Load earlier</T>}
-                </Button>
               ) : null}
-              {detail.posts.map((item) => {
-                const root = detail.pausedRoots.find((r) => r.id === item.rootId);
-                return (
-                  <article key={item.id} className="border-b border-border pb-4">
-                    <div className="flex flex-wrap items-center gap-2 text-sm">
-                      <strong>{item.author.kind === "owner" ? gt`You` : item.author.name}</strong>
-                      <time className="text-muted-foreground">
-                        {new Date(item.createdAt).toLocaleString()}
-                      </time>
-                      {item.author.kind === "bot" ? (
-                        <Button
-                          variant="link"
-                          size="xs"
-                          onClick={() =>
-                            void navigate({
-                              to: "/$environmentId/$threadId",
-                              params: {
-                                environmentId,
-                                threadId: item.author.kind === "bot" ? item.author.threadId : "",
-                              },
-                            })
-                          }
-                        >
-                          <T>Open thread</T>
-                        </Button>
-                      ) : null}
+              {detail.pausedRoots
+                .filter((root) => !detail.posts.some((post) => post.id === root.id))
+                .map((root) => (
+                  <div key={root.id} className="space-y-2 rounded-md border border-border p-3">
+                    <p className="text-sm font-medium">
+                      <T>Paused discussion</T>
+                    </p>
+                    <p className="text-sm text-muted-foreground">{root.reason}</p>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        disabled={!commands.canWrite || busy}
+                        onClick={() =>
+                          void act(async () => {
+                            await commands.resolveRoot({
+                              roomId: detail.room.id,
+                              rootId: root.id,
+                              action: "continue",
+                            });
+                            await refreshRoomRef.current?.();
+                          })
+                        }
+                      >
+                        <T>Continue</T>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!commands.canWrite || busy}
+                        onClick={() =>
+                          void act(async () => {
+                            await commands.resolveRoot({
+                              roomId: detail.room.id,
+                              rootId: root.id,
+                              action: "end",
+                            });
+                            await refreshRoomRef.current?.();
+                          })
+                        }
+                      >
+                        <T>End</T>
+                      </Button>
                     </div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm">{item.text}</p>
-                    <RoomPostAttachments
-                      environmentId={environmentId}
-                      attachments={item.attachments}
-                    />
-                    {item.unresolvedMentions.length ? (
-                      <p className="mt-2 text-xs text-destructive">
-                        <T>Could not deliver to:</T> {item.unresolvedMentions.join(", ")}
-                      </p>
-                    ) : null}
-                    {root?.id === item.id && root.status === "paused" ? (
-                      <div className="mt-3 space-y-2">
-                        <p className="text-sm text-muted-foreground">{root.reason}</p>
-                        <div className="flex gap-2">
+                  </div>
+                ))}
+              <div className="space-y-4">
+                {earlierCursor ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingEarlier}
+                    onClick={() => void loadEarlierRef.current?.()}
+                  >
+                    {loadingEarlier ? <T>Loading…</T> : <T>Load earlier</T>}
+                  </Button>
+                ) : null}
+                {detail.posts.map((item) => {
+                  const root = detail.pausedRoots.find((r) => r.id === item.rootId);
+                  return (
+                    <article key={item.id} className="border-b border-border pb-4">
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <strong>{item.author.kind === "owner" ? gt`You` : item.author.name}</strong>
+                        <time className="text-muted-foreground">
+                          {new Date(item.createdAt).toLocaleString()}
+                        </time>
+                        {item.author.kind === "bot" ? (
                           <Button
-                            size="sm"
-                            disabled={!commands.canWrite || busy}
+                            variant="link"
+                            size="xs"
                             onClick={() =>
-                              void act(async () => {
-                                await commands.resolveRoot({
-                                  roomId: detail.room.id,
-                                  rootId: root.id,
-                                  action: "continue",
-                                });
-                                await refreshRoomRef.current?.();
+                              void navigate({
+                                to: "/$environmentId/$threadId",
+                                params: {
+                                  environmentId,
+                                  threadId: item.author.kind === "bot" ? item.author.threadId : "",
+                                },
                               })
                             }
                           >
-                            <T>Continue</T>
+                            <T>Open thread</T>
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={!commands.canWrite || busy}
-                            onClick={() =>
-                              void act(async () => {
-                                await commands.resolveRoot({
-                                  roomId: detail.room.id,
-                                  rootId: root.id,
-                                  action: "end",
-                                });
-                                await refreshRoomRef.current?.();
-                              })
-                            }
-                          >
-                            <T>End</T>
-                          </Button>
-                        </div>
+                        ) : null}
                       </div>
-                    ) : null}
-                  </article>
-                );
-              })}
+                      <p className="mt-2 whitespace-pre-wrap text-sm">{item.text}</p>
+                      <RoomPostAttachments
+                        environmentId={environmentId}
+                        attachments={item.attachments}
+                      />
+                      {item.unresolvedMentions.length ? (
+                        <p className="mt-2 text-xs text-destructive">
+                          <T>Could not deliver to:</T> {item.unresolvedMentions.join(", ")}
+                        </p>
+                      ) : null}
+                      {root?.id === item.id && root.status === "paused" ? (
+                        <div className="mt-3 space-y-2">
+                          <p className="text-sm text-muted-foreground">{root.reason}</p>
+                          <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              disabled={!commands.canWrite || busy}
+                              onClick={() =>
+                                void act(async () => {
+                                  await commands.resolveRoot({
+                                    roomId: detail.room.id,
+                                    rootId: root.id,
+                                    action: "continue",
+                                  });
+                                  await refreshRoomRef.current?.();
+                                })
+                              }
+                            >
+                              <T>Continue</T>
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={!commands.canWrite || busy}
+                              onClick={() =>
+                                void act(async () => {
+                                  await commands.resolveRoot({
+                                    roomId: detail.room.id,
+                                    rootId: root.id,
+                                    action: "end",
+                                  });
+                                  await refreshRoomRef.current?.();
+                                })
+                              }
+                            >
+                              <T>End</T>
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </article>
+                  );
+                })}
+              </div>
             </div>
             <RoomComposer
               key={`${environmentId}:${detail.room.id}`}
@@ -489,7 +533,10 @@ export function BotRooms({
               onAccepted={async () => {
                 if (selectedRef.current !== detail.room.id || rootRef.current !== rootId) return;
                 if (rootId) openRoom(detail.room.id);
-                else await refreshRoomRef.current?.();
+                else {
+                  followHistoryRef.current = true;
+                  await refreshRoomRef.current?.();
+                }
               }}
             />
           </>
@@ -575,6 +622,7 @@ function RoomComposer({
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   const updateAttachments = (next: RoomAttachment[]) => {
     attachmentsRef.current = next;
     setAttachments(next);
@@ -708,107 +756,108 @@ function RoomComposer({
   }
   return (
     <form
-      className="space-y-2"
+      className="max-h-1/2 shrink-0 overflow-y-auto"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
       }}
     >
-      <Textarea
-        aria-label={gt`Message`}
-        placeholder={gt`Write a message. Use @handle or @everyone to choose recipients.`}
-        value={text}
-        disabled={busy || !commands.canWrite}
-        onChange={(event) => setText(event.target.value)}
+      <ComposerAttachInput
+        ref={attachInputRef}
+        onPickFiles={(files) => {
+          if (!busy && commands.canWrite && files.length) void addFiles(files);
+        }}
       />
-      {attachments.length ? (
-        <div className="flex flex-wrap gap-2">
-          {attachments.map((attachment) => {
-            const upload = uploads[attachment.id];
-            return (
-              <div
-                key={attachment.id}
-                className="flex max-w-64 items-center gap-2 rounded-md border border-border p-2 text-sm"
-              >
-                {attachment.type === "image" ? (
-                  <AttachmentImage
-                    name={attachment.name}
-                    mimeType={attachment.mimeType}
-                    src={attachment.previewUrl}
-                    alt={attachment.name}
-                    className="size-10 rounded object-cover"
-                  />
-                ) : null}
-                <span className="truncate">{attachment.name}</span>
-                {upload?.status === "uploading" ? (
-                  <span className="text-muted-foreground">
-                    <T>Uploading…</T>
-                  </span>
-                ) : null}
-                {upload?.status === "failed" ? (
-                  <>
-                    <span role="alert" className="text-destructive">
-                      {attachmentUploadFailureText(upload, m)}
-                    </span>
+      <ComposerSurface.Shell>
+        <ComposerSurface.Host className="space-y-2 p-3">
+          <Textarea
+            aria-label={gt`Message`}
+            placeholder={gt`Write a message. Use @handle or @everyone to choose recipients.`}
+            value={text}
+            disabled={busy || !commands.canWrite}
+            onChange={(event) => setText(event.target.value)}
+          />
+          {attachments.length ? (
+            <div className="flex flex-wrap gap-2">
+              {attachments.map((attachment) => {
+                const upload = uploads[attachment.id];
+                return (
+                  <div
+                    key={attachment.id}
+                    className="flex max-w-64 items-center gap-2 rounded-md border border-border p-2 text-sm"
+                  >
+                    {attachment.type === "image" ? (
+                      <AttachmentImage
+                        name={attachment.name}
+                        mimeType={attachment.mimeType}
+                        src={attachment.previewUrl}
+                        alt={attachment.name}
+                        className="size-10 rounded object-cover"
+                      />
+                    ) : null}
+                    <span className="truncate">{attachment.name}</span>
+                    {upload?.status === "uploading" ? (
+                      <span className="text-muted-foreground">
+                        <T>Uploading…</T>
+                      </span>
+                    ) : null}
+                    {upload?.status === "failed" ? (
+                      <>
+                        <span role="alert" className="text-destructive">
+                          {attachmentUploadFailureText(upload, m)}
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() =>
+                            retryAttachmentUpload({ environmentId, image: attachment })
+                          }
+                        >
+                          <T>Retry</T>
+                        </Button>
+                      </>
+                    ) : null}
                     <Button
                       type="button"
                       size="xs"
                       variant="ghost"
                       disabled={busy}
-                      onClick={() => retryAttachmentUpload({ environmentId, image: attachment })}
+                      onClick={() => {
+                        releaseDraftAttachments([attachment]);
+                        if (attachment.type === "image") URL.revokeObjectURL(attachment.previewUrl);
+                        updateAttachments(
+                          attachmentsRef.current.filter((item) => item.id !== attachment.id),
+                        );
+                      }}
                     >
-                      <T>Retry</T>
+                      <T>Remove</T>
                     </Button>
-                  </>
-                ) : null}
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    releaseDraftAttachments([attachment]);
-                    if (attachment.type === "image") URL.revokeObjectURL(attachment.previewUrl);
-                    updateAttachments(
-                      attachmentsRef.current.filter((item) => item.id !== attachment.id),
-                    );
-                  }}
-                >
-                  <T>Remove</T>
-                </Button>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="text-sm">
-          <span className="sr-only">
-            <T>Add attachments</T>
-          </span>
-          <input
-            type="file"
-            multiple
-            disabled={busy || !commands.canWrite}
-            onChange={(event) => {
-              const files = Array.from(event.target.files ?? []);
-              event.target.value = "";
-              if (files.length) void addFiles(files);
-            }}
-          />
-        </label>
-        <Button
-          type="submit"
-          disabled={!commands.canWrite || busy || (!text.trim() && !attachments.length)}
-        >
-          <T>Send</T>
-        </Button>
-      </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ComposerAttachButton
+              disabled={busy || !commands.canWrite}
+              onOpenPicker={() => attachInputRef.current?.click()}
+            />
+            <Button
+              type="submit"
+              disabled={!commands.canWrite || busy || (!text.trim() && !attachments.length)}
+            >
+              <T>Send</T>
+            </Button>
+          </div>
+        </ComposerSurface.Host>
+      </ComposerSurface.Shell>
     </form>
   );
 }

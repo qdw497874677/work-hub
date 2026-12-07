@@ -204,8 +204,14 @@ function BotsWorkspace({ environmentId }: { environmentId: EnvironmentIdType }) 
     openThread(result.threadId);
   }
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div
+      className={
+        section === "rooms"
+          ? "mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-6"
+          : "mx-auto max-w-5xl space-y-6"
+      }
+    >
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1">
           <Button
             variant={section === "directory" ? "secondary" : "ghost"}
