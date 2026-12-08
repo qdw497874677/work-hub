@@ -59,6 +59,7 @@ export function useOpenInSystemBrowser(
           msg`localhost:${{ port }} runs on another machine, and port forwarding isn't available for it right now.`,
         ),
       );
+    if (environment?.entry.target._tag === "PersonalNetworkConnectionTarget") throw unreachable();
     if (!isElectron) {
       // No forward on the web: use the environment's own private address, or refuse.
       let reachable: string;

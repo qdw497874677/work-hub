@@ -80,15 +80,12 @@ const parseConfigKey = (key: string): { environmentId: EnvironmentId; profileId?
 const previewWebviewConfigAtom = Atom.family((key: string) => {
   const { environmentId, profileId } = parseConfigKey(key);
   // The catalog knows the target before the environment connects, and a change re-routes the partition.
-  return Atom.make((get) =>
-    loadPreviewWebviewConfig(
-      environmentId,
-      profileId,
-      tunnelsEnvironmentLoopback(
-        get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target,
-      ),
-    ),
-  ).pipe(
+  return Atom.make((get) => {
+    const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target;
+    if (target?._tag === "PersonalNetworkConnectionTarget")
+      return Effect.fail(new PreviewWebviewBridgeUnavailableError({ environmentId }));
+    return loadPreviewWebviewConfig(environmentId, profileId, tunnelsEnvironmentLoopback(target));
+  }).pipe(
     Atom.swr({
       staleTime: PREVIEW_CONFIG_STALE_TIME_MS,
       revalidateOnMount: true,
