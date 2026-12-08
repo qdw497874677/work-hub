@@ -43,6 +43,30 @@ describe("browser target resolver", () => {
     ).toBe("http://192.168.1.25:3000/app");
   });
 
+  it("never opens an enrolled member's localhost on the entry machine", async () => {
+    const {
+      resolveDiscoveredServerUrl,
+      resolveExternalServerUrl,
+      resolveReachableExternalServerUrl,
+    } = await import("./browserTargetResolver");
+    const member = EnvironmentId.make("member");
+    const localUrl = "http://localhost:5173/app";
+    readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "http://192.168.1.25:3773/api/personal-network/members/member",
+      target: { _tag: "PersonalNetworkConnectionTarget" },
+    });
+    try {
+      for (const desktop of [false, true]) {
+        env.isElectron = desktop;
+        expect(resolveDiscoveredServerUrl(member, localUrl)).toBe("about:blank");
+        expect(resolveExternalServerUrl(member, localUrl)).toBe("about:blank");
+        expect(() => resolveReachableExternalServerUrl(member, localUrl)).toThrow();
+      }
+    } finally {
+      env.isElectron = false;
+    }
+  });
+
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
     // WSL NAT advertises a distro IP, but loopback-bound servers only answer on localhost.
     const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =

@@ -14,14 +14,6 @@ import { readPreparedConnection } from "~/state/session";
 
 export { normalizeHostname, isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 
-const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
-  const connection = readPreparedConnection(environmentId);
-  if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
-  if (connection.target._tag === "PersonalNetworkConnectionTarget")
-    throw new Error("This member's local ports are not reachable through the browser entry.");
-  return new URL(connection.httpBaseUrl);
-};
-
 const resolveEnvironmentPortTarget = (
   environmentId: EnvironmentId,
   target: Extract<BrowserNavigationTarget, { readonly kind: "environment-port" }>,
@@ -67,43 +59,43 @@ const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
 
 /** Desktop carries every other environment's loopback traffic through the preview tunnel. */
 export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
-  isElectron && !(target !== undefined && reachesEnvironmentLoopback(target));
-
-const resolveLoopbackUrlOrThrow = (
-  environmentId: EnvironmentId,
-  rawUrl: string,
-  tunnelled: boolean,
-): string => {
-  const normalizedUrl = normalizePreviewUrl(rawUrl);
-  const parsed = new URL(normalizedUrl);
-  if (tunnelled || !isLoopbackHost(parsed.hostname)) return normalizedUrl;
-  const target = readPreparedConnection(environmentId)?.target;
-  if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
-  return resolveEnvironmentPortTarget(
-    environmentId,
-    {
-      kind: "environment-port",
-      port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
-      protocol: parsed.protocol === "https:" ? "https" : "http",
-      path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
-    },
-    readEnvironmentUrl(environmentId),
-    rawUrl,
-    parsed,
-  ).resolvedUrl;
-};
+  isElectron &&
+  target?._tag !== "PersonalNetworkConnectionTarget" &&
+  !(target !== undefined && reachesEnvironmentLoopback(target));
 
 const resolveLoopbackUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
   tunnelled: boolean,
+  requireReachable = false,
 ): string => {
+  let member = false;
   try {
-    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled);
-  } catch {
-    if (readPreparedConnection(environmentId)?.target._tag === "PersonalNetworkConnectionTarget")
-      return "about:blank";
-    return rawUrl;
+    const normalizedUrl = normalizePreviewUrl(rawUrl);
+    const parsed = new URL(normalizedUrl);
+    if (!isLoopbackHost(parsed.hostname)) return normalizedUrl;
+    const connection = readPreparedConnection(environmentId);
+    const target = connection?.target;
+    member = target?._tag === "PersonalNetworkConnectionTarget";
+    if (member)
+      throw new Error("This member's local ports are not reachable through the browser entry.");
+    if (tunnelled || (target && reachesEnvironmentLoopback(target))) return normalizedUrl;
+    if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
+    return resolveEnvironmentPortTarget(
+      environmentId,
+      {
+        kind: "environment-port",
+        port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
+        protocol: parsed.protocol === "https:" ? "https" : "http",
+        path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+      },
+      new URL(connection.httpBaseUrl),
+      rawUrl,
+      parsed,
+    ).resolvedUrl;
+  } catch (error) {
+    if (requireReachable) throw error;
+    return member ? "about:blank" : rawUrl;
   }
 };
 
@@ -119,4 +111,4 @@ export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: s
 export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
-): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+): string => resolveLoopbackUrl(environmentId, rawUrl, false, true);
