@@ -21,6 +21,8 @@ it("requires independent fingerprint confirmation before approving a request", a
     />,
   );
   await expect.element(page.getByText("fingerprint-to-compare")).toBeVisible();
+  await expect.element(page.getByText(/Only join machines you trust/)).toBeVisible();
+  await expect.element(page.getByText(/without per-project approval/)).toBeVisible();
   const button = page.getByRole("button", { name: "Approve" });
   await expect.element(button).toBeDisabled();
   await userEvent.click(page.getByText("I confirmed the fingerprints match"));

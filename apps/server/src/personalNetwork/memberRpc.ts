@@ -49,7 +49,6 @@ type SignInput = {
   now: number;
   nonce: string;
   targetConnected: boolean;
-  paired: boolean;
 };
 
 export function signMemberRpcProof(input: SignInput): string {
@@ -57,7 +56,6 @@ export function signMemberRpcProof(input: SignInput): string {
   const expiresAt = session.expiresAt?.epochMilliseconds;
   if (
     !roster.enabled ||
-    !input.paired ||
     !input.targetConnected ||
     !ID.test(roster.id) ||
     !ID.test(input.targetId) ||
@@ -301,7 +299,6 @@ export function createMemberRpcConnector(options: MemberRpcOptions): MemberRpcSe
         session,
         now: Date.now(),
         nonce: NodeCrypto.randomBytes(16).toString("hex"),
-        paired: true,
         targetConnected: options.connected(targetId),
       }),
     verifyGatewayOpen: (sourceId, targetId, proof) => {

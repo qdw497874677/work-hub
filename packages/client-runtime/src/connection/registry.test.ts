@@ -555,6 +555,82 @@ function awaitConnectionState(
 
 describe("EnvironmentRegistry", () => {
   it.effect(
+    "permits a direct known-address pairing after a PN-only entry without persisting the PN route",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness([]);
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+            { environmentId: BEARER_TARGET.environmentId, connected: false },
+          ]);
+          const placeholder = (yield* SubscriptionRef.get(registry.entries)).get(
+            BEARER_TARGET.environmentId,
+          );
+          expect(placeholder).toMatchObject({ enabled: false, profile: Option.none() });
+          expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
+          expect((yield* Ref.get(harness.storedProfiles)).size).toBe(0);
+          expect((yield* Ref.get(harness.storedCredentials)).size).toBe(0);
+          expect(yield* Ref.get(harness.connectedRoutes)).toEqual([]);
+          yield* registry.assertKnownAddress({
+            target: BEARER_TARGET,
+            profile: Option.some(BEARER_PROFILE),
+          });
+          yield* registry.register(
+            new BearerConnectionRegistration({
+              target: BEARER_TARGET,
+              profile: BEARER_PROFILE,
+              credential: BEARER_CREDENTIAL,
+            }),
+            { knownAddressOnly: true },
+          );
+          expect(yield* Ref.get(harness.storedTargets)).toEqual([BEARER_TARGET]);
+          expect((yield* Ref.get(harness.storedProfiles)).get(BEARER_TARGET.connectionId)).toEqual(
+            BEARER_PROFILE,
+          );
+          expect(
+            (yield* Ref.get(harness.storedCredentials)).get(BEARER_TARGET.connectionId),
+          ).toEqual(BEARER_CREDENTIAL);
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+            { environmentId: BEARER_TARGET.environmentId, connected: true },
+          ]);
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, []);
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target,
+          ).toEqual(BEARER_TARGET);
+          expect(yield* Ref.get(harness.storedTargets)).toEqual([BEARER_TARGET]);
+          expect((yield* Ref.get(harness.storedProfiles)).get(BEARER_TARGET.connectionId)).toEqual(
+            BEARER_PROFILE,
+          );
+          expect(
+            (yield* Ref.get(harness.storedCredentials)).get(BEARER_TARGET.connectionId),
+          ).toEqual(BEARER_CREDENTIAL);
+          const other = new BearerConnectionProfile({
+            ...BEARER_PROFILE,
+            httpBaseUrl: "https://other.test",
+            wsBaseUrl: "wss://other.test",
+          });
+          expect(
+            (yield* Effect.flip(
+              registry.assertKnownAddress({ target: BEARER_TARGET, profile: Option.some(other) }),
+            ))._tag,
+          ).toBe("ConnectionBlockedError");
+          expect(
+            (yield* Effect.flip(
+              registry.register(
+                new BearerConnectionRegistration({
+                  target: BEARER_TARGET,
+                  profile: other,
+                  credential: BEARER_CREDENTIAL,
+                }),
+                { knownAddressOnly: true },
+              ),
+            ))._tag,
+          ).toBe("ConnectionBlockedError");
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+  it.effect(
     "keeps member routes ephemeral, shadowed by independent routes, and removes revoked data",
     () =>
       Effect.gen(function* () {

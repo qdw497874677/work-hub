@@ -38,6 +38,12 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Managed policy                                                                                               | Admin-deployed file, read at startup                                     | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
 | Preview pages, HTML renders, file previews, agent output                                                     | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
 
+### Personal network trust
+
+Enabling a managed personal network trusts its gateway and enrolled machines, not just a single project. This applies to existing members as well as newly approved ones. An entry machine can attest that a full, paired browser session asked to open a conversation on a member. A compromised enrolled entry or gateway is therefore inside this trust boundary; joining is not appropriate for untrusted machines.
+
+The target admits only the [supported native RPC operations](apps/server/src/personalNetwork/memberRpc.ts) and applies its ordinary permissions and approvals. The target's short-lived credential stays there; a guest, agent token, or narrow browser pairing cannot open the route. Removal cuts network sessions, not independent direct pairings or work already executed. Opting into LAN HTTP accepts interception or alteration of the browser-to-entry connection; it never disables authentication or encryption between machines.
+
 ## A real finding crosses one of these
 
 1. **No credential → session.** Any route or socket granting access without

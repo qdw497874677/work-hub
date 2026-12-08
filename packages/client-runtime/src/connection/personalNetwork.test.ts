@@ -74,7 +74,7 @@ describe("personal network owner sync", () => {
     ).toEqual([{ environmentId: EnvironmentId.make("peer"), connected: false }]);
   });
 
-  it("requires LAN consent and retains only previously negotiated offline members", () => {
+  it("requires LAN consent and keeps rostered offline members without negotiating a route", () => {
     const snapshot = {
       running: true,
       members: [{ id: "peer", connected: true, nativeRoute: true as const }],
@@ -94,5 +94,18 @@ describe("personal network owner sync", () => {
       ),
     ).toEqual([{ environmentId: EnvironmentId.make("peer"), connected: false }]);
     expect(eligiblePersonalNetworkMembers({ running: true, members: [] }, allowed)).toEqual([]);
+    const offline = { running: true, members: [{ id: "peer", connected: false }] };
+    expect(eligiblePersonalNetworkMembers(offline)).toEqual([
+      { environmentId: EnvironmentId.make("peer"), connected: false },
+    ]);
+    expect(eligiblePersonalNetworkMembers(offline, [])).toEqual([
+      { environmentId: EnvironmentId.make("peer"), connected: false },
+    ]);
+    expect(
+      eligiblePersonalNetworkMembers(
+        { running: true, members: [{ id: "peer", connected: true }] },
+        allowed,
+      ),
+    ).toEqual([{ environmentId: EnvironmentId.make("peer"), connected: false }]);
   });
 });

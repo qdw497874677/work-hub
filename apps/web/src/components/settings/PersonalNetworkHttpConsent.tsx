@@ -2,15 +2,12 @@ import { useGT } from "gt-react";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 
-export function isNumericLanHttpPage(origin: string): boolean {
+export function isNonLoopbackHttpPage(origin: string): boolean {
   try {
     const url = new URL(origin);
     const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     return (
-      url.protocol === "http:" &&
-      host !== "127.0.0.1" &&
-      host !== "::1" &&
-      (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":"))
+      url.protocol === "http:" && host !== "localhost" && host !== "127.0.0.1" && host !== "::1"
     );
   } catch {
     return false;

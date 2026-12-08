@@ -76,7 +76,6 @@ describe("member RPC admission", () => {
         session,
         now,
         nonce: "a".repeat(32),
-        paired: true,
         targetConnected: true,
       });
     const proof = sign();
@@ -108,7 +107,6 @@ describe("member RPC admission", () => {
         session: { ...session, method: "bearer-access-token" },
         now,
         nonce: "b".repeat(32),
-        paired: true,
         targetConnected: true,
       }),
     ).toThrow();
@@ -117,10 +115,9 @@ describe("member RPC admission", () => {
         roster: sourceRoster,
         key: source.key,
         targetId: "gateway",
-        session,
+        session: { ...session, subject: "mcp-client" },
         now,
         nonce: "b".repeat(32),
-        paired: false,
         targetConnected: true,
       }),
     ).toThrow();
@@ -132,7 +129,6 @@ describe("member RPC admission", () => {
         session: { ...session, scopes: [] },
         now,
         nonce: "b".repeat(32),
-        paired: true,
         targetConnected: true,
       }),
     ).toThrow();
@@ -265,7 +261,6 @@ describe("member RPC admission", () => {
       targetId: "gateway",
       now,
       nonce: "a".repeat(32),
-      paired: true,
       targetConnected: true,
       session: {
         sessionId: AuthSessionId.make("source-session"),

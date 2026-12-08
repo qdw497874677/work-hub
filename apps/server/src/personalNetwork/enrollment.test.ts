@@ -340,6 +340,37 @@ describe("offline personal network enrollment", () => {
     expect(() => decodeEnrollmentRoster(JSON.stringify({ ...g, version: 1 }))).toThrow();
   });
 
+  it("changes the gateway listener without replacing its identity or trusting pending joins", async () => {
+    const { gateway, member } = await identities();
+    const roster = applyEnrollment(
+      null,
+      gateway,
+      { type: "init", role: "gateway", listen: gatewayEndpoint },
+      now,
+    ).state;
+    const pending = applyEnrollment(
+      roster,
+      gateway,
+      { type: "invite", memberId: member.id, dialer: "member", endpoint: gatewayEndpoint },
+      now,
+    ).state;
+    expect(pending.pending).toHaveLength(1);
+    const listen = { host: "192.168.1.20", port: 43173 };
+    const moved = applyEnrollment(pending, gateway, { type: "listen", listen }, now + 1);
+    expect(moved.restart).toBe(true);
+    expect(moved.state).toMatchObject({
+      id: roster.id,
+      cert: roster.cert,
+      listen,
+      peers: [],
+      pending: [],
+      completed: [],
+    });
+    expect(applyEnrollment(moved.state, gateway, { type: "listen", listen }, now + 2).restart).toBe(
+      false,
+    );
+  });
+
   it("can revoke an expired peer and prunes completed records after their deadline", async () => {
     const { gateway, member } = await identities();
     let g = applyEnrollment(

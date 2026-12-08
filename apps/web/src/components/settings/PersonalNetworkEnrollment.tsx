@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
+import { PersonalNetworkTrustNotice } from "./PersonalNetworkTrustNotice";
 import { useRef, useState } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -157,8 +158,11 @@ export function PersonalNetworkEnrollment({
           />
           <SettingsRow
             title={gt`Enrollment steps`}
-            description={gt`Compare fingerprints through a separate trusted channel. Enrollment connects machines; it does not grant a user access.`}
+            description={gt`Compare fingerprints through a separate trusted channel.`}
           >
+            <div className="mt-2">
+              <PersonalNetworkTrustNotice />
+            </div>
             <details className="mt-2 text-sm">
               <summary className="cursor-pointer text-muted-foreground">{gt`Advanced enrollment`}</summary>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -376,6 +380,7 @@ function EnrollmentDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
+            {step === "approve" || step === "finish" ? <PersonalNetworkTrustNotice /> : null}
             {step === "init" ? (
               <RoleSelect label={gt`Machine role`} value={role} onChange={setRole} />
             ) : null}

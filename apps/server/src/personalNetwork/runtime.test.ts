@@ -9,13 +9,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
-import { EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import type { NetworkNodeOptions } from "./node.ts";
+import { generateEnrollmentIdentity } from "./enrollmentCrypto.ts";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), prepare: vi.fn(), failWrite: false }));
 vi.mock("./node.ts", () => ({ startNetworkNode: mocked.start }));
@@ -56,7 +57,7 @@ const test = (
     PlatformError.PlatformError,
     PersonalNetwork | FileSystem.FileSystem | Path.Path
   >,
-  options?: { config?: unknown; policy?: boolean },
+  options?: { config?: unknown; policy?: boolean; identity?: { cert: string; key: string } },
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -77,11 +78,26 @@ const test = (
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
         getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
       }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("local"),
+          label: "Local",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "test",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
       Layer.succeed(ServerSecretStore.ServerSecretStore, {
         get: (name) =>
           Effect.sync(() => {
             keyReads.push(name);
-            return Option.some(new TextEncoder().encode("key"));
+            return Option.some(
+              new TextEncoder().encode(
+                options?.identity && name === "personal-network-enrollment-identity-v2"
+                  ? JSON.stringify({ id: "local", ...options.identity })
+                  : "key",
+              ),
+            );
           }),
         set: () => Effect.void,
         create: () => Effect.void,
@@ -101,6 +117,83 @@ const test = (
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("personal network management", () => {
+  it.effect(
+    "retires every web grant operation and rejects legacy application packets without vault access",
+    () =>
+      Effect.gen(function* () {
+        const identity = yield* Effect.promise(() => generateEnrollmentIdentity("local"));
+        mocked.start.mockReset();
+        mocked.prepare.mockReset();
+        mocked.prepare.mockReturnValue({});
+        let application: NetworkNodeOptions["onApplication"];
+        const callApplication = vi.fn();
+        mocked.start.mockImplementation(async (options: NetworkNodeOptions) => {
+          application = options.onApplication;
+          return { close: async () => {}, callApplication, getDirectory: () => [] };
+        });
+        yield* test(
+          ({ dir, keyReads }) =>
+            Effect.gen(function* () {
+              const service = yield* PersonalNetwork;
+              const fs = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const sentinel = path.join(dir, "personal-network", "web-grants.json");
+              yield* fs.writeFileString(sentinel, "inert sentinel");
+              const before = [...keyReads];
+              const session = AuthSessionId.make("owner");
+              for (const input of [
+                { type: "request", targetId: "peer" },
+                { type: "approve", request: "old", expectedEntryId: "peer" },
+                { type: "activate", requestId: "old", approval: "old" },
+                { type: "revoke", grantId: "old" },
+                { type: "list" },
+              ] as const) {
+                expect(yield* service.webAccess(session, input)).toMatchObject({
+                  ok: false,
+                  bundle: null,
+                  grants: [],
+                });
+              }
+              expect(
+                yield* service.webProjects(session, {
+                  grantId: "old",
+                  operation: { type: "list", cursor: 0 },
+                }),
+              ).toMatchObject({ ok: false, projects: [], nextCursor: null });
+              expect(keyReads).toEqual(before);
+              expect(yield* fs.readFileString(sentinel)).toBe("inert sentinel");
+              expect(callApplication).not.toHaveBeenCalled();
+              expect(application).toBeDefined();
+              const signal = yield* Effect.abortSignal;
+              yield* Effect.promise(() =>
+                expect(application!("peer", '{"legacy":"grant"}', signal)).rejects.toThrow(
+                  "Unsupported application request",
+                ),
+              );
+              expect(
+                JSON.parse(
+                  yield* Effect.promise(() =>
+                    application!("peer", "work-hub.environment-descriptor.v1", signal),
+                  ),
+                ),
+              ).toMatchObject({ environmentId: "local" });
+            }).pipe(Effect.scoped),
+          {
+            identity,
+            config: {
+              version: 2,
+              id: "local",
+              cert: identity.cert,
+              role: "gateway",
+              enabled: true,
+              peers: [],
+              pending: [],
+              completed: [],
+            },
+          },
+        );
+      }),
+  );
   it.effect("does not create or read secrets for an unprovisioned network", () =>
     Effect.gen(function* () {
       mocked.start.mockReset();

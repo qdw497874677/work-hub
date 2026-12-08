@@ -670,6 +670,11 @@ export const make = Effect.gen(function* () {
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
     const saved = (yield* SubscriptionRef.get(entries)).get(environmentId);
     if (
+      saved?.target._tag === "PersonalNetworkConnectionTarget" &&
+      route.target._tag === "BearerConnectionTarget"
+    )
+      return;
+    if (
       saved !== undefined &&
       findRouteToSameAddress(connectionRoutes(saved), route) === undefined
     ) {

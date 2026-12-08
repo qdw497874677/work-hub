@@ -24,7 +24,14 @@ import { Textarea } from "../ui/textarea";
 import { SettingsRow } from "./settingsLayout";
 import { PersonalNetworkEnrollment } from "./PersonalNetworkEnrollment";
 import { PersonalNetworkJoinRequests } from "./PersonalNetworkJoinRequests";
-import { isNumericLanHttpPage, PersonalNetworkHttpConsent } from "./PersonalNetworkHttpConsent";
+import { isNonLoopbackHttpPage, PersonalNetworkHttpConsent } from "./PersonalNetworkHttpConsent";
+import {
+  defaultListenerHost,
+  PersonalNetworkListener,
+  validGatewayAddress,
+  validListener,
+} from "./PersonalNetworkListener";
+import { PersonalNetworkTrustNotice } from "./PersonalNetworkTrustNotice";
 
 const network = createPersonalNetworkEnvironmentAtoms(connectionAtomRuntime);
 
@@ -70,8 +77,12 @@ export function PersonalNetworkMembers({
   })();
   const [hostInput, setHost] = useState<string | null>(null);
   const host = hostInput ?? defaultHost;
-  const [bindHost, setBindHost] = useState("127.0.0.1");
+  const [bindHostInput, setBindHost] = useState<string | null>(null);
+  const bindHost = bindHostInput ?? defaultListenerHost(baseUrl);
   const [port, setPort] = useState("43173");
+  const [repairOpen, setRepairOpen] = useState(false);
+  const [repairHost, setRepairHost] = useState("");
+  const [repairPort, setRepairPort] = useState("43173");
   const [capsule, setCapsule] = useState("");
   const [output, setOutput] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -87,7 +98,7 @@ export function PersonalNetworkMembers({
     !session.hasError &&
     session.data !== undefined &&
     session.data !== null &&
-    isNumericLanHttpPage(window.location.origin) &&
+    isNonLoopbackHttpPage(window.location.origin) &&
     isPersonalNetworkOwner({
       ownerEnvironmentId: environmentId,
       browserOrigin: window.location.origin,
@@ -107,12 +118,8 @@ export function PersonalNetworkMembers({
     previousJoiningState.current = joiningState;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Query callbacks are unstable; only the join transition should trigger refresh.
   }, [joiningState]);
-  const validPort = /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
   const advertisedHost = host.trim().replace(/^\[|\]$/g, "");
-  const validHost =
-    /^[a-zA-Z0-9.:-]+$/.test(advertisedHost) &&
-    advertisedHost !== "0.0.0.0" &&
-    advertisedHost !== "::";
+  const validHost = validGatewayAddress(advertisedHost);
 
   async function run(action: PersonalNetworkJoinAction) {
     setBusy(true);
@@ -148,6 +155,7 @@ export function PersonalNetworkMembers({
   }
 
   async function create() {
+    if (!validHost || (!status.configured && !validListener(bindHost, port))) return;
     if (!status.configured) {
       setBusy(true);
       setError(null);
@@ -156,7 +164,7 @@ export function PersonalNetworkMembers({
         input: {
           type: "init",
           role: "gateway",
-          listen: { host: bindHost.trim(), port: Number(port) },
+          listen: { host: bindHost.trim().replace(/^\[|\]$/g, ""), port: Number(port) },
         },
       });
       if (!AsyncResult.isSuccess(initialized) || !initialized.value.ok) {
@@ -180,6 +188,35 @@ export function PersonalNetworkMembers({
       identity.refresh();
     }
     await run({ type: "create", advertisedHost });
+  }
+
+  async function repairListener() {
+    if (!validListener(repairHost, repairPort) || !fullAccess || !canEnroll || busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    const result = await enroll({
+      environmentId,
+      input: {
+        type: "listen",
+        listen: { host: repairHost.trim().replace(/^\[|\]$/g, ""), port: Number(repairPort) },
+      },
+    });
+    if (!AsyncResult.isSuccess(result) || !result.value.ok) {
+      setError(
+        AsyncResult.isSuccess(result)
+          ? (result.value.message ?? gt`Could not update the listener.`)
+          : gt`Could not update the listener.`,
+      );
+    } else {
+      setRepairOpen(false);
+      setOutput(null);
+      setMessage(
+        gt`Listener updated. Existing machines may need to rejoin using a new invitation.`,
+      );
+      onChanged();
+    }
+    setBusy(false);
   }
 
   async function remove() {
@@ -402,27 +439,15 @@ export function PersonalNetworkMembers({
                 onChange={(event) => setHost(event.target.value)}
                 placeholder={gt`Reachable hostname or IP address`}
               />
+              <span className="block text-xs text-muted-foreground">{gt`Use a non-loopback address reachable by the other machine.`}</span>
             </label>
             {!status.configured ? (
-              <>
-                <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
-                  <label className="block space-y-1 text-sm">
-                    <span>{gt`Listen address`}</span>
-                    <Input value={bindHost} onChange={(event) => setBindHost(event.target.value)} />
-                  </label>
-                  <label className="block space-y-1 text-sm">
-                    <span>{gt`Listen port`}</span>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={65535}
-                      value={port}
-                      onChange={(event) => setPort(event.target.value)}
-                    />
-                  </label>
-                </div>
-                <p className="text-xs text-muted-foreground">{gt`A loopback listen address only accepts connections from this machine. Choose a reachable interface to connect another physical machine.`}</p>
-              </>
+              <PersonalNetworkListener
+                host={bindHost}
+                port={port}
+                onHostChange={setBindHost}
+                onPortChange={setPort}
+              />
             ) : null}
             {!output ? (
               <Button
@@ -431,7 +456,7 @@ export function PersonalNetworkMembers({
                   !allowed ||
                   busy ||
                   !validHost ||
-                  (!status.configured && (!bindHost.trim() || !validPort))
+                  (!status.configured && !validListener(bindHost, port))
                 }
                 onClick={() => void create()}
               >
@@ -472,6 +497,7 @@ export function PersonalNetworkMembers({
           description={gt`Paste the invitation from the gateway owner.`}
         >
           <div className="mt-3 space-y-3">
+            <PersonalNetworkTrustNotice />
             <Textarea
               aria-label={gt`Invitation`}
               rows={4}
@@ -543,6 +569,43 @@ export function PersonalNetworkMembers({
         />
       ) : null}
       <SettingsRow title={gt`Advanced`}>
+        {status.configured && status.role === "gateway" ? (
+          <div className="mt-2 space-y-3">
+            {!repairOpen ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!fullAccess || !canEnroll || busy}
+                onClick={() => setRepairOpen(true)}
+              >{gt`Change gateway listener`}</Button>
+            ) : (
+              <div className="space-y-3 rounded-md border p-3">
+                <p className="text-sm">{gt`Changing the listener clears active invitations. Existing machines may need to rejoin using a new invitation; their saved addresses will not change automatically.`}</p>
+                <PersonalNetworkListener
+                  host={repairHost}
+                  port={repairPort}
+                  onHostChange={setRepairHost}
+                  onPortChange={setRepairPort}
+                />
+                <div className="flex gap-2">
+                  <Button
+                    size="xs"
+                    disabled={
+                      !fullAccess || !canEnroll || busy || !validListener(repairHost, repairPort)
+                    }
+                    onClick={() => void repairListener()}
+                  >{gt`Save listener`}</Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setRepairOpen(false)}
+                  >{gt`Cancel`}</Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
         <details className="mt-2">
           <summary className="cursor-pointer text-sm text-muted-foreground">{gt`Manual enrollment`}</summary>
           <PersonalNetworkEnrollment

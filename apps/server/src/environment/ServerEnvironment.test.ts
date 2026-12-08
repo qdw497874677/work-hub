@@ -278,6 +278,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       expect(first.environmentId).toBe(second.environmentId);
       expect(first.orchestrationProtocolVersion).toBe(ORCHESTRATION_PROTOCOL_VERSION);
       expect(second.capabilities.repositoryIdentity).toBe(true);
+      expect(second.capabilities.personalNetworkWebProjects).toBeUndefined();
+      expect(second.capabilities.personalNetworkManagedWebAccess).toBeUndefined();
+      expect(second.capabilities.personalNetworkProjectFileRead).toBeUndefined();
       expect(second.capabilities.connectionProbe).toBe(true);
       expect(second.capabilities.attachmentUploads).toBe(true);
       expect(second.capabilities.fileAttachments).toEqual({ maxUploadBytes: 50 * 1024 * 1024 });

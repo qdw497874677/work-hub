@@ -19,6 +19,10 @@ execution model.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 
+## Personal network
+
+Personal network membership is independent of peer links and direct pairing. The gateway's roster establishes machine trust; the entry attests a particular live paired browser session, and the target creates and revokes its own restricted RPC session. Keep native conversation data on the target. Member discovery belongs in the connection registry under the original environment ID, not in a second sidebar or a persistent bearer profile. Removing membership must not delete an independently paired route. The entry mount is not an HTTP forwarding service: unsupported resource requests must not resolve against the entry machine's root.
+
 ## Peer links
 
 A [peer link](../../apps/server/src/peer/PeerLinks.ts) lets one environment's agents work in another

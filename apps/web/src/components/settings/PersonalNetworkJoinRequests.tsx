@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { useState } from "react";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { PersonalNetworkTrustNotice } from "./PersonalNetworkTrustNotice";
 
 type Pending = { memberId: string; memberPin: string; requestDigest: string; expiresAt: number };
 
@@ -42,6 +43,7 @@ function JoinRequest({
   const [confirmed, setConfirmed] = useState(false);
   return (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+      <PersonalNetworkTrustNotice />
       <div>
         <p className="text-sm font-medium">
           {gt`Request to join`} · <span className="font-mono">{request.memberId.slice(0, 12)}</span>

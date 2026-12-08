@@ -48,7 +48,6 @@ import {
   tlsForEnrollment,
 } from "./enrollmentStore.ts";
 import { startNetworkNode, type NetworkNodeOptions } from "./node.ts";
-import { accessOffline, projectsOffline, WebProjectBridge } from "./webBridge.ts";
 import { createJoinWorkflow } from "./joinWorkflow.ts";
 
 export class PersonalNetwork extends Context.Service<
@@ -182,7 +181,6 @@ const make = Effect.gen(function* () {
   )?.address;
   const consents = new Map<AuthSessionId, Deferred.Deferred<void>>();
   const connected = new Set<string>();
-  const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WebProjectBridge));
   let workflow: ReturnType<typeof createJoinWorkflow> | undefined;
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -246,14 +244,12 @@ const make = Effect.gen(function* () {
         else connected.delete(id);
       },
       roster.version === 2
-        ? (source, packet, signal) =>
+        ? (_source, packet, signal) =>
             packet === descriptorRequest && serverEnvironment
               ? run(serverEnvironment.getDescriptor.pipe(Effect.map((d) => JSON.stringify(d))), {
                   signal,
                 })
-              : bridge
-                ? run(bridge.receive(roster.id, source, packet), { signal })
-                : Promise.reject(new Error("Unsupported application request"))
+              : Promise.reject(new Error("Unsupported application request"))
         : undefined,
       changed,
       (key) =>
@@ -396,7 +392,7 @@ const make = Effect.gen(function* () {
           identity: yield* getIdentity,
           bundle: null,
         };
-      if (action.type === "remove") workflow?.reset();
+      if (action.type === "remove" || action.type === "listen") workflow?.reset();
       // Do not overwrite a pending, unpersisted disable with an older snapshot from disk.
       if (dirty)
         return {
@@ -502,23 +498,20 @@ const make = Effect.gen(function* () {
       catch: () => null,
     }).pipe(Effect.orElseSucceed(() => null));
 
-  const webAccess = Effect.fn("PersonalNetwork.webAccess")(function* (
-    session: AuthSessionId,
-    input: PersonalNetworkWebAccessInput,
-  ) {
-    if (!bridge || config?.version !== 2) return accessOffline();
-    return yield* bridge.access(config.id, !!node && config.enabled, session, input);
-  });
-  const webProjects = Effect.fn("PersonalNetwork.webProjects")(function* (
-    session: AuthSessionId,
-    input: PersonalNetworkWebProjectsInput,
-  ) {
-    const active = node;
-    if (!bridge || !config?.enabled || config.version !== 2 || !active) return projectsOffline();
-    return yield* bridge.execute(config.id, session, input, (target, packet) =>
-      active.callApplication(target, packet),
-    );
-  });
+  const webAccess = (_session: AuthSessionId, _input: PersonalNetworkWebAccessInput) =>
+    Effect.succeed({
+      ok: false,
+      error: "Personal network web grants are unavailable.",
+      bundle: null,
+      grants: [],
+    } satisfies PersonalNetworkWebAccessResult);
+  const webProjects = (_session: AuthSessionId, _input: PersonalNetworkWebProjectsInput) =>
+    Effect.succeed({
+      ok: false,
+      error: "Personal network web grants are unavailable.",
+      projects: [],
+      nextCursor: null,
+    } satisfies PersonalNetworkWebProjectsResult);
   return PersonalNetwork.of({
     getStatus: Effect.sync(snapshot),
     setEnabled: setEnabledGuarded,

@@ -111,8 +111,6 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as PersonalNetwork from "./personalNetwork/runtime.ts";
 import * as PersonalNetworkMemberRoutes from "./personalNetwork/memberRoutes.ts";
-import * as WebProjectBridge from "./personalNetwork/webBridge.ts";
-import * as PersonalNetworkResources from "./personalNetwork/proxyResources.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
@@ -755,14 +753,7 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  PersonalNetwork.layer.pipe(
-    Layer.provide(
-      WebProjectBridge.layer.pipe(
-        Layer.provide(PersonalNetworkResources.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
-        Layer.provide(RuntimeLayer.layerProjectService),
-      ),
-    ),
-  ),
+  PersonalNetwork.layer,
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,

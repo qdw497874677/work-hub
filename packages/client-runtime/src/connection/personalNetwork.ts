@@ -79,7 +79,8 @@ export function eligiblePersonalNetworkMembers(
   if (!allowed) return [];
   return snapshot.members.flatMap((member) =>
     (member.nativeRoute === true ||
-      (!member.connected && previous.some((entry) => entry.environmentId === member.id))) &&
+      !member.connected ||
+      previous.some((entry) => entry.environmentId === member.id)) &&
     isEnvironmentId(member.id)
       ? [
           {

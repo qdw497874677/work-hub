@@ -1,15 +1,17 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { isNumericLanHttpPage, PersonalNetworkHttpConsent } from "./PersonalNetworkHttpConsent";
+import { isNonLoopbackHttpPage, PersonalNetworkHttpConsent } from "./PersonalNetworkHttpConsent";
 
-it("only identifies numeric non-loopback HTTP pages", () => {
-  expect(isNumericLanHttpPage("http://192.168.1.12:3788")).toBe(true);
-  expect(isNumericLanHttpPage("http://[fd00::1]:3788")).toBe(true);
-  expect(isNumericLanHttpPage("http://localhost:3788")).toBe(false);
-  expect(isNumericLanHttpPage("http://127.0.0.1:3788")).toBe(false);
-  expect(isNumericLanHttpPage("http://[::1]:3788")).toBe(false);
-  expect(isNumericLanHttpPage("https://192.168.1.12:3788")).toBe(false);
+it("identifies non-loopback HTTP pages including DNS and mDNS", () => {
+  expect(isNonLoopbackHttpPage("http://192.168.1.12:3788")).toBe(true);
+  expect(isNonLoopbackHttpPage("http://[fd00::1]:3788")).toBe(true);
+  expect(isNonLoopbackHttpPage("http://machine.local:3788")).toBe(true);
+  expect(isNonLoopbackHttpPage("http://machine.example:3788")).toBe(true);
+  expect(isNonLoopbackHttpPage("http://localhost:3788")).toBe(false);
+  expect(isNonLoopbackHttpPage("http://127.0.0.1:3788")).toBe(false);
+  expect(isNonLoopbackHttpPage("http://[::1]:3788")).toBe(false);
+  expect(isNonLoopbackHttpPage("https://192.168.1.12:3788")).toBe(false);
 });
 
 it("requires an explicit opt-in for this browser and lets it turn LAN HTTP access off", async () => {

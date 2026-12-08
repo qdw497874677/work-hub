@@ -92,6 +92,7 @@ export const PersonalNetworkIdentity = Schema.Struct({
 export type PersonalNetworkIdentity = typeof PersonalNetworkIdentity.Type;
 
 export const PersonalNetworkEnrollmentAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("listen"), listen: Endpoint }),
   Schema.Struct({ type: Schema.Literal("init"), role: Role, listen: Schema.optionalKey(Endpoint) }),
   Schema.Struct({ type: Schema.Literal("invite"), memberId: Id, dialer: Role, endpoint: Endpoint }),
   Schema.Struct({ type: Schema.Literal("request"), bundle: Bundle, expectedPeerPin: Pin }),
@@ -142,12 +143,6 @@ export const PersonalNetworkProxyOperation = Schema.Union([
   Schema.Struct({ type: Schema.Literal("terminals.list"), projectId: ProxyProjectId }),
 ]);
 export type PersonalNetworkProxyOperation = typeof PersonalNetworkProxyOperation.Type;
-export function permitsPersonalNetworkProxyOperation(
-  policy: PersonalNetworkProxyPolicy,
-  operation: PersonalNetworkProxyOperation,
-) {
-  return policy.projectId === operation.projectId && policy.permissions.includes(operation.type);
-}
 
 export const PersonalNetworkWebAccessInput = Schema.Union([
   Schema.Struct({

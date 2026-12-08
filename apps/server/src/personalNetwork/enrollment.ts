@@ -93,6 +93,7 @@ export const EnrollmentRoster = Schema.Struct({
 });
 export type EnrollmentRoster = typeof EnrollmentRoster.Type;
 export const EnrollmentAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("listen"), listen: Endpoint }),
   Schema.Struct({ type: Schema.Literal("init"), role: Role, listen: Schema.optionalKey(Endpoint) }),
   Schema.Struct({
     type: Schema.Literal("invite"),
@@ -221,6 +222,13 @@ export function applyEnrollment(
   if (state.id !== local.id || state.cert !== local.cert) invalid("local identity mismatch");
   const pending = state.pending.filter((item) => item.expiresAt > now);
   const completed = state.completed.filter((item) => item.expiresAt > now);
+  if (action.type === "listen") {
+    if (state.role !== "gateway") invalid("only gateway can change listener");
+    validateEndpoint(action.listen);
+    if (state.listen?.host === action.listen.host && state.listen.port === action.listen.port)
+      return output(state, false);
+    return output({ ...state, listen: action.listen, pending: [], completed: [] }, true);
+  }
   if (action.type === "remove") {
     if (!state.peers.some((p) => p.id === action.peerId)) invalid("peer not found");
     return output(
