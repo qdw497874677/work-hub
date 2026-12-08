@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
+import type { PreviewAnnotationPayload } from "./ipc.ts";
 
 export const PREVIEW_URL_MAX_LENGTH = 2_048;
 export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
@@ -41,6 +42,21 @@ export type PreviewTabId = typeof PreviewTabId.Type;
 export const PREVIEW_VIEWPORT_MIN_DIMENSION = 240;
 export const PREVIEW_VIEWPORT_MAX_DIMENSION = 3840;
 export const PREVIEW_VIEWPORT_MAX_AREA = 3840 * 2160;
+
+export const PreviewStreamPickElementInput = Schema.Struct({
+  type: Schema.Literal("pickElement"),
+  requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  x: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: PREVIEW_VIEWPORT_MAX_DIMENSION })),
+  y: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: PREVIEW_VIEWPORT_MAX_DIMENSION })),
+  pageUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH)),
+  generation: NonNegativeInt,
+});
+export type PreviewStreamPickElementInput = typeof PreviewStreamPickElementInput.Type;
+
+export interface PreviewStreamPickElementResult {
+  readonly requestId: string;
+  readonly annotation: PreviewAnnotationPayload | null;
+}
 
 const PreviewViewportDimension = Schema.Int.check(
   Schema.isBetween({

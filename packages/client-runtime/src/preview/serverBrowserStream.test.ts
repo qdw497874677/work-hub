@@ -92,6 +92,39 @@ describe("preview stream control", () => {
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
     client.stop();
   });
+
+  it("negotiates picking and ignores unsolicited and stale replies", () => {
+    const onPickElement = vi.fn();
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+      onPickElement,
+    });
+    const socket = FakeSocket.current;
+    const pick = {
+      type: "pickElement" as const,
+      requestId: "r1",
+      x: 1,
+      y: 2,
+      pageUrl: "https://example.test/",
+      generation: 1,
+    };
+    socket.control({ ...agent, controller: "you" });
+    expect(client.send(pick)).toBe(false);
+    socket.control({ ...agent, controller: "you", canPickElement: true });
+    expect(client.send(pick)).toBe(true);
+    socket.message(JSON.stringify({ type: "pickElement", requestId: "other", annotation: null }));
+    expect(onPickElement).not.toHaveBeenCalled();
+    socket.message(JSON.stringify({ type: "pickElement", requestId: "r1", annotation: null }));
+    expect(onPickElement).toHaveBeenCalledExactlyOnceWith({ requestId: "r1", annotation: null });
+    expect(client.send(pick)).toBe(true);
+    socket.control({ ...agent, generation: 2 });
+    socket.message(JSON.stringify({ type: "pickElement", requestId: "r1", annotation: null }));
+    expect(onPickElement).toHaveBeenCalledOnce();
+    client.stop();
+  });
 });
 
 describe("preview stream downloads", () => {

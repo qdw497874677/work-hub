@@ -19,8 +19,9 @@ Configure defaults in **Settings → Browser**:
 
 ## Pick elements, annotate, and record
 
-- **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.
-- **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
+- **Streamed tabs in the web app**: Take control, then choose **Annotate preview** and click the element you want to discuss. The click selects the element without activating it. Add a comment and choose **Attach to chat** to review it before sending. Embedded frames are identified as frames; the picker does not inspect their contents.
+- **Capture what you see**: With control of a streamed tab, choose **Capture screenshot** or **Start recording**. Stop the recording to add it to the current conversation or download it. The recording captures the visible page, not your microphone or camera, and stops after 30 seconds. Review attachments in the composer before sending them.
+- **Desktop-native tabs**: You can also annotate regions. For desktop recordings, configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
 
 ## Agent browser access
 

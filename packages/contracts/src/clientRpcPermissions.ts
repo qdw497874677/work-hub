@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthStandardClientScopes,
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -16,6 +17,11 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
+import {
+  PersonalNetworkSetEnabledInput,
+  PersonalNetworkWebProjectsInput,
+  personalNetworkOperationScopes,
+} from "./personalNetwork.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -121,6 +127,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A guest link hands thread access to someone outside, like a pairing link.
   [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,
+  [WS_METHODS.personalNetworkSetEnabled]: AuthAccessWriteScope,
+  [WS_METHODS.personalNetworkEnroll]: AuthAccessWriteScope,
+  [WS_METHODS.personalNetworkWebAccess]: AuthAccessWriteScope,
+  [WS_METHODS.personalNetworkWebProjects]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
   // A link lets every agent here reach the other environment: Settings' bar.
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
@@ -138,11 +148,28 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodePersonalNetworkSetEnabled = Schema.decodeUnknownSync(PersonalNetworkSetEnabledInput);
+const decodePersonalNetworkWebProjects = Schema.decodeUnknownSync(PersonalNetworkWebProjectsInput);
 
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.personalNetworkEnroll || method === WS_METHODS.personalNetworkWebAccess)
+    return AuthStandardClientScopes;
+  if (method === WS_METHODS.personalNetworkWebProjects && input !== undefined) {
+    return personalNetworkOperationScopes(decodePersonalNetworkWebProjects(input).operation);
+  }
+  // Enabling can establish connections with the network's full standard privileges.
+  if (method === WS_METHODS.personalNetworkSetEnabled && input !== undefined) {
+    const { enabled } = decodePersonalNetworkSetEnabled(input);
+    return enabled
+      ? [
+          AuthAccessWriteScope,
+          ...AuthStandardClientScopes.filter((scope) => scope !== AuthAccessWriteScope),
+        ]
+      : [AuthAccessWriteScope];
+  }
   if (method === WS_METHODS.botsReadHome)
     return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
   if (method === WS_METHODS.botsSaveHome)

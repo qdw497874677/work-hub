@@ -6,6 +6,7 @@ import {
   ExternalLink,
   MousePointerClick,
   PictureInPicture2,
+  Video,
 } from "lucide-react";
 import {
   type FormEvent,
@@ -40,6 +41,7 @@ interface Props {
   onCapture?: ((record: boolean) => void) | undefined;
   captureDisabled?: boolean | undefined;
   recording?: boolean | undefined;
+  recordDisabled?: boolean | undefined;
   onPictureInPicture?: (() => void) | undefined;
   pictureInPicture?: boolean | undefined;
   pictureInPictureDisabled?: boolean | undefined;
@@ -70,6 +72,7 @@ export function PreviewChromeRow({
   onCapture,
   captureDisabled,
   recording,
+  recordDisabled,
   onPictureInPicture,
   pictureInPicture,
   pictureInPictureDisabled,
@@ -261,12 +264,29 @@ export function PreviewChromeRow({
                 disabled={captureDisabled}
               />
             }
-            label={recording ? gt`Stop recording` : gt`Screenshot · Shift-click to record`}
+            label={recording ? gt`Stop recording` : gt`Capture screenshot`}
           >
             <Camera className={cn(recording && "text-destructive")} />
             {recording ? (
               <span className="absolute right-0.5 top-0.5 size-1.5 motion-safe:animate-status-pulse rounded-full bg-destructive" />
             ) : null}
+          </SharedTooltipTrigger>
+        ) : null}
+        {onCapture && !recording ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                type="button"
+                disabled={captureDisabled || recordDisabled}
+                onClick={() => onCapture(true)}
+                aria-label={gt`Start recording`}
+              />
+            }
+            label={gt`Start recording`}
+          >
+            <Video />
           </SharedTooltipTrigger>
         ) : null}
         {onPictureInPicture ? (

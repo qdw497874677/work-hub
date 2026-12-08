@@ -363,6 +363,10 @@
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
     },
+    "./state/personalNetwork": {
+      "types": "./src/state/personalNetwork.ts",
+      "default": "./src/state/personalNetwork.ts"
+    },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"

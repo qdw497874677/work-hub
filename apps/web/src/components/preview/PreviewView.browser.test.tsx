@@ -7,7 +7,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
   ThreadId,
 } from "@t3tools/contracts";
-import { type ComponentProps } from "react";
+import { type ComponentProps, useEffect, useImperativeHandle, useRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -44,6 +44,8 @@ const mocks = vi.hoisted(() => ({
   captureScreenshot: vi.fn(),
   stopBrowserRecording: vi.fn(),
   readArtifact: vi.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
+  streamScreenshot: vi.fn(),
+  streamRecording: vi.fn(),
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -189,12 +191,44 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => ({
 }));
 
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
+vi.mock(import("~/browser/streamCapture"), () => ({
+  captureStreamScreenshot: mocks.streamScreenshot,
+  startStreamRecording: mocks.streamRecording,
+  canRecordStreamCanvas: () => true,
+}));
 // The real surface opens a preview stream to the server; only its box matters here.
 vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   ...(await original()),
-  ServerBrowserSurface: ((props: { className?: string }) => (
-    <div data-testid="server-browser-surface" className={props.className} />
-  )) as never,
+  ServerBrowserSurface: ((
+    props: ComponentProps<typeof import("~/browser/ServerBrowserSurface").ServerBrowserSurface>,
+  ) => {
+    const canvas = useRef<HTMLCanvasElement>(null);
+    useImperativeHandle(
+      props.ref,
+      () => ({
+        canvas: () => canvas.current,
+        navigate: () => {},
+        history: () => {},
+        reload: () => {},
+        stopLoading: () => {},
+        viewport: () => {},
+      }),
+      [],
+    );
+    useEffect(() => {
+      if (!props.visible) return;
+      props.onControl?.({
+        canOperate: true,
+        controller: "you",
+        generation: 1,
+        dialog: null,
+        canPickElement: true,
+      });
+      props.onFirstFrame?.();
+      return () => props.onControl?.(null);
+    }, [props.visible]);
+    return <canvas ref={canvas} data-testid="server-browser-surface" className={props.className} />;
+  }) as never,
 }));
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -242,6 +276,8 @@ function setup() {
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
+  mocks.streamScreenshot.mockReset();
+  mocks.streamRecording.mockReset();
   useComposerDraftStore.setState({
     addPreviewAnnotation: mocks.addPreviewAnnotation,
     addImage: mocks.addImage,
@@ -302,5 +338,66 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("does not stage a screenshot after the preview is hidden and cancels an active recording", async () => {
+    setup();
+    mocks.streamedServerTab = true;
+    let resolveScreenshot!: (file: File) => void;
+    mocks.streamScreenshot.mockReturnValue(
+      new Promise<File>((resolve) => {
+        resolveScreenshot = resolve;
+      }),
+    );
+    const cancel = vi.fn();
+    mocks.streamRecording.mockReturnValue({ cancel, stop: vi.fn(), result: new Promise(() => {}) });
+    const attachFilesToThread = vi.fn(async () => true);
+    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    const handle = { attachFilesToThread, attachmentLimitFor } as unknown as ChatComposerHandle;
+    const renderView = (visible: boolean) => (
+      <ComposerHandleContext value={{ current: handle }}>
+        <ToastProvider timeout={0}>
+          <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible={visible} />
+        </ToastProvider>
+      </ComposerHandleContext>
+    );
+    await using screen = await render(renderView(true));
+    await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
+    expect(mocks.streamScreenshot).toHaveBeenCalledOnce();
+    await userEvent.click(page.getByRole("button", { name: "Start recording" }));
+    expect(mocks.streamRecording).toHaveBeenCalledOnce();
+    await screen.rerender(renderView(false));
+    expect(cancel).toHaveBeenCalledOnce();
+    resolveScreenshot(new File(["image"], "screenshot.png", { type: "image/png" }));
+    await Promise.resolve();
+    expect(attachFilesToThread).not.toHaveBeenCalled();
+  });
+
+  it("stages a streamed capture only into its originating composer target", async () => {
+    setup();
+    mocks.streamedServerTab = true;
+    let resolveScreenshot!: (file: File) => void;
+    mocks.streamScreenshot.mockReturnValue(
+      new Promise<File>((resolve) => {
+        resolveScreenshot = resolve;
+      }),
+    );
+    let target = "thread-1";
+    const attachFilesToThread = vi.fn(async () => true);
+    const handle = {
+      attachFilesToThread,
+      attachmentLimitFor: () => ({ maxBytes: 1024 }),
+      getAttachmentTargetKey: () => target,
+    } as unknown as ChatComposerHandle;
+    await using _screen = await render(
+      <ComposerHandleContext value={{ current: handle }}>
+        <ToastProvider timeout={0}>{view()}</ToastProvider>
+      </ComposerHandleContext>,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
+    target = "other-thread";
+    resolveScreenshot(new File(["image"], "screenshot.png", { type: "image/png" }));
+    await expect.element(page.getByRole("button", { name: "Download" })).toBeVisible();
+    expect(attachFilesToThread).not.toHaveBeenCalled();
   });
 });

@@ -275,6 +275,12 @@ export class TerminalManager extends Context.Service<
 
     readonly listMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
+    /** Metadata only for the supplied authorized threads; never opens a session. */
+    readonly listThreadMetadata: (input: {
+      readonly threadIds: ReadonlyArray<string>;
+      readonly limit: number;
+    }) => Effect.Effect<ReadonlyArray<{ readonly id: string; readonly label: string }>>;
+
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
     ) => Effect.Effect<() => void>;
@@ -3867,6 +3873,25 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     ),
   );
 
+  const listThreadMetadata = Effect.fn("terminal.listThreadMetadata")(function* (input: {
+    readonly threadIds: ReadonlyArray<string>;
+    readonly limit: number;
+  }) {
+    const threadIds = new Set(input.threadIds);
+    return yield* readManagerState.pipe(
+      Effect.map((state) => {
+        const entries: Array<{ id: string; label: string }> = [];
+        for (const session of state.sessions.values()) {
+          if (entries.length >= Math.max(0, Math.min(input.limit, 9))) break;
+          if (threadIds.has(session.threadId)) {
+            entries.push({ id: session.terminalId, label: getTerminalLabel(session.terminalId) });
+          }
+        }
+        return entries;
+      }),
+    );
+  });
+
   const subscribe: TerminalManager["Service"]["subscribe"] = (listener, registerCleanup) =>
     Effect.sync(() => {
       terminalEventListeners.add(listener);
@@ -4593,6 +4618,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     hasActiveSubprocess,
     subscribe,
     listMetadata,
+    listThreadMetadata,
     subscribeMetadata,
   });
 });
