@@ -1,10 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
+import * as NodeModule from "node:module";
 import {
   permitsPersonalNetworkProxyOperation,
   type PersonalNetworkProxyPolicy,
 } from "@t3tools/contracts";
-import { z } from "zod";
+import type { ZodType, output as ZodOutput } from "zod";
+
+// The standalone CLI ships zod on disk alongside the executable.
+const requireZod = NodeModule.createRequire(import.meta.url);
+const { z } = requireZod("zod") as typeof import("zod");
 
 export type WebProjectOperation =
   | { type: "list"; cursor: number }
@@ -217,7 +222,7 @@ function encode(body: object, privateKey: string): string {
   if (token.length > MAX_TOKEN) throw new Error("Envelope too large");
   return token;
 }
-function parse<S extends z.ZodType>(token: string, schema: S): { body: z.output<S>; sig: string } {
+function parse<S extends ZodType>(token: string, schema: S): { body: ZodOutput<S>; sig: string } {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(decode(token));
   const parsed = envelope.parse(JSON.parse(text));
   if (canonical(parsed) !== text) throw new Error("Noncanonical envelope");
