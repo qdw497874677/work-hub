@@ -1,0 +1,352 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, it } from "@effect/vitest";
+import { expect, vi } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import { EnvironmentId } from "@t3tools/contracts";
+
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import type { NetworkNodeOptions } from "./node.ts";
+
+const mocked = vi.hoisted(() => ({ start: vi.fn(), prepare: vi.fn(), failWrite: false }));
+vi.mock("./node.ts", () => ({ startNetworkNode: mocked.start }));
+vi.mock("@t3tools/shared/atomicWrite", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@t3tools/shared/atomicWrite")>();
+  const Effect = await import("effect/Effect");
+  return {
+    ...actual,
+    writeFileStringAtomically: (input: Parameters<typeof actual.writeFileStringAtomically>[0]) =>
+      mocked.failWrite
+        ? Effect.fail({ _tag: "TestWriteError" as const })
+        : actual.writeFileStringAtomically(input),
+  };
+});
+vi.mock("./config.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./config.ts")>()),
+  prepareNetworkNode: mocked.prepare,
+}));
+import { PersonalNetwork, layer } from "./runtime.ts";
+
+const roster = {
+  version: 1,
+  enabled: false,
+  role: "gateway",
+  listen: { host: "127.0.0.1", port: 2345 },
+  peers: [
+    { id: "peer", role: "member", pin: "a".repeat(43), dial: { host: "localhost", port: 2346 } },
+  ],
+};
+
+const test = (
+  run: (input: {
+    dir: string;
+    configPath: string;
+    keyReads: string[];
+  }) => Effect.Effect<
+    void,
+    PlatformError.PlatformError,
+    PersonalNetwork | FileSystem.FileSystem | Path.Path
+  >,
+  options?: { config?: unknown; policy?: boolean },
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "personal-network-test-" });
+    const configPath = path.join(dir, "personal-network", "config.json");
+    if (options?.config !== undefined) {
+      yield* fs.makeDirectory(path.dirname(configPath));
+      yield* fs.writeFileString(configPath, JSON.stringify(options.config));
+      yield* fs.writeFileString(path.join(path.dirname(configPath), "ca.pem"), "ca");
+      yield* fs.writeFileString(path.join(path.dirname(configPath), "node.pem"), "cert");
+    }
+    const keyReads: string[] = [];
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(ServerConfig.ServerConfig, {
+        stateDir: dir,
+      } as ServerConfig.ServerConfig["Service"]),
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
+      }),
+      Layer.succeed(ServerSecretStore.ServerSecretStore, {
+        get: (name) =>
+          Effect.sync(() => {
+            keyReads.push(name);
+            return Option.some(new TextEncoder().encode("key"));
+          }),
+        set: () => Effect.void,
+        create: () => Effect.void,
+        remove: () => Effect.void,
+        getOrCreateRandom: () => Effect.succeed(new Uint8Array()),
+      }),
+      Layer.succeed(ManagedPolicy.ManagedPolicy, {
+        document: options?.policy
+          ? { organization: "test", limits: { clients: ["desktop"] } }
+          : undefined,
+      } as ManagedPolicy.ManagedPolicy["Service"]),
+      NodeServices.layer,
+    );
+    yield* run({ dir, configPath, keyReads }).pipe(
+      Effect.provide(layer.pipe(Layer.provideMerge(dependencies))),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+describe("personal network management", () => {
+  it.effect("does not create or read secrets for an unprovisioned network", () =>
+    Effect.gen(function* () {
+      mocked.start.mockReset();
+      yield* test(({ dir, keyReads }) =>
+        Effect.gen(function* () {
+          const service = yield* PersonalNetwork;
+          expect(yield* service.getStatus).toMatchObject({
+            configured: false,
+            enabled: false,
+            running: false,
+            problem: "not-configured",
+          });
+          expect(yield* service.setEnabled(true)).toMatchObject({
+            enabled: false,
+            running: false,
+            problem: "not-configured",
+          });
+          expect(keyReads).toEqual([]);
+          expect(
+            yield* (yield* FileSystem.FileSystem).exists(
+              (yield* Path.Path).join(dir, "personal-network"),
+            ),
+          ).toBe(false);
+          expect(mocked.start).not.toHaveBeenCalled();
+        }),
+      );
+    }),
+  );
+
+  it.effect("persists the complete roster and serializes enable behind shutdown", () =>
+    Effect.gen(function* () {
+      mocked.start.mockReset();
+      mocked.prepare.mockReset();
+      mocked.prepare.mockReturnValue({});
+      let release = () => {};
+      let closing = () => {};
+      const closingStarted = new Promise<void>((resolve) => {
+        closing = resolve;
+      });
+      const closed = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let observer: NetworkNodeOptions["onPeerState"];
+      mocked.start.mockImplementation(async (options: NetworkNodeOptions) => {
+        observer = options.onPeerState;
+        return {
+          port: 1,
+          status: vi.fn(),
+          close: () => {
+            closing();
+            return closed;
+          },
+        };
+      });
+      yield* test(
+        ({ configPath, keyReads }) =>
+          Effect.gen(function* () {
+            const service = yield* PersonalNetwork;
+            const fs = yield* FileSystem.FileSystem;
+            expect(keyReads).toEqual([]);
+            expect(yield* service.setEnabled(true)).toMatchObject({
+              configured: true,
+              enabled: true,
+              running: true,
+              environmentId: "local",
+              peerIds: ["peer"],
+              problem: null,
+            });
+            observer?.("peer", "connected");
+            expect(yield* service.getStatus).toMatchObject({ connectedPeerIds: ["peer"] });
+            const stop = yield* Effect.forkChild(service.setEnabled(false));
+            yield* Effect.promise(() => closingStarted);
+            expect(yield* service.getStatus).toMatchObject({ enabled: false, running: true });
+            expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual({
+              ...roster,
+              enabled: true,
+            });
+            const restart = yield* Effect.forkChild(service.setEnabled(true));
+            release();
+            const result = yield* Fiber.join(stop);
+            expect(result).toMatchObject({
+              enabled: false,
+              running: false,
+              connectedPeerIds: [],
+              problem: null,
+            });
+            expect(yield* Fiber.join(restart)).toMatchObject({ enabled: true, running: true });
+            expect(mocked.start).toHaveBeenCalledTimes(2);
+            expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual({
+              ...roster,
+              enabled: true,
+            });
+            expect(JSON.stringify(result)).not.toContain("a".repeat(43));
+            expect(JSON.stringify(result)).not.toContain("localhost");
+          }),
+        { config: roster },
+      );
+    }),
+  );
+
+  it.effect("closes on failed persistence and retries the off write", () =>
+    Effect.gen(function* () {
+      mocked.start.mockReset();
+      mocked.prepare.mockReset();
+      mocked.prepare.mockReturnValue({});
+      const close = vi.fn(async () => {});
+      mocked.start.mockResolvedValue({ port: 1, status: vi.fn(), close });
+      try {
+        yield* test(
+          ({ configPath }) =>
+            Effect.gen(function* () {
+              const service = yield* PersonalNetwork;
+              const fs = yield* FileSystem.FileSystem;
+              mocked.failWrite = true;
+              expect(yield* service.setEnabled(false)).toMatchObject({
+                enabled: false,
+                running: false,
+                problem: "persist-failed",
+              });
+              expect(close).toHaveBeenCalledOnce();
+              expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual({
+                ...roster,
+                enabled: true,
+              });
+              mocked.failWrite = false;
+              expect(yield* service.setEnabled(false)).toMatchObject({
+                enabled: false,
+                running: false,
+                problem: null,
+              });
+              expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual(roster);
+            }),
+          { config: { ...roster, enabled: true } },
+        );
+      } finally {
+        mocked.failWrite = false;
+      }
+    }),
+  );
+
+  it.effect("starts a persisted enabled roster and closes it when the layer scope ends", () =>
+    Effect.gen(function* () {
+      mocked.start.mockReset();
+      mocked.prepare.mockReset();
+      mocked.prepare.mockReturnValue({});
+      const close = vi.fn(async () => {});
+      mocked.start.mockResolvedValue({ port: 1, status: vi.fn(), close });
+      yield* test(
+        () =>
+          Effect.gen(function* () {
+            const service = yield* PersonalNetwork;
+            expect(yield* service.getStatus).toMatchObject({
+              configured: true,
+              enabled: true,
+              running: true,
+            });
+          }),
+        { config: { ...roster, enabled: true } },
+      );
+      expect(close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("reports invalid configuration without trying to overwrite it", () =>
+    Effect.gen(function* () {
+      mocked.start.mockReset();
+      yield* test(
+        ({ configPath, keyReads }) =>
+          Effect.gen(function* () {
+            const service = yield* PersonalNetwork;
+            expect(yield* service.setEnabled(true)).toMatchObject({
+              configured: false,
+              enabled: false,
+              running: false,
+              problem: "invalid-config",
+            });
+            expect(
+              JSON.parse(yield* (yield* FileSystem.FileSystem).readFileString(configPath)),
+            ).toEqual({ version: 1, enabled: true });
+            expect(keyReads).toEqual([]);
+            expect(mocked.start).not.toHaveBeenCalled();
+          }),
+        { config: { version: 1, enabled: true } },
+      );
+    }),
+  );
+
+  it.effect(
+    "fails closed under policy and reports startup failure without losing desired state",
+    () =>
+      Effect.gen(function* () {
+        mocked.start.mockReset();
+        mocked.prepare.mockReset();
+        mocked.prepare.mockReturnValue({});
+        yield* test(
+          ({ keyReads }) =>
+            Effect.gen(function* () {
+              const service = yield* PersonalNetwork;
+              expect(yield* service.setEnabled(true)).toMatchObject({
+                enabled: false,
+                running: false,
+                problem: "policy",
+              });
+              expect(keyReads).toEqual([]);
+            }),
+          { config: roster, policy: true },
+        );
+        mocked.start.mockRejectedValue(new Error("secret error"));
+        yield* test(
+          () =>
+            Effect.gen(function* () {
+              const service = yield* PersonalNetwork;
+              expect(yield* service.setEnabled(true)).toMatchObject({
+                enabled: true,
+                running: false,
+                problem: "startup-failed",
+              });
+              mocked.start.mockResolvedValue({ port: 1, status: vi.fn(), close: async () => {} });
+              expect(yield* service.setEnabled(true)).toMatchObject({
+                enabled: true,
+                running: true,
+                problem: null,
+              });
+            }),
+          { config: roster },
+        );
+        mocked.start.mockReset();
+        yield* test(
+          ({ keyReads }) =>
+            Effect.gen(function* () {
+              const service = yield* PersonalNetwork;
+              expect(yield* service.getStatus).toMatchObject({
+                enabled: true,
+                running: false,
+                problem: "policy",
+              });
+              expect(keyReads).toEqual([]);
+              expect(mocked.start).not.toHaveBeenCalled();
+              expect(yield* service.setEnabled(false)).toMatchObject({
+                enabled: false,
+                running: false,
+                problem: null,
+              });
+            }),
+          { config: { ...roster, enabled: true }, policy: true },
+        );
+      }),
+  );
+});

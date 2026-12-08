@@ -116,6 +116,14 @@ import { useComposerHandleContext } from "~/composerHandleContext";
 import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { Button } from "~/components/ui/button";
+import { Textarea } from "~/components/ui/textarea";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  canRecordStreamCanvas,
+  captureStreamScreenshot,
+  startStreamRecording,
+} from "~/browser/streamCapture";
 
 type SavedCaptureArtifact = Pick<
   DesktopPreviewScreenshotArtifact | DesktopPreviewRecordingArtifact,
@@ -199,9 +207,8 @@ export function PreviewView({
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
   const [pickActive, setPickActive] = useState(false);
-  const canSendAnnotation =
-    useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
-    Boolean(onSendAnnotation);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const canSendAnnotation = canOperate && Boolean(onSendAnnotation);
   const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const pickActiveRef = useRef<{ cancelled: boolean } | null>(null);
   const [annotationVoice, setAnnotationVoice] =
@@ -257,6 +264,43 @@ export function PreviewView({
     );
   }, [serverToolbarShown]);
   const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
+  const [serverCanPick, setServerCanPick] = useState(false);
+  const [serverHasFrame, setServerHasFrame] = useState(false);
+  const [serverCanRecord, setServerCanRecord] = useState(false);
+  const serverGenerationRef = useRef<number | null>(null);
+  const [serverRecording, setServerRecording] = useState(false);
+  const [serverAnnotation, setServerAnnotation] = useState<PreviewAnnotationPayload | null>(null);
+  const [serverComment, setServerComment] = useState("");
+  const serverPickTargetRef = useRef<string | null>(null);
+  const serverCaptureRef = useRef<{
+    version: number;
+    recording: ReturnType<typeof startStreamRecording> | null;
+  }>({ version: 0, recording: null });
+  const invalidateServerCapture = useStableCallback(() => {
+    serverCaptureRef.current.version++;
+    serverCaptureRef.current.recording?.cancel();
+    serverCaptureRef.current.recording = null;
+    setServerRecording(false);
+  });
+  const [serverIdentity, setServerIdentity] = useState({ runtimeTabId, visible });
+  if (serverIdentity.runtimeTabId !== runtimeTabId || serverIdentity.visible !== visible) {
+    setServerIdentity({ runtimeTabId, visible });
+    setServerHasFrame(false);
+    setServerCanRecord(false);
+    setServerCanPick(false);
+    setServerAnnotation(null);
+    setPickActive(false);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture belongs to the visible stream and must not survive its replacement
+  useEffect(() => {
+    if (!runtimeTabId || !visible) return;
+    return () => invalidateServerCapture();
+  }, [runtimeTabId, visible, invalidateServerCapture]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- permission loss cancels capture of the controlled stream
+  useEffect(() => {
+    if (!canOperate) return;
+    return () => invalidateServerCapture();
+  }, [canOperate, invalidateServerCapture]);
   const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
@@ -265,6 +309,15 @@ export function PreviewView({
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
+  const [annotationPage, setAnnotationPage] = useState({
+    url,
+    loading: navStatus._tag === "Loading",
+  });
+  if (annotationPage.url !== url || annotationPage.loading !== (navStatus._tag === "Loading")) {
+    setAnnotationPage({ url, loading: navStatus._tag === "Loading" });
+    setServerAnnotation(null);
+    if (isServerTab) setPickActive(false);
+  }
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;
@@ -287,6 +340,8 @@ export function PreviewView({
   const navigateToResolvedUrl = async (resolvedUrl: string) => {
     if (isServerTab && serverSurfaceRef.current) {
       if (serverInputDisabled) return null;
+      setPickActive(false);
+      setServerAnnotation(null);
       serverSurfaceRef.current.navigate(resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
       return activeProfileId;
@@ -355,6 +410,10 @@ export function PreviewView({
   };
 
   const handleRefresh = () => {
+    if (isServerTab) {
+      setPickActive(false);
+      setServerAnnotation(null);
+    }
     if (isServerTab) serverSurfaceRef.current?.reload();
     else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
   };
@@ -455,11 +514,19 @@ export function PreviewView({
   };
 
   const handleBack = () => {
+    if (isServerTab) {
+      setPickActive(false);
+      setServerAnnotation(null);
+    }
     if (isServerTab) serverSurfaceRef.current?.history(-1);
     else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
   };
 
   const handleForward = () => {
+    if (isServerTab) {
+      setPickActive(false);
+      setServerAnnotation(null);
+    }
     if (isServerTab) serverSurfaceRef.current?.history(1);
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };
@@ -711,6 +778,98 @@ export function PreviewView({
   };
 
   const handleCapture = (record: boolean) => {
+    if (isServerTab) {
+      const canvas = serverSurfaceRef.current?.canvas();
+      if (!canvas || serverInputDisabled || !serverHasFrame || !visible || !canOperate) return;
+      const state = serverCaptureRef.current;
+      if (state.recording) {
+        void state.recording.stop();
+        return;
+      }
+      const version = state.version;
+      const captureTargetKey = composerRef?.current?.getAttachmentTargetKey?.() ?? null;
+      const limit = composerRef?.current?.attachmentLimitFor(
+        threadRef,
+        record
+          ? { name: "recording.webm", type: "video/webm" }
+          : { name: "screenshot.png", type: "image/png" },
+      );
+      const maxBytes = limit && "maxBytes" in limit ? limit.maxBytes : 20 * 1024 * 1024;
+      const reportFailure = (error: unknown) => {
+        if (state.version !== version) return;
+        toastManager.add({
+          type: "error",
+          title: record ? gt`Unable to stop recording` : gt`Unable to capture screenshot`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        });
+      };
+      const deliver = async (file: File) => {
+        if (state.version !== version) return;
+        const currentLimit = composerRef?.current?.attachmentLimitFor(threadRef, file);
+        let staged = false;
+        if (
+          captureTargetKey !== null &&
+          composerRef?.current?.getAttachmentTargetKey?.() === captureTargetKey &&
+          currentLimit &&
+          "maxBytes" in currentLimit &&
+          file.size <= currentLimit.maxBytes
+        ) {
+          const staging = composerRef?.current?.attachFilesToThread(threadRef, [file]);
+          if (staging && (await staging)) {
+            staged = true;
+            if (!record || state.version !== version) return;
+          }
+        }
+        if (state.version !== version) return;
+        const id = toastManager.add({
+          type: "info",
+          title: gt`Capture ready to download`,
+          description: staged
+            ? gt`The recording was added to the chat.`
+            : currentLimit && "error" in currentLimit
+              ? currentLimit.error
+              : gt`The chat isn't ready to accept input right now.`,
+          actionProps: {
+            children: gt`Download`,
+            onClick: () => {
+              const objectUrl = URL.createObjectURL(file);
+              const anchor = document.createElement("a");
+              anchor.href = objectUrl;
+              anchor.download = file.name;
+              anchor.click();
+              setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+              toastManager.close(id);
+            },
+          },
+        });
+      };
+      if (record) {
+        try {
+          const recording = startStreamRecording(canvas, maxBytes);
+          state.recording = recording;
+          setServerRecording(true);
+          void recording.result.then(
+            (file) => {
+              if (state.recording !== recording) return;
+              state.recording = null;
+              setServerRecording(false);
+              void deliver(file);
+            },
+            (error) => {
+              if (state.recording !== recording) return;
+              state.recording = null;
+              setServerRecording(false);
+              reportFailure(error);
+            },
+          );
+        } catch (error) {
+          reportFailure(error);
+        }
+      } else {
+        void captureStreamScreenshot(canvas, maxBytes).then(deliver, reportFailure);
+      }
+      return;
+    }
     if (!previewBridge || !runtimeTabId || !tabId) return;
     const bridge = previewBridge;
     const captureThreadRef = threadRef;
@@ -754,6 +913,14 @@ export function PreviewView({
   };
 
   const handlePickElement = () => {
+    if (isServerTab) {
+      if (!serverCanPick || serverInputDisabled || !serverHasFrame || !canOperate) return;
+      setServerAnnotation(null);
+      setServerComment("");
+      serverPickTargetRef.current = composerRef?.current?.getAttachmentTargetKey?.() ?? null;
+      setPickActive(!pickActive);
+      return;
+    }
     if (!previewBridge || !runtimeTabId) return;
     if (pickActiveRef.current) {
       pickActiveRef.current.cancelled = true;
@@ -985,18 +1152,31 @@ export function PreviewView({
         onStopLoading={handleStopLoading}
         onSubmit={(next) => void handleSubmitUrl(next)}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
-        onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
-        captureDisabled={!desktopOverlay || isUnreachable}
-        recording={recordingRuntimeTabId !== null}
+        onCapture={
+          tabId && (isServerTab ? canOperate : Boolean(previewBridge)) ? handleCapture : undefined
+        }
+        captureDisabled={
+          isServerTab
+            ? serverInputDisabled || !serverHasFrame || !visible || isUnreachable
+            : !desktopOverlay || isUnreachable
+        }
+        recordDisabled={isServerTab && !serverCanRecord}
+        recording={isServerTab ? serverRecording : recordingRuntimeTabId !== null}
         onPictureInPicture={
           tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
         }
         pictureInPictureDisabled={
           isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
-        onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
+        onPickElement={
+          tabId && (isServerTab ? serverCanPick && canOperate : Boolean(previewBridge))
+            ? handlePickElement
+            : undefined
+        }
         pickActive={pickActive}
-        pickDisabled={!tabId || isUnreachable}
+        pickDisabled={
+          !tabId || isUnreachable || (isServerTab && (serverInputDisabled || !serverHasFrame))
+        }
         pickDisabledReason={
           isUnreachable
             ? gt`Page didn't load. Pick is unavailable until the page renders`
@@ -1082,11 +1262,37 @@ export function PreviewView({
                     : null
                 }
                 visible={visible}
-                onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
+                onFirstFrame={() => {
+                  setServerStreamSettledTabId(runtimeTabId);
+                  setServerHasFrame(true);
+                  const canvas = serverSurfaceRef.current?.canvas();
+                  setServerCanRecord(Boolean(canvas && canRecordStreamCanvas(canvas)));
+                }}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
-                }
+                onControl={(control) => {
+                  const controlled = control?.controller === "you";
+                  if (
+                    serverGenerationRef.current !== null &&
+                    serverGenerationRef.current !== control?.generation
+                  )
+                    invalidateServerCapture();
+                  serverGenerationRef.current = control?.generation ?? null;
+                  setServerControlledTabId(controlled ? runtimeTabId : null);
+                  setServerCanPick(Boolean(controlled && control?.canPickElement));
+                  if (!controlled) {
+                    invalidateServerCapture();
+                    setPickActive(false);
+                    setServerAnnotation(null);
+                  }
+                  if (!control) setServerHasFrame(false);
+                }}
+                pickActive={pickActive}
+                pageUrl={url}
+                pageLoading={loading}
+                onPickElement={(annotation) => {
+                  setPickActive(false);
+                  setServerAnnotation(annotation);
+                }}
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"
@@ -1148,6 +1354,71 @@ export function PreviewView({
           </div>
         ) : null}
       </div>
+      {isServerTab && canOperate && serverAnnotation ? (
+        <div
+          role="dialog"
+          aria-label={gt`Annotate preview`}
+          className="flex flex-col gap-2 border-t border-border bg-background p-3"
+        >
+          <p className="text-xs text-muted-foreground">
+            <T>Add a comment about the selected element.</T>
+          </p>
+          <Textarea
+            autoFocus
+            rows={2}
+            aria-label={gt`Comment`}
+            value={serverComment}
+            onChange={(event) => setServerComment(event.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setServerAnnotation(null)}>
+              <T>Cancel</T>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope))
+                  return;
+                addPreviewAnnotation(threadRef, { ...serverAnnotation, comment: serverComment });
+                setServerAnnotation(null);
+              }}
+            >
+              <T>Attach to chat</T>
+            </Button>
+            {canSendAnnotation ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (
+                    !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
+                    serverPickTargetRef.current === null ||
+                    composerRef?.current?.getAttachmentTargetKey?.() !==
+                      serverPickTargetRef.current ||
+                    !composerRef?.current?.attachmentLimitFor(threadRef, {
+                      name: "screenshot.png",
+                      type: "image/png",
+                    })
+                  ) {
+                    toastManager.add({
+                      type: "error",
+                      title: gt`Unable to add to chat`,
+                      description: gt`Open the chat this capture came from and try again.`,
+                    });
+                    return;
+                  }
+                  const annotation = { ...serverAnnotation, comment: serverComment };
+                  addPreviewAnnotation(threadRef, annotation);
+                  onSendAnnotation?.(annotation, null);
+                  setServerAnnotation(null);
+                }}
+              >
+                <T>Send</T>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

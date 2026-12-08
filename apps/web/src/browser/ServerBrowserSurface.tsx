@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type {
   EnvironmentId,
+  PreviewAnnotationPayload,
   PreviewStreamHostSetup,
   PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -44,7 +45,7 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 
@@ -162,6 +163,10 @@ export function ServerBrowserSurface(props: {
   readonly onPopup?: (tabId: string) => void;
   readonly className?: string;
   readonly pdfUrl?: string | null;
+  readonly pickActive?: boolean;
+  readonly pageUrl?: string;
+  readonly pageLoading?: boolean;
+  readonly onPickElement?: (annotation: PreviewAnnotationPayload | null) => void;
   readonly ref?: Ref<ServerBrowserHandle>;
 }) {
   const {
@@ -178,6 +183,10 @@ export function ServerBrowserSurface(props: {
     onPopup,
     className,
     pdfUrl = null,
+    pickActive = false,
+    pageUrl = "",
+    pageLoading = false,
+    onPickElement,
     ref,
   } = props;
   const gt = useGT();
@@ -189,6 +198,26 @@ export function ServerBrowserSurface(props: {
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const hasFrameRef = useRef(false);
+  const pickRef = useRef<{
+    requestId: string;
+    timer: ReturnType<typeof setTimeout>;
+    version: number;
+  } | null>(null);
+  const viewportVersionRef = useRef(0);
+  const picked = useStableCallback((annotation: PreviewAnnotationPayload | null) =>
+    onPickElement?.(annotation),
+  );
+  const cancelPick = useStableCallback(() => {
+    const pending = pickRef.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pickRef.current = null;
+    picked(null);
+  });
+  const invalidatePick = useStableCallback(() => {
+    if (pickRef.current) cancelPick();
+    else if (pickActive) picked(null);
+  });
   const controlRef = useRef<PreviewStreamControl | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const [promptText, setPromptText] = useState("");
@@ -431,12 +460,34 @@ export function ServerBrowserSurface(props: {
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,
+        onPickElement: (result) => {
+          const pending = pickRef.current;
+          if (!pending || result.requestId !== pending.requestId) return;
+          clearTimeout(pending.timer);
+          pickRef.current = null;
+          picked(
+            pending.version === viewportVersionRef.current &&
+              controlRef.current?.controller === "you"
+              ? result.annotation
+              : null,
+          );
+        },
         onViewport: (viewport) => {
+          const previous = viewportRef.current;
+          if (
+            !previous ||
+            previous.width !== viewport.width ||
+            previous.height !== viewport.height
+          ) {
+            viewportVersionRef.current++;
+            invalidatePick();
+          }
           viewportRef.current = viewport;
           viewportChanged(viewport);
         },
         onControl: (next) => {
           const previous = controlRef.current;
+          if (previous && previous.generation !== next.generation) invalidatePick();
           controlRef.current = next;
           setControl(next);
           controlChanged(next);
@@ -450,6 +501,7 @@ export function ServerBrowserSurface(props: {
             setPassword("");
           }
           if (next.controller !== "you") {
+            invalidatePick();
             setSelectMenu(null);
             clearInput();
           } else if (previous?.controller !== "you") {
@@ -468,6 +520,8 @@ export function ServerBrowserSurface(props: {
             return;
           }
           setFileChooser(null);
+          invalidatePick();
+          hasFrameRef.current = false;
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -490,6 +544,8 @@ export function ServerBrowserSurface(props: {
     );
     clientRef.current = client;
     return () => {
+      invalidatePick();
+      hasFrameRef.current = false;
       painter.stop();
       clearNoFrameTimer();
       if (refreshTimer !== null) clearTimeout(refreshTimer);
@@ -508,10 +564,24 @@ export function ServerBrowserSurface(props: {
     environmentId,
     followSize,
     hostSetup,
+    invalidatePick,
+    picked,
     tabId,
     threadId,
     visible,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a navigation or cancellation invalidates an outstanding remote pick
+  useEffect(() => {
+    if (!pageUrl || pageLoading) return;
+    return () => invalidatePick();
+  }, [pageUrl, pageLoading, invalidatePick]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exiting pick mode invalidates an in-flight request
+  useEffect(() => {
+    if (!pickActive) return;
+    return () => cancelPick();
+  }, [pickActive, cancelPick]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
@@ -519,6 +589,10 @@ export function ServerBrowserSurface(props: {
     if (!canvas) return;
     // Registered natively: React's wheel listener is passive and cannot stop the panel scrolling.
     const onWheel = (event: WheelEvent) => {
+      if (pickActive) {
+        event.preventDefault();
+        return;
+      }
       const point = pagePoint(event.clientX, event.clientY, false);
       if (!point) return;
       event.preventDefault();
@@ -532,7 +606,20 @@ export function ServerBrowserSurface(props: {
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, [pagePoint, queueWheel]);
+  }, [pagePoint, queueWheel, pickActive]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- escape exits the temporary canvas picking mode
+  useEffect(() => {
+    if (!pickActive) return;
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      cancelPick();
+      picked(null);
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [pickActive, cancelPick, picked]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
@@ -544,6 +631,35 @@ export function ServerBrowserSurface(props: {
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
     if (controlRef.current?.controller !== "you") return;
+    if (pickActive) {
+      event.preventDefault();
+      if (
+        event.type === "pointerdown" &&
+        event.isPrimary &&
+        event.button === 0 &&
+        !pickRef.current
+      ) {
+        const point = pagePoint(event.clientX, event.clientY, false);
+        const control = controlRef.current;
+        if (point && control?.canPickElement && clientRef.current) {
+          const requestId = randomUUID();
+          const timer = setTimeout(cancelPick, 10_000);
+          pickRef.current = { requestId, timer, version: viewportVersionRef.current };
+          if (
+            !clientRef.current.send({
+              type: "pickElement",
+              requestId,
+              x: point.x,
+              y: point.y,
+              pageUrl,
+              generation: control.generation,
+            })
+          )
+            cancelPick();
+        }
+      }
+      return;
+    }
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
     if (historyDeltaOf(event.button) !== null) return;
     const { type, pointerId, clientX, clientY } = event;
@@ -824,7 +940,10 @@ export function ServerBrowserSurface(props: {
         ) : null}
         <canvas
           ref={canvasRef}
-          className="block size-full touch-none object-contain"
+          className={cn(
+            "block size-full touch-none object-contain",
+            pickActive && "cursor-crosshair",
+          )}
           onPointerDown={handlePointer}
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}

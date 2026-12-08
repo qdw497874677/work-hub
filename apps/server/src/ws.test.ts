@@ -8,6 +8,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  AuthAccessWriteScope,
+  AuthStandardClientScopes,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -111,6 +113,7 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as PersonalNetwork from "./personalNetwork/runtime.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -844,6 +847,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(PersonalNetwork.PersonalNetwork)({}),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
   Layer.mock(PeerClientPairing.PeerClientPairing)({}),
@@ -2869,6 +2873,131 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+
+it.effect("routes personal network RPCs through the production handler and authorization", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+          | typeof WS_METHODS.personalNetworkStatus
+          | typeof WS_METHODS.personalNetworkSetEnabled
+          | typeof WS_METHODS.personalNetworkIdentity
+          | typeof WS_METHODS.personalNetworkEnroll
+          | typeof WS_METHODS.personalNetworkWebAccess
+          | typeof WS_METHODS.personalNetworkWebProjects
+        > =>
+          tag !== WS_METHODS.personalNetworkStatus &&
+          tag !== WS_METHODS.personalNetworkSetEnabled &&
+          tag !== WS_METHODS.personalNetworkIdentity &&
+          tag !== WS_METHODS.personalNetworkEnroll &&
+          tag !== WS_METHODS.personalNetworkWebAccess &&
+          tag !== WS_METHODS.personalNetworkWebProjects,
+      ),
+    );
+    const status = {
+      configured: true,
+      enabled: false,
+      running: false,
+      role: "member" as const,
+      environmentId: "env",
+      connectedPeerIds: [],
+      peerIds: ["peer"],
+      problem: null,
+    };
+    const calls: boolean[] = [];
+    const webCalls: unknown[] = [];
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.succeed(PersonalNetwork.PersonalNetwork, {
+        getStatus: Effect.succeed(status),
+        getIdentity: Effect.succeed(null),
+        enroll: () => Effect.succeed({ ok: true, message: null, identity: null, bundle: null }),
+        webAccess: (sessionId, input) =>
+          Effect.sync(() => {
+            webCalls.push({ sessionId, input });
+            return { ok: true, error: null, bundle: null, grants: [] };
+          }),
+        webProjects: (sessionId, input) =>
+          Effect.sync(() => {
+            webCalls.push({ sessionId, input });
+            return { ok: true, error: null, projects: [], nextCursor: null };
+          }),
+        setEnabled: (enabled) =>
+          Effect.sync(() => {
+            calls.push(enabled);
+            return { ...status, enabled };
+          }),
+      }),
+    );
+    const makeClient = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("network-test"),
+              subject: "network-test",
+              method: "browser-session-cookie",
+              scopes: [...scopes],
+            },
+            {},
+            browser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+    const browser = yield* ServerBrowser.ServerBrowser;
+    const reader = yield* makeClient([AuthAccessReadScope, AuthAccessWriteScope]);
+    assert.deepEqual(yield* reader[WS_METHODS.personalNetworkStatus]({}), status);
+    assert.equal(yield* reader[WS_METHODS.personalNetworkIdentity]({}), null);
+    assert.equal(
+      (yield* reader[WS_METHODS.personalNetworkEnroll]({ type: "remove", peerId: "peer" }).pipe(
+        Effect.flip,
+      ))._tag,
+      "EnvironmentAuthorizationError",
+    );
+    assert.equal(
+      (yield* reader[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip))
+        ._tag,
+      "EnvironmentAuthorizationError",
+    );
+    assert.deepEqual(calls, []);
+    const owner = yield* makeClient(AuthStandardClientScopes);
+    assert.equal(
+      (yield* owner[WS_METHODS.personalNetworkEnroll]({ type: "init", role: "member" })).ok,
+      true,
+    );
+    assert.equal(
+      (yield* owner[WS_METHODS.personalNetworkSetEnabled]({ enabled: true })).enabled,
+      true,
+    );
+    assert.deepEqual(calls, [true]);
+    yield* owner[WS_METHODS.personalNetworkWebAccess]({ type: "list" });
+    yield* owner[WS_METHODS.personalNetworkWebProjects]({
+      grantId: "g",
+      operation: { type: "list", cursor: 0 },
+    });
+    assert.deepEqual(webCalls, [
+      { sessionId: "network-test", input: { type: "list" } },
+      {
+        sessionId: "network-test",
+        input: { grantId: "g", operation: { type: "list", cursor: 0 } },
+      },
+    ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */

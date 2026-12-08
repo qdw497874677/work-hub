@@ -29,6 +29,28 @@ Free Work Hub Connect accounts can link up to **3 host machines** (phones and br
 
 A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, Work Hub Connect). Work Hub automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above Work Hub Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
 
+### Enroll machines in a personal network
+
+Personal network enrollment connects machines to one gateway and remembers the relationship on each server. Enrollment alone gives neither browsers nor agents access to another machine's data. The machines use a separate encrypted connection; their web addresses do not have to use Tailscale or HTTPS.
+
+1. On each machine, open **Settings → Environments → Personal network → Set up** in the web or desktop app. Choose one gateway and make the others members. Configure a listening address and port on the side that will **receive** the connection. Setup creates the local identity (OpenSSL must be available); it leaves the network switched off.
+2. Open **Advanced enrollment**. On the gateway, create an invitation for the member's machine ID. Choose which side dials and enter the other side's reachable address. On the member, paste the invitation and verify the gateway fingerprint through a separate trusted channel.
+3. Take the public request back to the gateway, verify the member fingerprint independently, and approve. Paste the approval on the member to finish. Complete the exchange within ten minutes. Exchange only the public text shown in the dialog, never private keys.
+4. Turn on **Enable personal network** on both machines. Closing the browser does not disconnect them. Turning it off stops this machine's connections but keeps its roster; **Remove peer** drops the local trust and closes the connection. Remove the entry on the other machine as well to stop further connection attempts.
+
+For a stopped server, `work-hub network --help` provides the same enrollment steps using files. Enrollment does not replace an existing manually provisioned identity.
+
+### Manage a browser's access to another machine
+
+Pair your browser with the **entry** machine. In **Settings → Environments → Personal network**, request access using the **target** machine's ID. Give the public request to a target administrator through a trusted channel. The administrator checks the entry machine's ID independently and chooses what to allow in the same settings on the target. Return the public approval and activate it in the browser session that made the request.
+
+- **Project titles** lets you list, read and rename project titles. Existing title approvals stay limited to those operations.
+- **Trusted entry, one project** lets the target administrator select a project and explicitly allow viewing its session titles, reading text files, or listing existing terminals. Text-file access is currently limited to the first 1 KiB of a regular file directly in a Linux project's root. It does not follow links. Listing terminals does not start a terminal, show its output or authorize commands. No grant here permits sending messages or editing files.
+
+Both machines remember the approval. Refreshing the page doesn't give it to a different browser session. To change the scope, revoke the old grant and approve a new request. Use **Revoke** on either machine to stop new operations. The entry may still show a saved grant after the target revokes it, but it cannot use it. Grants last at most 24 hours.
+
+Use HTTPS for the browser connection whenever possible. If you explicitly continue over HTTP on a trusted LAN, someone on the path between your browser and the entry machine could read or change your session, even though the connections between machines are encrypted. The entry machine acts on behalf of this session; this is not an independent signature from your device. Do not use unencrypted browser access on a public or untrusted network.
+
 ### Tailscale HTTPS
 
 Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).

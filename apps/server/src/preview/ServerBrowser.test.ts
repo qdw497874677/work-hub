@@ -1150,6 +1150,102 @@ it.effect("enforces provider ownership and explicit targets when a session has m
 );
 
 it.effect(
+  "only the current viewer can pick on the current page and late results are discarded",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const reader = yield* browser.attachViewer(viewerInput(tabId, false));
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        const page = contexts[0]!.page;
+        page.commit("https://example.test/");
+        yield* viewer.input({ type: "takeControl" });
+        const session = contexts[0]!.sessions.at(-1)!;
+        const original = session.send.getMockImplementation()!;
+        const description = {
+          tagName: "button",
+          selector: "html:nth-of-type(1) > button:nth-of-type(1)",
+          title: "Page",
+          rect: { x: 3, y: 4, width: 20, height: 10 },
+        };
+        session.send.mockImplementation(async (method, input) => {
+          if (
+            method === "Page.createIsolatedWorld" &&
+            (input as { worldName?: string }).worldName === "t3-preview-pick"
+          )
+            return { executionContextId: 42 };
+          if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 42)
+            return { result: { value: description } };
+          return original(method, input);
+        });
+        const control = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((output) => output._tag === "control" && output.controller === "you"),
+          Stream.runHead,
+        );
+        if (Option.isNone(control) || control.value._tag !== "control")
+          throw new Error("missing control");
+        expect(control.value.canPickElement).toBe(true);
+        const input = {
+          type: "pickElement",
+          requestId: "one",
+          x: 5,
+          y: 6,
+          pageUrl: page.url(),
+          generation: control.value.generation,
+        };
+        yield* reader.input(input);
+        yield* viewer.input({ ...input, generation: input.generation + 1 });
+        yield* viewer.input({ ...input, pageUrl: "https://other.test/" });
+        yield* viewer.input({ ...input, x: -1 });
+        expect(
+          session.send.mock.calls.filter(([method]) => method === "Page.createIsolatedWorld"),
+        ).toHaveLength(0);
+        yield* viewer.input(input);
+        const output = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "pickElement"),
+          Stream.runHead,
+        );
+        expect(Option.getOrNull(output)).toMatchObject({
+          _tag: "pickElement",
+          requestId: "one",
+          annotation: {
+            pageUrl: input.pageUrl,
+            elements: [{ rect: description.rect, element: { tagName: "button" } }],
+          },
+        });
+        const started = Promise.withResolvers<void>();
+        const answer = Promise.withResolvers<Record<string, unknown>>();
+        session.send.mockImplementation(async (method, args) => {
+          if (method === "Runtime.evaluate" && (args as { contextId?: number }).contextId === 42) {
+            started.resolve();
+            return answer.promise;
+          }
+          return original(method, args);
+        });
+        // Keep the same isolated-world id for the delayed read.
+        const fallback = session.send.getMockImplementation()!;
+        session.send.mockImplementation(async (method, args) =>
+          method === "Page.createIsolatedWorld" &&
+          (args as { worldName?: string }).worldName === "t3-preview-pick"
+            ? { executionContextId: 42 }
+            : fallback(method, args),
+        );
+        const pending = yield* viewer
+          .input({ ...input, requestId: "late" })
+          .pipe(Effect.forkScoped);
+        yield* Effect.promise(() => started.promise);
+        page.commit("https://other.test/");
+        answer.resolve({ result: { value: description } });
+        yield* Fiber.join(pending);
+        const remaining = yield* Queue.takeAll(viewer.output);
+        expect(
+          remaining.some((item) => item._tag === "pickElement" && item.requestId === "late"),
+        ).toBe(false);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
   "streams to a read-only viewer without allowing takeover, input, or viewport changes",
   () =>
     Effect.scoped(
@@ -1977,6 +2073,34 @@ const realSelectPage = (html: string) =>
     const evaluate = (expression: string) => Effect.promise(() => page.evaluate(expression));
     return { page, viewer, click, output, evaluate };
   });
+
+it.live("picking a field or frame never includes their contents", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { page } = yield* realSelectPage(
+        `<input value="private-value" style="position:absolute;left:10px;top:10px;width:100px;height:30px"><iframe srcdoc="secret frame text" style="position:absolute;left:10px;top:60px;width:100px;height:40px"></iframe>`,
+      );
+      const session = yield* Effect.promise(() => page.context().newCDPSession(page));
+      const { pickElement } = yield* Effect.promise(() => import("./ServerBrowserPick.ts"));
+      const field = yield* Effect.promise(() =>
+        pickElement(session, { x: 20, y: 20, pageUrl: page.url() }),
+      );
+      const frame = yield* Effect.promise(() =>
+        pickElement(session, { x: 20, y: 70, pageUrl: page.url() }),
+      );
+      expect(field?.elements[0]).toMatchObject({
+        rect: { x: 10, y: 10 },
+        element: { tagName: "input" },
+      });
+      expect(frame?.elements[0]?.element).toMatchObject({
+        tagName: "iframe",
+        htmlPreview: "iframe (frame content unavailable)",
+      });
+      expect(JSON.stringify([field, frame])).not.toContain("private-value");
+      expect(JSON.stringify([field, frame])).not.toContain("secret frame text");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 
 it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
   Effect.scoped(

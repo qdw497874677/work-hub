@@ -6,6 +6,8 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
+  AuthAccessReadScope,
+  AuthStandardClientScopes,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
@@ -27,6 +29,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   clientRpcRequiredScopes,
+  personalNetworkOperationScopes,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -41,7 +44,226 @@ import {
 } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
+it.effect("restricts personal network activation to full standard clients", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          | typeof WS_METHODS.personalNetworkStatus
+          | typeof WS_METHODS.personalNetworkSetEnabled
+          | typeof WS_METHODS.personalNetworkIdentity
+          | typeof WS_METHODS.personalNetworkEnroll
+        > =>
+          tag !== WS_METHODS.personalNetworkStatus &&
+          tag !== WS_METHODS.personalNetworkSetEnabled &&
+          tag !== WS_METHODS.personalNetworkIdentity &&
+          tag !== WS_METHODS.personalNetworkEnroll,
+      ),
+    );
+    const status = {
+      configured: true,
+      enabled: false,
+      running: false,
+      role: null,
+      environmentId: null,
+      connectedPeerIds: [],
+      peerIds: [],
+      problem: null,
+    };
+    let mutations = 0;
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.personalNetworkStatus, () => Effect.succeed(status)),
+      group.toLayerHandler(WS_METHODS.personalNetworkSetEnabled, ({ enabled }) =>
+        Effect.sync(() => {
+          mutations++;
+          return { ...status, enabled };
+        }),
+      ),
+      group.toLayerHandler(WS_METHODS.personalNetworkIdentity, () => Effect.succeed(null)),
+      group.toLayerHandler(WS_METHODS.personalNetworkEnroll, () =>
+        Effect.sync(() => {
+          mutations++;
+          return { ok: true, message: null, identity: null, bundle: null };
+        }),
+      ),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+    const guest = yield* clientWith([]);
+    expect(yield* guest[WS_METHODS.personalNetworkStatus]({}).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthAccessReadScope,
+    });
+    expect(
+      yield* guest[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+    const reader = yield* clientWith([AuthAccessReadScope]);
+    expect(yield* reader[WS_METHODS.personalNetworkStatus]({})).toEqual(status);
+    expect(yield* reader[WS_METHODS.personalNetworkIdentity]({})).toBeNull();
+    expect(yield* guest[WS_METHODS.personalNetworkIdentity]({}).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthAccessReadScope,
+    });
+    expect(
+      yield* reader[WS_METHODS.personalNetworkSetEnabled]({ enabled: false }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+    const manager = yield* clientWith([AuthAccessReadScope, AuthAccessWriteScope]);
+    expect(
+      yield* manager[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+    expect(mutations).toBe(0);
+    expect((yield* manager[WS_METHODS.personalNetworkSetEnabled]({ enabled: false })).enabled).toBe(
+      false,
+    );
+    const full = yield* clientWith(AuthStandardClientScopes);
+    expect((yield* full[WS_METHODS.personalNetworkSetEnabled]({ enabled: true })).enabled).toBe(
+      true,
+    );
+    expect(mutations).toBe(2);
+    for (const missing of AuthStandardClientScopes) {
+      const narrowed = yield* clientWith(
+        AuthStandardClientScopes.filter((scope) => scope !== missing),
+      );
+      expect(
+        yield* narrowed[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: missing });
+      expect(
+        yield* narrowed[WS_METHODS.personalNetworkEnroll]({ type: "remove", peerId: "peer" }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: missing });
+    }
+    expect(mutations).toBe(2);
+    expect(
+      (yield* full[WS_METHODS.personalNetworkEnroll]({ type: "init", role: "member" })).ok,
+    ).toBe(true);
+    expect(mutations).toBe(3);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("authorizes web grant management and project operations before handling", () =>
+  Effect.gen(function* () {
+    const tags = [
+      WS_METHODS.personalNetworkWebAccess,
+      WS_METHODS.personalNetworkWebProjects,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tags)[number]> =>
+          !(tags as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    let handled = 0;
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.personalNetworkWebAccess, () =>
+        Effect.sync(() => {
+          handled++;
+          return { ok: true, error: null, bundle: null, grants: [] };
+        }),
+      ),
+      group.toLayerHandler(WS_METHODS.personalNetworkWebProjects, () =>
+        Effect.sync(() => {
+          handled++;
+          return { ok: true, error: null, projects: [], nextCursor: null };
+        }),
+      ),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+    const rename = {
+      grantId: "g",
+      operation: { type: "rename" as const, projectId: "p", title: "P", commandId: "c" },
+    };
+    for (const missing of AuthStandardClientScopes) {
+      const narrowed = yield* clientWith(
+        AuthStandardClientScopes.filter((scope) => scope !== missing),
+      );
+      expect(
+        yield* narrowed[WS_METHODS.personalNetworkWebAccess]({ type: "list" }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: missing });
+    }
+    const read = yield* clientWith([AuthOrchestrationReadScope]);
+    yield* read[WS_METHODS.personalNetworkWebProjects]({
+      grantId: "g",
+      operation: { type: "list", cursor: 0 },
+    });
+    yield* read[WS_METHODS.personalNetworkWebProjects]({
+      grantId: "g",
+      operation: { type: "read", projectId: "p" },
+    });
+    expect(
+      yield* read[WS_METHODS.personalNetworkWebProjects](rename).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    const operate = yield* clientWith([AuthOrchestrationOperateScope]);
+    expect(
+      yield* operate[WS_METHODS.personalNetworkWebProjects](rename).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+    const both = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    yield* both[WS_METHODS.personalNetworkWebProjects](rename);
+    for (const [operation, required] of [
+      [{ type: "files.read", projectId: "p", relativePath: "a" }, AuthFilesystemReadScope],
+      [{ type: "terminals.list", projectId: "p" }, AuthTerminalReadScope],
+    ] as const) {
+      expect(
+        yield* read[WS_METHODS.personalNetworkWebProjects]({ grantId: "g", operation }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: required });
+      const scoped = yield* clientWith([AuthOrchestrationReadScope, required]);
+      yield* scoped[WS_METHODS.personalNetworkWebProjects]({ grantId: "g", operation });
+    }
+    yield* read[WS_METHODS.personalNetworkWebProjects]({
+      grantId: "g",
+      operation: { type: "sessions.list", projectId: "p" },
+    });
+    const full = yield* clientWith(AuthStandardClientScopes);
+    yield* full[WS_METHODS.personalNetworkWebAccess]({ type: "list" });
+    expect(handled).toBe(7);
+  }).pipe(Effect.scoped),
+);
+
 describe("RPC authorization scopes", () => {
+  it("requires full clients to manage web grants and read plus operate to rename", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.personalNetworkWebAccess, { type: "list" })).toEqual(
+      AuthStandardClientScopes,
+    );
+    for (const operation of [
+      { type: "list", cursor: 0 },
+      { type: "read", projectId: "p" },
+    ]) {
+      expect(
+        clientRpcRequiredScopes(WS_METHODS.personalNetworkWebProjects, { grantId: "g", operation }),
+      ).toEqual([AuthOrchestrationReadScope]);
+    }
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.personalNetworkWebProjects, {
+        grantId: "g",
+        operation: { type: "rename", projectId: "p", title: "P", commandId: "c" },
+      }),
+    ).toEqual([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    for (const [operation, scopes] of [
+      [{ type: "sessions.list", projectId: "p" }, [AuthOrchestrationReadScope]],
+      [
+        { type: "files.read", projectId: "p", relativePath: "a" },
+        [AuthOrchestrationReadScope, AuthFilesystemReadScope],
+      ],
+      [
+        { type: "terminals.list", projectId: "p" },
+        [AuthOrchestrationReadScope, AuthTerminalReadScope],
+      ],
+    ] as const) {
+      expect(personalNetworkOperationScopes(operation)).toEqual(scopes);
+      expect(
+        clientRpcRequiredScopes(WS_METHODS.personalNetworkWebProjects, { grantId: "g", operation }),
+      ).toEqual(scopes);
+      expect(scopes).not.toContain(AuthTerminalOperateScope);
+    }
+  });
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });

@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { fakeTimers } from "../../test/render";
 import { createRecordingCompositor } from "./recordingCompositor";
+import {
+  canRecordStreamCanvas,
+  captureStreamScreenshot,
+  startStreamRecording,
+} from "./streamCapture";
 
 const paintSource = (canvas: HTMLCanvasElement, color: string) => {
   const context = canvas.getContext("2d");
@@ -55,6 +61,64 @@ describe("recording compositor", () => {
       output.srcObject = null;
       compositor.dispose();
       for (const track of sourceStream.getTracks()) track.stop();
+    }
+  });
+});
+
+describe("stream capture", () => {
+  it("captures canvas pixels and bounds recording data and lifetime", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 40;
+    canvas.height = 20;
+    paintSource(canvas, "#f00");
+    const screenshot = await captureStreamScreenshot(canvas, 100_000);
+    expect(screenshot.type).toBe("image/png");
+    expect(screenshot.size).toBeGreaterThan(0);
+    await expect(captureStreamScreenshot(canvas, 1)).rejects.toThrow("byte limit");
+
+    class FakeRecorder extends EventTarget {
+      static isTypeSupported(type: string) {
+        return type === "video/webm";
+      }
+      state: RecordingState = "inactive";
+      mimeType = "video/webm";
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.dispatchEvent(new BlobEvent("dataavailable", { data: new Blob(["video"]) }));
+        this.dispatchEvent(new Event("stop"));
+      }
+    }
+
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    using _timers = fakeTimers();
+    const stream = canvas.captureStream();
+    using capture = vi.spyOn(canvas, "captureStream").mockReturnValue(stream);
+    try {
+      expect(canRecordStreamCanvas(canvas)).toBe(true);
+      const recording = startStreamRecording(canvas, 100);
+      vi.advanceTimersByTime(30_000);
+      const video = await recording.result;
+      expect(video.type).toBe("video/webm");
+      expect(video.size).toBe(5);
+      expect(stream.getTracks()[0]?.readyState).toBe("ended");
+
+      const oversizedStream = document.createElement("canvas").captureStream();
+      capture.mockReturnValue(oversizedStream);
+      const oversized = startStreamRecording(canvas, 1);
+      await expect(oversized.stop()).rejects.toThrow("byte limit");
+      expect(oversizedStream.getTracks()[0]?.readyState).toBe("ended");
+
+      const cancelledStream = document.createElement("canvas").captureStream();
+      capture.mockReturnValue(cancelledStream);
+      const cancelled = startStreamRecording(canvas, 100);
+      cancelled.cancel();
+      await expect(cancelled.result).rejects.toMatchObject({ name: "AbortError" });
+      expect(cancelledStream.getTracks()[0]?.readyState).toBe("ended");
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

@@ -42,6 +42,17 @@ import {
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
 import {
+  PersonalNetworkSetEnabledInput,
+  PersonalNetworkStatus,
+  PersonalNetworkIdentity,
+  PersonalNetworkEnrollmentAction,
+  PersonalNetworkEnrollmentResult,
+  PersonalNetworkWebAccessInput,
+  PersonalNetworkWebAccessResult,
+  PersonalNetworkWebProjectsInput,
+  PersonalNetworkWebProjectsResult,
+} from "./personalNetwork.ts";
+import {
   ChatGptReconnectProfileInput,
   ChatGptReconnectProfile,
   ChatGptImportProfileInput,
@@ -676,6 +687,12 @@ export const WS_METHODS = {
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
+  personalNetworkStatus: "personalNetwork.status",
+  personalNetworkSetEnabled: "personalNetwork.setEnabled",
+  personalNetworkIdentity: "personalNetwork.identity",
+  personalNetworkEnroll: "personalNetwork.enroll",
+  personalNetworkWebAccess: "personalNetwork.webAccess",
+  personalNetworkWebProjects: "personalNetwork.webProjects",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
   threadHandoffStart: "threadHandoff.start",
@@ -1147,6 +1164,42 @@ const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
   payload: Schema.Struct({}),
   success: Schema.Struct({ links: Schema.Array(PeerLinkSummary) }),
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsPersonalNetworkStatusRpc = Rpc.make(WS_METHODS.personalNetworkStatus, {
+  payload: Schema.Struct({}),
+  success: PersonalNetworkStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPersonalNetworkSetEnabledRpc = Rpc.make(WS_METHODS.personalNetworkSetEnabled, {
+  payload: PersonalNetworkSetEnabledInput,
+  success: PersonalNetworkStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPersonalNetworkIdentityRpc = Rpc.make(WS_METHODS.personalNetworkIdentity, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(PersonalNetworkIdentity),
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPersonalNetworkEnrollRpc = Rpc.make(WS_METHODS.personalNetworkEnroll, {
+  payload: PersonalNetworkEnrollmentAction,
+  success: PersonalNetworkEnrollmentResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPersonalNetworkWebAccessRpc = Rpc.make(WS_METHODS.personalNetworkWebAccess, {
+  payload: PersonalNetworkWebAccessInput,
+  success: PersonalNetworkWebAccessResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPersonalNetworkWebProjectsRpc = Rpc.make(WS_METHODS.personalNetworkWebProjects, {
+  payload: PersonalNetworkWebProjectsInput,
+  success: PersonalNetworkWebProjectsResult,
+  error: EnvironmentAuthorizationError,
 });
 
 /** The unexpired links' names, readable with thread read access. */
@@ -2951,6 +3004,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
+  WsPersonalNetworkStatusRpc,
+  WsPersonalNetworkSetEnabledRpc,
+  WsPersonalNetworkIdentityRpc,
+  WsPersonalNetworkEnrollRpc,
+  WsPersonalNetworkWebAccessRpc,
+  WsPersonalNetworkWebProjectsRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,

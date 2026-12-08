@@ -48,6 +48,8 @@ import {
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAppearancePreference,
   PREVIEW_TITLE_MAX_LENGTH,
+  PreviewStreamPickElementInput,
+  type PreviewStreamPickElementResult,
   truncatePreviewTitle,
 } from "@t3tools/contracts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
@@ -93,6 +95,7 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import { pickElement } from "./ServerBrowserPick.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
@@ -106,6 +109,7 @@ const SavedProfilesJson = Schema.fromJsonString(
 );
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
+const isPickElementInput = Schema.is(PreviewStreamPickElementInput);
 const RENDER_SCALE = 2;
 // Chromium sends its next frame once one is acked, so the spacing of acks caps viewers near
 // 30 fps however many unacked frames the host allows (headless Chromium three, desktop one).
@@ -322,6 +326,7 @@ export type ServerBrowserViewerOutput =
   | {
       readonly _tag: "control";
       readonly canOperate: boolean;
+      readonly canPickElement?: boolean;
       readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
       readonly generation: number;
       readonly dialog: {
@@ -363,6 +368,7 @@ export type ServerBrowserViewerOutput =
     }
   | { readonly _tag: "selectMenuClosed"; readonly id: string }
   | { readonly _tag: "popup"; readonly tabId: string }
+  | ({ readonly _tag: "pickElement" } & PreviewStreamPickElementResult)
   | {
       readonly _tag: "download";
       readonly id: string;
@@ -540,6 +546,7 @@ interface ServerTab {
   initialNavigation: Promise<void> | null;
   pendingInitialRequestUrl: string | null;
   navigationGeneration: number;
+  documentNavigationGeneration: number;
   stoppedGeneration: number | null;
   /** The reported title a watch in the main document's isolated world waits to change from. */
   titleWatch: { readonly contextId: number; readonly title: string } | null;
@@ -871,6 +878,9 @@ const make = Effect.gen(function* () {
       viewer.push({
         _tag: "control",
         canOperate: viewer.canOperate,
+        ...(viewer.canOperate && tab.control.controller === viewer.id
+          ? { canPickElement: true }
+          : {}),
         controller:
           tab.control.controller === viewer.id
             ? "you"
@@ -1441,6 +1451,7 @@ const make = Effect.gen(function* () {
       initialNavigation: null,
       pendingInitialRequestUrl: null,
       navigationGeneration: 0,
+      documentNavigationGeneration: 0,
       stoppedGeneration: null,
       titleWatch: null,
       lastReport: null,
@@ -1550,6 +1561,7 @@ const make = Effect.gen(function* () {
       if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) tab.documentNavigationGeneration++;
       const open = tab.fileChooser;
       if (open) {
         void isFileChooserCurrent(open.chooser).then((current) => {
@@ -3645,6 +3657,30 @@ const make = Effect.gen(function* () {
           returnByValue: true,
         });
         viewer.push({ _tag: "probe", x, y, editable: result.result.value === true });
+        return;
+      }
+      case "pickElement": {
+        if (!isPickElementInput(message)) return;
+        const navigation = tab.navigationGeneration;
+        const documentNavigation = tab.documentNavigationGeneration;
+        const valid = () =>
+          !tab.closing &&
+          !tab.loading &&
+          !tab.dialog &&
+          tab.viewers.has(viewer) &&
+          tab.control.controller === viewer.id &&
+          tab.control.generation === message.generation &&
+          tab.navigationGeneration === navigation &&
+          tab.documentNavigationGeneration === documentNavigation &&
+          tab.page.url() === message.pageUrl;
+        if (!valid()) return;
+        const annotation = await runPromise(
+          Effect.promise(() => pickElement(session, message).catch(() => null)).pipe(
+            Effect.timeoutOption("1 second"),
+            Effect.map(Option.getOrNull),
+          ),
+        );
+        if (valid()) viewer.push({ _tag: "pickElement", requestId: message.requestId, annotation });
         return;
       }
     }

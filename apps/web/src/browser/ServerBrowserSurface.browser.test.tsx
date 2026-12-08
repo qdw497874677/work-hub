@@ -36,7 +36,10 @@ function setup() {
   mocks.sent.length = 0;
   mocks.painted = null;
   mocks.createClient.mockReset().mockImplementation(() => ({
-    send: (input: PreviewStreamInput) => mocks.sent.push(input),
+    send: (input: PreviewStreamInput) => {
+      mocks.sent.push(input);
+      return true;
+    },
     stop: () => undefined,
   }));
 }
@@ -109,6 +112,77 @@ describe("ServerBrowserSurface clipboard commands", () => {
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
       ]);
     }
+  });
+});
+
+describe("ServerBrowserSurface picking", () => {
+  it("consumes the click and rejects stale picks after control, viewport, navigation or visibility changes", async () => {
+    setup();
+    const onPickElement = vi.fn();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 400px; height: 300px; display: flex;";
+    const view = (visible: boolean, pageLoading = false) => (
+      <ServerBrowserSurface
+        environmentId={EnvironmentId.make("environment-pick")}
+        threadId="thread-pick"
+        tabId="tab-pick"
+        visible={visible}
+        followSize={false}
+        className="flex-1"
+        pickActive
+        pageUrl="https://example.com/"
+        pageLoading={pageLoading}
+        onPickElement={onPickElement}
+      />
+    );
+    await using screen = await render(view(true), { container });
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => {
+      handlers.onControl?.({
+        canOperate: true,
+        controller: "you",
+        generation: 1,
+        dialog: null,
+        canPickElement: true,
+      });
+      handlers.onViewport({ width: 300, height: 150 });
+      mocks.painted?.();
+    });
+    const canvas = container.querySelector("canvas")!;
+    mocks.sent.length = 0;
+    await userEvent.click(canvas);
+    const pick = mocks.sent.find((input) => input.type === "pickElement");
+    expect(pick).toMatchObject({
+      type: "pickElement",
+      generation: 1,
+      pageUrl: "https://example.com/",
+    });
+    expect(mocks.sent.some((input) => input.type === "mouse" || input.type === "probe")).toBe(
+      false,
+    );
+    await act(() => handlers.onViewport({ width: 250, height: 150 }));
+    expect(onPickElement).toHaveBeenCalledWith(null);
+    onPickElement.mockClear();
+    if (pick?.type === "pickElement")
+      await act(() => handlers.onPickElement?.({ requestId: pick.requestId, annotation: null }));
+    expect(onPickElement).not.toHaveBeenCalled();
+    await screen.rerender(view(true, true));
+    expect(onPickElement).toHaveBeenCalledWith(null);
+    onPickElement.mockClear();
+    await act(() =>
+      handlers.onControl?.({
+        canOperate: true,
+        controller: "you",
+        generation: 2,
+        dialog: null,
+        canPickElement: true,
+      }),
+    );
+    expect(onPickElement).toHaveBeenCalledWith(null);
+    onPickElement.mockClear();
+    await screen.rerender(view(false, true));
+    expect(onPickElement).toHaveBeenCalledWith(null);
   });
 });
 

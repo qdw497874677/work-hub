@@ -2,13 +2,19 @@
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PreviewAnnotationPayloadSchema,
+  type PreviewStreamPickElementResult,
+  PreviewStreamPickElementInput,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
+const isPickElementInput = Schema.is(PreviewStreamPickElementInput);
+const isAnnotation = Schema.is(PreviewAnnotationPayloadSchema);
 
 export interface PreviewStreamViewport {
   readonly width: number;
@@ -19,6 +25,7 @@ export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
 export interface PreviewStreamControl {
   readonly canOperate: boolean;
+  readonly canPickElement?: boolean;
   readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
   readonly generation: number;
   readonly dialog: null | {
@@ -58,6 +65,7 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
+  | PreviewStreamPickElementInput
   | { readonly type: "takeControl" }
   | { readonly type: "releaseControl" }
   | {
@@ -223,6 +231,7 @@ export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
+  readonly onPickElement?: (result: PreviewStreamPickElementResult) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
   readonly onClipboard?: (text: string) => void;
@@ -263,6 +272,7 @@ export function createPreviewStreamClient(
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+  const pendingPicks = new Map<string, number>();
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -328,6 +338,7 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        canPickElement,
       } = message as Record<string, unknown>;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
@@ -396,6 +407,20 @@ export function createPreviewStreamClient(
       ) {
         events.onProbe?.({ x, y, editable });
       } else if (
+        type === "pickElement" &&
+        "requestId" in message &&
+        typeof message.requestId === "string" &&
+        message.requestId.length > 0 &&
+        message.requestId.length <= 128 &&
+        "annotation" in message &&
+        (message.annotation === null || isAnnotation(message.annotation)) &&
+        control?.canPickElement === true &&
+        control.controller === "you" &&
+        pendingPicks.get(message.requestId) === control.generation
+      ) {
+        pendingPicks.delete(message.requestId);
+        events.onPickElement?.({ requestId: message.requestId, annotation: message.annotation });
+      } else if (
         type === "control" &&
         typeof canOperate === "boolean" &&
         (controller === "agent" ||
@@ -410,7 +435,10 @@ export function createPreviewStreamClient(
           controller,
           generation,
           dialog,
+          ...(typeof canPickElement === "boolean" ? { canPickElement } : {}),
         };
+        if (control?.generation !== generation || nextControl.canPickElement !== true)
+          pendingPicks.clear();
         control = nextControl;
         events.onControl?.(nextControl);
       }
@@ -419,6 +447,7 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      pendingPicks.clear();
       withdrawFileChooser();
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
@@ -451,6 +480,16 @@ export function createPreviewStreamClient(
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
       if (input.type !== "takeControl" && control.controller !== "you") return false;
+      if (input.type === "pickElement") {
+        if (
+          control.canPickElement !== true ||
+          input.generation !== control.generation ||
+          !isPickElementInput(input)
+        )
+          return false;
+        pendingPicks.clear();
+        pendingPicks.set(input.requestId, input.generation);
+      }
       socket.send(JSON.stringify(input));
       return true;
     },
@@ -460,6 +499,7 @@ export function createPreviewStreamClient(
       const ws = socket;
       socket = null;
       control = null;
+      pendingPicks.clear();
       withdrawFileChooser();
       withdrawSelectMenu();
       ws?.close();
