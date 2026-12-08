@@ -119,6 +119,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.toolsAgentMcpServers]: AuthProvidersManageScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   [WS_METHODS.personalNetworkStatus]: AuthAccessReadScope,
+  [WS_METHODS.personalNetworkRouteSession]: AuthOrchestrationReadScope,
   [WS_METHODS.personalNetworkIdentity]: AuthAccessReadScope,
   // Names only, so a client that reads threads can open a linked environment's.
   [WS_METHODS.peerLinksNames]: AuthOrchestrationReadScope,
@@ -397,8 +398,16 @@ const requiredScopesForRpcCall = (
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+  admits?: (method: string, payload: unknown) => boolean,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
+    if (admits && !admits(rpc._tag, payload))
+      return Effect.fail(
+        new EnvironmentAuthorizationError({
+          message: "This operation is unavailable over the personal network route.",
+          requiredScope: requiredScopeForRpcMethod(rpc._tag),
+        }),
+      );
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));

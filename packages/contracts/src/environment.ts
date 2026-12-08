@@ -183,6 +183,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Hosts headless Chromium tabs streamed over /api/preview-stream for clients without a local runtime. */
   serverBrowser: Schema.optionalKey(Schema.Boolean),
   personalNetwork: Schema.optionalKey(Schema.Boolean),
+  personalNetworkMembers: Schema.optionalKey(Schema.Boolean),
+  personalNetworkNativeRoute: Schema.optionalKey(Schema.Boolean),
   personalNetworkEnrollment: Schema.optionalKey(Schema.Boolean),
   personalNetworkWebProjects: Schema.optionalKey(Schema.Boolean),
   personalNetworkManagedWebAccess: Schema.optionalKey(Schema.Boolean),

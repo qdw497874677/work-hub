@@ -100,6 +100,385 @@ afterEach(() => {
 });
 
 describe("personal network node", () => {
+  it("streams admitted environment messages through the gateway and closes on link loss", async () => {
+    let fromNative: ((text: string) => Promise<void>) | undefined;
+    const nativeMessages: string[] = [];
+    const received: string[] = [];
+    let nativeClosed = false;
+    const earlyNative = "early-native";
+    let clientClosed = false;
+    const g = await startNetworkNode({
+      identity: gateway,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: b }, { identity: c }],
+      verifyEnvironmentSource: (source, target, proof) =>
+        source.id === "b" && source.pin === "b" && target === "c" && proof === "proof",
+    });
+    const acceptG = transport.listener!;
+    const bn = await startNetworkNode({
+      identity: b,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: gateway }],
+    });
+    const acceptB = transport.listener!;
+    const cn = await startNetworkNode({
+      identity: c,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: gateway }],
+      acceptEnvironment: async (source, proof, callbacks) => {
+        expect([source, proof]).toEqual(["b", "proof"]);
+        fromNative = callbacks.message;
+        void callbacks.message(earlyNative).catch(() => {});
+        return {
+          send: async (text) => {
+            nativeMessages.push(text);
+          },
+          close: () => {
+            nativeClosed = true;
+          },
+        };
+      },
+    });
+    const acceptC = transport.listener!;
+    const connect = (member: NetworkIdentity, accept: (link: NetworkLink) => void) => {
+      const left = fakeLink(member);
+      const right = fakeLink(gateway);
+      for (const [source, target] of [
+        [left, right],
+        [right, left],
+      ] as const) {
+        const send = source.link.send;
+        source.link.send = (message) => {
+          send(message);
+          queueMicrotask(() => target.receive(message));
+        };
+        source.link.onClose(() => target.link.close());
+      }
+      acceptG(left.link);
+      accept(right.link);
+      return left;
+    };
+    const gb = connect(b, acceptB);
+    const gc = connect(c, acceptC);
+    const stream = await bn.openEnvironment("c", "proof", {
+      message: (text) => received.push(text),
+      closed: () => {
+        clientClosed = true;
+      },
+    });
+    const large = "😀".repeat(20_000);
+    const sending = stream.send(large);
+    await expect(stream.send("concurrent")).rejects.toThrow();
+    await sending;
+    expect(nativeMessages).toEqual([large]);
+    await fromNative!(large);
+    expect(received).toEqual([earlyNative, large]);
+    stream.close();
+    await vi.waitFor(() => expect(nativeClosed).toBe(true));
+    clientClosed = false;
+    nativeClosed = false;
+    const second = await bn.openEnvironment("c", "proof", {
+      message: (text) => received.push(text),
+      closed: () => {
+        clientClosed = true;
+      },
+    });
+    gc.link.close();
+    await vi.waitFor(() => {
+      expect(clientClosed).toBe(true);
+    });
+    expect(nativeClosed).toBe(true);
+    await expect(second.send("late")).rejects.toThrow();
+    await expect(
+      bn.openEnvironment("c", "proof", { message: () => {}, closed: () => {} }),
+    ).rejects.toThrow();
+    const replacement = connect(c, acceptC);
+    await expect(second.send("stale")).rejects.toThrow();
+    const third = await bn.openEnvironment("c", "proof", {
+      message: () => {},
+      closed: () => {
+        clientClosed = true;
+      },
+    });
+    clientClosed = false;
+    gb.link.close();
+    await vi.waitFor(() => expect(clientClosed).toBe(true));
+    await expect(third.send("stale")).rejects.toThrow();
+    replacement.link.close();
+    await Promise.all([bn.close(), cn.close(), g.close()]);
+  });
+  it("supports a gateway environment endpoint and denies missing admission", async () => {
+    let sourceSeen = "";
+    let delivered = "";
+    const g = await startNetworkNode({
+      identity: gateway,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: b }],
+      verifyEnvironmentSource: (source, target, proof) =>
+        source.id === "b" && target === "gateway" && proof === "proof",
+      acceptEnvironment: async (source) => {
+        sourceSeen = source;
+        return {
+          send: async (text) => {
+            delivered = text;
+          },
+          close: () => {},
+        };
+      },
+    });
+    const acceptG = transport.listener!;
+    const bn = await startNetworkNode({
+      identity: b,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: gateway }],
+    });
+    const acceptB = transport.listener!;
+    const gb = fakeLink(b);
+    const bg = fakeLink(gateway);
+    for (const [source, target] of [
+      [gb, bg],
+      [bg, gb],
+    ] as const) {
+      const send = source.link.send;
+      source.link.send = (message) => {
+        send(message);
+        queueMicrotask(() => target.receive(message));
+      };
+      source.link.onClose(() => target.link.close());
+    }
+    acceptG(gb.link);
+    acceptB(bg.link);
+    const stream = await bn.openEnvironment("gateway", "proof", {
+      message: () => {},
+      closed: () => {},
+    });
+    await stream.send("hello");
+    expect([sourceSeen, delivered]).toEqual(["b", "hello"]);
+    await expect(
+      bn.openEnvironment("gateway", "bad-proof", { message: () => {}, closed: () => {} }),
+    ).rejects.toThrow();
+    await expect(
+      g.openEnvironment("b", "proof", { message: () => {}, closed: () => {} }),
+    ).rejects.toThrow();
+    stream.close();
+    gb.link.close();
+    await Promise.all([bn.close(), g.close()]);
+  });
+  it("aborts an outstanding admission when its caller disconnects", async () => {
+    let accepted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      accepted = resolve;
+    });
+    let signal: AbortSignal | undefined;
+    let resolveAdmission!: (value: {
+      send: (text: string) => Promise<void>;
+      close: () => void;
+    }) => void;
+    let lateClosed = false;
+    const admission = new Promise<{ send: (text: string) => Promise<void>; close: () => void }>(
+      (resolve) => {
+        resolveAdmission = resolve;
+      },
+    );
+    const g = await startNetworkNode({
+      identity: gateway,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: b }],
+      verifyEnvironmentSource: () => true,
+      acceptEnvironment: async (_source, _proof, _callbacks, current) => {
+        signal = current;
+        accepted();
+        return admission;
+      },
+    });
+    const acceptG = transport.listener!;
+    const bn = await startNetworkNode({
+      identity: b,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: gateway }],
+    });
+    const acceptB = transport.listener!;
+    const gb = fakeLink(b);
+    const bg = fakeLink(gateway);
+    for (const [source, target] of [
+      [gb, bg],
+      [bg, gb],
+    ] as const) {
+      const send = source.link.send;
+      source.link.send = (message) => {
+        send(message);
+        queueMicrotask(() => target.receive(message));
+      };
+      source.link.onClose(() => target.link.close());
+    }
+    acceptG(gb.link);
+    acceptB(bg.link);
+    const pending = bn.openEnvironment("gateway", "proof", { message: () => {}, closed: () => {} });
+    const rejected = expect(pending).rejects.toThrow();
+    await started;
+    gb.link.close();
+    await rejected;
+    expect(signal?.aborted).toBe(true);
+    resolveAdmission({
+      send: async () => {},
+      close: () => {
+        lateClosed = true;
+      },
+    });
+    await vi.waitFor(() => expect(lateClosed).toBe(true));
+    await Promise.all([bn.close(), g.close()]);
+  });
+  it("discovers the gateway's authoritative roster and fails closed on gateway loss", async () => {
+    const changes: Array<() => void> = [];
+    const changed = () => changes.splice(0).forEach((resolve) => resolve());
+    const waitFor = async (predicate: () => boolean) => {
+      while (!predicate()) await new Promise<void>((resolve) => changes.push(resolve));
+    };
+    const g = await startNetworkNode({
+      identity: gateway,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: b }, { identity: c }],
+      onDirectoryChange: changed,
+      directory: true,
+    });
+    const acceptG = transport.listener!;
+    const bn = await startNetworkNode({
+      identity: b,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: gateway }],
+      onDirectoryChange: changed,
+      directory: true,
+    });
+    const acceptB = transport.listener!;
+    const cn = await startNetworkNode({
+      identity: c,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: gateway }],
+      onDirectoryChange: changed,
+      directory: true,
+      acceptEnvironment: async () => ({ send: async () => {}, close: () => {} }),
+    });
+    const acceptC = transport.listener!;
+    const connect = (member: NetworkIdentity, accept: (link: NetworkLink) => void) => {
+      const left = fakeLink(member);
+      const right = fakeLink(gateway);
+      const forward = (
+        source: ReturnType<typeof fakeLink>,
+        target: ReturnType<typeof fakeLink>,
+      ) => {
+        const send = source.link.send;
+        source.link.send = (message) => {
+          send(message);
+          queueMicrotask(() => target.receive(message));
+        };
+        source.link.onClose(() => target.link.close());
+      };
+      forward(left, right);
+      forward(right, left);
+      acceptG(left.link);
+      accept(right.link);
+      return left;
+    };
+    expect(g.getDirectory()).toEqual([
+      { id: "gateway", role: "gateway", connected: true },
+      { id: "b", role: "member", connected: false },
+      { id: "c", role: "member", connected: false },
+    ]);
+    const gb = connect(b, acceptB);
+    await waitFor(() => bn.getDirectory().some((entry) => entry.id === "c"));
+    expect(bn.getDirectory()).toEqual(g.getDirectory());
+    const gc = connect(c, acceptC);
+    await waitFor(() => bn.getDirectory().some((entry) => entry.id === "c" && entry.connected));
+    await waitFor(() =>
+      bn.getDirectory().some((entry) => entry.id === "c" && entry.nativeRoute === true),
+    );
+    expect(bn.getDirectory()).toEqual(g.getDirectory());
+    gc.link.close();
+    await waitFor(() => bn.getDirectory().some((entry) => entry.id === "c" && !entry.connected));
+    expect(g.getDirectory().find((entry) => entry.id === "c")?.connected).toBe(false);
+    expect(bn.getDirectory().find((entry) => entry.id === "c")?.nativeRoute).toBeUndefined();
+    const gc2 = connect(c, acceptC);
+    await waitFor(() => bn.getDirectory().some((entry) => entry.id === "c" && entry.connected));
+    await waitFor(() => bn.getDirectory().some((entry) => entry.id === "c" && entry.nativeRoute));
+    expect(bn.getDirectory()).toEqual(g.getDirectory());
+    gb.link.close();
+    expect(
+      bn
+        .getDirectory()
+        .filter((entry) => entry.id !== "b")
+        .every((entry) => !entry.connected),
+    ).toBe(true);
+    expect(bn.getDirectory().find((entry) => entry.id === "c")?.nativeRoute).toBeUndefined();
+    gc2.link.close();
+    await Promise.all([bn.close(), cn.close(), g.close()]);
+  });
+  it("clears pending directory and native capability timers on shutdown", async () => {
+    vi.useFakeTimers();
+    const node = await startNetworkNode({
+      identity: gateway,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: b }],
+      directory: true,
+    });
+    const link = fakeLink(b);
+    transport.listener!(link.link);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await node.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("rejects member directory spoofing and tolerates a legacy application rejection", async () => {
+    const node = await startNetworkNode({
+      identity: b,
+      tls,
+      listen: { host: "x", port: 0 },
+      peers: [{ identity: gateway }],
+      directory: true,
+    });
+    const link = fakeLink(gateway);
+    transport.listener!(link.link);
+    const probe = link.messages[0];
+    if (!probe || typeof probe !== "object" || !("id" in probe)) throw new Error("missing probe");
+    link.receive({ type: "application.error", id: probe.id });
+    const id = NodeCrypto.randomUUID();
+    link.receive({
+      type: "application.request",
+      id,
+      source: Buffer.from(c.id).toString("base64"),
+      target: Buffer.from(b.id).toString("base64"),
+      packet: Buffer.from(
+        'work-hub.directory.v1:{"type":"snapshot","revision":1,"entries":[]}',
+      ).toString("base64"),
+    });
+    const reply = link.nextMessage();
+    await reply;
+    expect(link.messages.at(-1)).toEqual({ type: "application.error", id });
+    expect(link.closed).toBe(false);
+    expect(node.getDirectory()).toEqual([
+      { id: "b", role: "member", connected: true },
+      { id: "gateway", role: "gateway", connected: true },
+    ]);
+    await node.close();
+  });
+
+  it("rejects a gateway roster that cannot fit in one directory packet", async () => {
+    const peers = Array.from({ length: 45 }, (_, index) => ({
+      identity: { id: `${index}-${"x".repeat(250)}`, role: "member" as const, pin: `pin-${index}` },
+    }));
+    await expect(
+      startNetworkNode({ identity: gateway, tls, peers, directory: true }),
+    ).rejects.toThrow("packet limit");
+  });
   it("waits for inbound close notification and observer cleanup before shutdown resolves", async () => {
     const states: string[] = [];
     const node = await startNetworkNode({
@@ -423,6 +802,7 @@ describe("application carrier", () => {
       target: Buffer.from(gateway.id).toString("base64"),
       packet: "",
     });
+    await vi.waitFor(() => expect(origin.messages).toHaveLength(1));
     expect(origin.messages).toEqual([{ type: "application.error", id }]);
     await expect(node.callApplication(b.id, "x".repeat(10 * 1024 + 1))).rejects.toThrow(
       "unavailable",
@@ -485,6 +865,7 @@ describe("application carrier", () => {
     expect(peer.closed).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
     peer.receive(request(id));
+    await vi.waitFor(() => expect(peer.messages).toHaveLength(4098));
     expect(peer.messages).toHaveLength(4098);
     peer.receive(request(id));
     expect(peer.messages).toHaveLength(4098);

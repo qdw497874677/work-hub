@@ -135,6 +135,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     register: () => Effect.die("Unexpected environment registration"),
     assertKnownAddress: () => Effect.die("Unexpected address check"),
     reconcilePlatform: () => Effect.die("Unexpected environment reconciliation"),
+    reconcilePersonalNetwork: () => Effect.die("Unexpected personal network reconciliation"),
     remove: () => Effect.die("Unexpected environment removal"),
     removeRoute: () => Effect.die("Unexpected route removal"),
     reorderRoutes: () => Effect.die("Unexpected route reorder"),

@@ -14,6 +14,7 @@ import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   BearerConnectionCredential,
+  BearerConnectionProfile,
   type ConnectionCatalogEntry,
   SshConnectionProfile,
   type ConnectionCredential,
@@ -23,6 +24,8 @@ import * as ConnectionCredentialStore from "./credentialStore.ts";
 import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
+  PersonalNetworkConnectionTarget,
+  BearerConnectionTarget,
   SshConnectionTarget,
   type ConnectionTarget,
 } from "./model.ts";
@@ -62,6 +65,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly primaryBearerToken?: string;
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
   readonly descriptorProtocolVersion?: number | null | undefined;
+  readonly fetch?: typeof fetch;
 }) => {
   const profiles = new Map(
     (options?.profiles ?? []).map((profile) => [profile.connectionId, profile]),
@@ -131,21 +135,24 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   });
 
   const layerDependencies = Layer.mergeAll(
-    RpcHttp.layerRemoteHttpClient((() =>
-      Promise.resolve(
-        Response.json({
-          environmentId: ENVIRONMENT_ID,
-          label: "Compatible environment",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0-test",
-          ...(options?.descriptorProtocolVersion === undefined
-            ? { orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION }
-            : options.descriptorProtocolVersion === null
-              ? {}
-              : { orchestrationProtocolVersion: options.descriptorProtocolVersion }),
-          capabilities: { repositoryIdentity: true },
-        }),
-      )) satisfies typeof fetch),
+    RpcHttp.layerRemoteHttpClient(
+      options?.fetch ??
+        ((() =>
+          Promise.resolve(
+            Response.json({
+              environmentId: ENVIRONMENT_ID,
+              label: "Compatible environment",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.0.0-test",
+              ...(options?.descriptorProtocolVersion === undefined
+                ? { orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION }
+                : options.descriptorProtocolVersion === null
+                  ? {}
+                  : { orchestrationProtocolVersion: options.descriptorProtocolVersion }),
+              capabilities: { repositoryIdentity: true },
+            }),
+          )) satisfies typeof fetch),
+    ),
     Layer.succeed(
       ConnectionProfileStore.ConnectionProfileStore,
       options?.profileStore ?? profileStore,
@@ -171,6 +178,86 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
 });
 
 describe("ConnectionResolver", () => {
+  it.effect("rejects direct and primary credentials aimed at a member mount", () =>
+    Effect.gen(function* () {
+      const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+        Effect.provide(yield* makeDependencies({ primaryBearerToken: "secret" })),
+      );
+      const mount = "https://owner.test/api/personal-network/members/peer";
+      const primary = new PrimaryConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "primary",
+        httpBaseUrl: mount,
+        wsBaseUrl: "wss://owner.test/",
+      });
+      expect(yield* Effect.flip(broker.prepare(catalogEntry(primary)))).toMatchObject({
+        reason: "configuration",
+      });
+      const target = new BearerConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "direct",
+        connectionId: "one",
+      });
+      const profile = new BearerConnectionProfile({
+        environmentId: ENVIRONMENT_ID,
+        label: "direct",
+        connectionId: "one",
+        httpBaseUrl: mount,
+        wsBaseUrl: "wss://owner.test/",
+      });
+      expect(
+        yield* Effect.flip(broker.prepare(catalogEntry(target, Option.some(profile)))),
+      ).toMatchObject({ reason: "configuration" });
+    }),
+  );
+  it.effect("prepares a same-origin cookie member route without a bearer", () =>
+    Effect.gen(function* () {
+      const previous = globalThis.location;
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: new URL("https://owner.test/"),
+      });
+      try {
+        const layerBroker = yield* makeDependencies({
+          fetch: async (input, init) => {
+            const request = input instanceof Request ? input : new Request(input, init);
+            expect(request.url).toBe(
+              "https://owner.test/api/personal-network/members/environment-1/.well-known/t3/environment",
+            );
+            expect(request.credentials).toBe("same-origin");
+            expect(request.redirect).toBe("error");
+            return Response.json({
+              environmentId: ENVIRONMENT_ID,
+              label: "Compatible environment",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.0.0-test",
+              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+              capabilities: { repositoryIdentity: true },
+            });
+          },
+        });
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(layerBroker),
+        );
+        const target = new PersonalNetworkConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          ownerEnvironmentId: EnvironmentId.make("owner"),
+          label: "peer",
+          connected: true,
+        });
+        const prepared = yield* broker.prepare(catalogEntry(target));
+        expect(prepared.httpBaseUrl).toBe(
+          "https://owner.test/api/personal-network/members/environment-1",
+        );
+        expect(prepared.socketUrl).toContain(
+          "wss://owner.test/api/personal-network/members/environment-1/ws",
+        );
+        expect(prepared.httpAuthorization).toBeNull();
+      } finally {
+        Object.defineProperty(globalThis, "location", { configurable: true, value: previous });
+      }
+    }),
+  );
   it.effect("blocks an old host during discovery before opening orchestration RPC", () =>
     Effect.gen(function* () {
       const layerBroker = yield* makeDependencies({ descriptorProtocolVersion: null });

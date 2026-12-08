@@ -16,6 +16,19 @@ const metadataClient = (httpClient: HttpClient.HttpClient, httpBaseUrl: string) 
   );
 
 describe("environment HTTP API clients", () => {
+  it.effect("keeps the member mount for metadata requests", () =>
+    Effect.gen(function* () {
+      const requested: Array<string> = [];
+      const client = yield* metadataClient(
+        recordingClient(requested),
+        "https://a.test/api/personal-network/members/peer",
+      );
+      yield* Effect.ignore(client.descriptor());
+      expect(requested).toEqual([
+        "https://a.test/api/personal-network/members/peer/.well-known/t3/environment",
+      ]);
+    }),
+  );
   it.effect("are reused per HTTP client and origin, and send through their own", () =>
     Effect.gen(function* () {
       const toFirst: Array<string> = [];

@@ -88,8 +88,65 @@ export function PersonalNetworkEnrollment({
           ) : undefined
         }
       />
+      {identity.isSuccess && !current && status.configured ? (
+        <SettingsRow
+          title={gt`Machines in this network`}
+          description={gt`This older configuration cannot be changed here.`}
+        >
+          <div className="mt-3 divide-y rounded-md border">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3">
+              <span className="text-sm font-medium">{gt`This machine`}</span>
+              <span className="text-xs text-muted-foreground">
+                {status.running ? gt`Running` : gt`Offline`}
+              </span>
+            </div>
+            {status.peerIds.map((peerId) => (
+              <div
+                key={peerId}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-3"
+              >
+                <span className="font-mono text-sm">{peerId.slice(0, 12)}</span>
+                <span className="text-xs text-muted-foreground">
+                  {status.running && status.connectedPeerIds.includes(peerId)
+                    ? gt`Connected`
+                    : gt`Offline`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </SettingsRow>
+      ) : null}
       {current ? (
         <>
+          <SettingsRow
+            title={gt`Machines in this network`}
+            description={gt`Connection status is reported by this machine.`}
+          >
+            <div className="mt-3 divide-y rounded-md border">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{gt`This machine`}</p>
+                  <p className="break-all font-mono text-xs text-muted-foreground">{current.id}</p>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {status.running ? gt`Running` : gt`Offline`}
+                </span>
+              </div>
+              {current.peerIds.map((peerId) => (
+                <PeerRow
+                  key={peerId}
+                  peerId={peerId}
+                  connected={status.running && status.connectedPeerIds.includes(peerId)}
+                  isMember={current.role === "member" && current.peerIds.length === 1}
+                  disabled={!canChange}
+                  onRemove={() => {
+                    setSelectedPeer(peerId);
+                    setStep("remove");
+                  }}
+                />
+              ))}
+            </div>
+          </SettingsRow>
           <SettingsRow
             title={gt`Machine ID`}
             description={<span className="break-all font-mono">{current.id}</span>}
@@ -137,21 +194,6 @@ export function PersonalNetworkEnrollment({
                   </>
                 )}
               </div>
-              {current.peerIds.length > 0 ? (
-                <div className="mt-3 space-y-2">
-                  {current.peerIds.map((peerId) => (
-                    <PeerRow
-                      key={peerId}
-                      peerId={peerId}
-                      disabled={!canChange}
-                      onRemove={() => {
-                        setSelectedPeer(peerId);
-                        setStep("remove");
-                      }}
-                    />
-                  ))}
-                </div>
-              ) : null}
             </details>
           </SettingsRow>
         </>
@@ -163,6 +205,7 @@ export function PersonalNetworkEnrollment({
           environmentId={environmentId}
           peerIds={current?.peerIds ?? []}
           selectedPeer={selectedPeer}
+          isMember={current?.role === "member" && current.peerIds.length === 1}
           canChange={Boolean(canChange)}
           onClose={() => setStep(null)}
           onChanged={() => {
@@ -177,23 +220,29 @@ export function PersonalNetworkEnrollment({
 
 function PeerRow({
   peerId,
+  connected,
+  isMember,
   disabled,
   onRemove,
 }: {
   peerId: string;
+  connected: boolean;
+  isMember: boolean;
   disabled: boolean;
   onRemove: () => void;
 }) {
   const gt = useGT();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="break-all font-mono text-xs">{peerId}</span>
-      <Button
-        size="xs"
-        variant="destructive-outline"
-        disabled={disabled}
-        onClick={onRemove}
-      >{gt`Remove peer`}</Button>
+    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3">
+      <div className="min-w-0">
+        <span className="block font-mono text-sm">{peerId.slice(0, 12)}</span>
+        <span className="text-xs text-muted-foreground">
+          {connected ? gt`Connected` : gt`Offline`}
+        </span>
+      </div>
+      <Button size="xs" variant="destructive-outline" disabled={disabled} onClick={onRemove}>
+        {isMember ? gt`Leave network` : gt`Remove peer`}
+      </Button>
     </div>
   );
 }
@@ -203,6 +252,7 @@ function EnrollmentDialog({
   environmentId,
   peerIds,
   selectedPeer,
+  isMember,
   canChange,
   onClose,
   onChanged,
@@ -211,6 +261,7 @@ function EnrollmentDialog({
   environmentId: EnvironmentId;
   peerIds: readonly string[];
   selectedPeer: string;
+  isMember: boolean;
   canChange: boolean;
   onClose: () => void;
   onChanged: () => void;
@@ -241,7 +292,9 @@ function EnrollmentDialog({
             ? gt`Approve request`
             : step === "finish"
               ? gt`Finish enrollment`
-              : gt`Remove peer`;
+              : isMember
+                ? gt`Leave network`
+                : gt`Remove peer`;
   const needsEndpoint = step === "invite" || (step === "init" && (host !== "" || port !== ""));
   const validPort = /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
   const valid =

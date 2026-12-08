@@ -2,7 +2,11 @@ import { WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
 
 export function createPersonalNetworkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -18,6 +22,24 @@ export function createPersonalNetworkEnvironmentAtoms<R, E>(
   return {
     status,
     identity,
+    consent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:personal-network:consent",
+      tag: WS_METHODS.personalNetworkConsent,
+    }),
+    members: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:personal-network:members",
+      tag: WS_METHODS.personalNetworkMembers,
+      idleTtlMs: 0,
+    }),
+    join: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:personal-network:join",
+      tag: WS_METHODS.personalNetworkJoin,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(status({ environmentId, input: {} }));
+          registry.refresh(identity({ environmentId, input: {} }));
+        }),
+    }),
     webAccess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:personal-network:web-access",
       tag: WS_METHODS.personalNetworkWebAccess,

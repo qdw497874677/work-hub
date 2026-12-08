@@ -31,6 +31,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import { MEMBER_ROUTE_SUBJECT_PREFIX } from "./memberRouteSubject.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -119,6 +120,15 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+}
+
+export function isPairedFullBrowser(session: AuthenticatedSession): boolean {
+  return (
+    session.method === "browser-session-cookie" &&
+    (session.subject === PAIRING_LINK_SUBJECT ||
+      session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT) &&
+    AuthStandardClientScopes.every((scope) => session.scopes.includes(scope))
+  );
 }
 
 const serverAuthInternalErrorContext = {
@@ -847,6 +857,13 @@ export const make = Effect.gen(function* () {
           : Effect.void,
       ),
       mapSessionVerificationErrors,
+      Effect.filterOrFail(
+        (session) => !session.subject.startsWith(MEMBER_ROUTE_SUBJECT_PREFIX),
+        () =>
+          new ServerAuthInvalidCredentialError({
+            diagnostic: "Member route sessions accept only target-local RPC tickets.",
+          }),
+      ),
       Effect.flatMap(rejectMcpClientAudience),
       Effect.map((session) => ({
         sessionId: session.sessionId,

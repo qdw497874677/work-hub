@@ -300,6 +300,8 @@ export const make = Effect.gen(function* () {
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       personalNetwork: true,
+      personalNetworkMembers: true,
+      personalNetworkNativeRoute: true,
       personalNetworkEnrollment: true,
       personalNetworkWebProjects: true,
       personalNetworkManagedWebAccess: true,

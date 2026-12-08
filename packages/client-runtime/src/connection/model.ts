@@ -41,11 +41,22 @@ export class SshConnectionTarget extends Schema.TaggedClass<SshConnectionTarget>
   },
 ) {}
 
+/** In-memory only; the owner connection supplies the authority and origin. */
+export class PersonalNetworkConnectionTarget extends Schema.TaggedClass<PersonalNetworkConnectionTarget>()(
+  "PersonalNetworkConnectionTarget",
+  {
+    ...ConnectionTargetBase,
+    ownerEnvironmentId: EnvironmentId,
+    connected: Schema.Boolean,
+  },
+) {}
+
 export const ConnectionTarget = Schema.Union([
   PrimaryConnectionTarget,
   BearerConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
+  PersonalNetworkConnectionTarget,
 ]);
 export type ConnectionTarget = typeof ConnectionTarget.Type;
 

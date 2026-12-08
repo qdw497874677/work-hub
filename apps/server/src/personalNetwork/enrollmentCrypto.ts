@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-type BundleKind = "invite" | "request" | "approval";
+type BundleKind = "invite" | "request" | "approval" | "environment-open";
 
 const MAX_TOKEN = 24 * 1024;
 const MAX_CERT = 8 * 1024;
@@ -92,7 +92,7 @@ function signedBytes(kind: BundleKind, cert: string, payload: unknown): Buffer {
 }
 
 function assertKind(kind: string): asserts kind is BundleKind {
-  if (kind !== "invite" && kind !== "request" && kind !== "approval")
+  if (kind !== "invite" && kind !== "request" && kind !== "approval" && kind !== "environment-open")
     throw new Error("Invalid bundle kind");
 }
 

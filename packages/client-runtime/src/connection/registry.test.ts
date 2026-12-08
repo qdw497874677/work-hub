@@ -554,6 +554,83 @@ function awaitConnectionState(
 }
 
 describe("EnvironmentRegistry", () => {
+  it.effect(
+    "keeps member routes ephemeral, shadowed by independent routes, and removes revoked data",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness([]);
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const members = [{ environmentId: BEARER_TARGET.environmentId, connected: true }];
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, members);
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target
+              ._tag,
+          ).toBe("PersonalNetworkConnectionTarget");
+          expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+            { ...members[0]!, connected: false },
+          ]);
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target,
+          ).toMatchObject({ _tag: "PersonalNetworkConnectionTarget", connected: false });
+          expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, members);
+          yield* registry.register(
+            new BearerConnectionRegistration({
+              target: BEARER_TARGET,
+              profile: BEARER_PROFILE,
+              credential: BEARER_CREDENTIAL,
+            }),
+          );
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target
+              ._tag,
+          ).toBe("BearerConnectionTarget");
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, members);
+          expect(
+            (yield* Ref.get(harness.storedCredentials)).get(BEARER_TARGET.connectionId),
+          ).toEqual(BEARER_CREDENTIAL);
+          yield* registry.remove(BEARER_TARGET.environmentId);
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target
+              ._tag,
+          ).toBe("PersonalNetworkConnectionTarget");
+          expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
+          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, []);
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).has(BEARER_TARGET.environmentId),
+          ).toBe(false);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+  it.effect("retains member data when a platform registration disappears", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([]);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+          { environmentId: BEARER_TARGET.environmentId, connected: false },
+        ]);
+        yield* registry.reconcilePlatform([
+          new BearerConnectionRegistration({
+            target: BEARER_TARGET,
+            profile: BEARER_PROFILE,
+            credential: BEARER_CREDENTIAL,
+          }),
+        ]);
+        yield* registry.reconcilePlatform([]);
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target,
+        ).toMatchObject({
+          _tag: "PersonalNetworkConnectionTarget",
+          connected: false,
+        });
+        expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+        expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
   it.effect("starts persisted environments independently", () =>
     Effect.gen(function* () {
       const bothLoadsStarted = yield* Deferred.make<void>();

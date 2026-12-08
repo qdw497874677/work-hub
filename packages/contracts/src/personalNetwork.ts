@@ -34,6 +34,54 @@ const Endpoint = Schema.Struct({
   port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
 });
 
+const JoinCapsule = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16 * 1024));
+export const PersonalNetworkJoinAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("create"), advertisedHost: Endpoint.fields.host }),
+  Schema.Struct({ type: Schema.Literal("inspect"), capsule: JoinCapsule }),
+  Schema.Struct({ type: Schema.Literal("join"), capsule: JoinCapsule, expectedGatewayPin: Pin }),
+  Schema.Struct({ type: Schema.Literal("approve"), requestDigest: Pin, expectedMemberPin: Pin }),
+  Schema.Struct({ type: Schema.Literal("deny"), requestDigest: Pin }),
+  Schema.Struct({ type: Schema.Literal("cancel") }),
+]);
+export type PersonalNetworkJoinAction = typeof PersonalNetworkJoinAction.Type;
+export const PersonalNetworkJoinResult = Schema.Struct({
+  ok: Schema.Boolean,
+  message: Schema.NullOr(Schema.String),
+  capsule: Schema.NullOr(JoinCapsule),
+  gateway: Schema.NullOr(Schema.Struct({ id: Id, pin: Pin, host: Endpoint.fields.host })),
+});
+export type PersonalNetworkJoinResult = typeof PersonalNetworkJoinResult.Type;
+
+export const PersonalNetworkMembers = Schema.Struct({
+  httpAccessAllowed: Schema.optionalKey(Schema.Boolean),
+  members: Schema.Array(
+    Schema.Struct({
+      id: Id,
+      role: Role,
+      connected: Schema.Boolean,
+      nativeRoute: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
+  pending: Schema.Array(
+    Schema.Struct({
+      memberId: Id,
+      memberPin: Pin,
+      requestDigest: Pin,
+      expiresAt: Schema.Number,
+    }),
+  ),
+  joining: Schema.NullOr(
+    Schema.Struct({
+      gatewayId: Id,
+      memberPin: Pin,
+      state: Schema.Literals(["waiting", "failed"]),
+      message: Schema.NullOr(Schema.String),
+    }),
+  ),
+  running: Schema.Boolean,
+});
+export type PersonalNetworkMembers = typeof PersonalNetworkMembers.Type;
+
 export const PersonalNetworkIdentity = Schema.Struct({
   id: Id,
   pin: Pin,

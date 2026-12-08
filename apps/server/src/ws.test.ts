@@ -847,7 +847,10 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
-  Layer.mock(PersonalNetwork.PersonalNetwork)({}),
+  Layer.mock(PersonalNetwork.PersonalNetwork)({
+    browserHttpAllowed: () => false,
+    isRouteSession: () => false,
+  }),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
   Layer.mock(PeerClientPairing.PeerClientPairing)({}),
@@ -2921,7 +2924,9 @@ it.effect("routes personal network RPCs through the production handler and autho
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-      Layer.succeed(PersonalNetwork.PersonalNetwork, {
+      Layer.mock(PersonalNetwork.PersonalNetwork)({
+        browserHttpAllowed: () => false,
+        isRouteSession: () => false,
         getStatus: Effect.succeed(status),
         getIdentity: Effect.succeed(null),
         enroll: () => Effect.succeed({ ok: true, message: null, identity: null, bundle: null }),

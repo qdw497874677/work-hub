@@ -51,7 +51,6 @@ import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-import { PersonalNetworkSettings } from "./PersonalNetworkSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -1915,33 +1914,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             />
           ))
         : null}
-      {environments
-        .filter(
-          (environment) =>
-            environment.connection.phase === "connected" &&
-            environment.serverConfig?.environment.capabilities.personalNetwork === true,
-        )
-        .map((environment) => (
-          <PersonalNetworkSettings
-            key={environment.environmentId}
-            environmentId={environment.environmentId}
-            environmentLabel={environment.label}
-            enrollmentAvailable={
-              environment.serverConfig?.environment.capabilities.personalNetworkEnrollment === true
-            }
-            webProjectsAvailable={
-              environment.serverConfig?.environment.capabilities.personalNetworkWebProjects === true
-            }
-            managedWebAccessAvailable={
-              environment.serverConfig?.environment.capabilities.personalNetworkManagedWebAccess ===
-              true
-            }
-            projectFileReadAvailable={
-              environment.serverConfig?.environment.capabilities.personalNetworkProjectFileRead ===
-              true
-            }
-          />
-        ))}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
     </SettingsPageContainer>

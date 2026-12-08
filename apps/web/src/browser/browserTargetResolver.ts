@@ -17,6 +17,8 @@ export { normalizeHostname, isLocalLoopbackHost } from "@t3tools/shared/hostClas
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
   if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
+  if (connection.target._tag === "PersonalNetworkConnectionTarget")
+    throw new Error("This member's local ports are not reachable through the browser entry.");
   return new URL(connection.httpBaseUrl);
 };
 
@@ -99,6 +101,8 @@ const resolveLoopbackUrl = (
   try {
     return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled);
   } catch {
+    if (readPreparedConnection(environmentId)?.target._tag === "PersonalNetworkConnectionTarget")
+      return "about:blank";
     return rawUrl;
   }
 };

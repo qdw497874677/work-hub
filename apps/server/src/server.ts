@@ -110,6 +110,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as PersonalNetwork from "./personalNetwork/runtime.ts";
+import * as PersonalNetworkMemberRoutes from "./personalNetwork/memberRoutes.ts";
 import * as WebProjectBridge from "./personalNetwork/webBridge.ts";
 import * as PersonalNetworkResources from "./personalNetwork/proxyResources.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
@@ -947,6 +948,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
+    PersonalNetworkMemberRoutes.layer,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

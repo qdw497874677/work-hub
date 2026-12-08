@@ -18,6 +18,7 @@ import {
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
+  PersonalNetworkConnectionTarget,
 } from "./model.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -39,6 +40,8 @@ export function connectionRouteId(target: ConnectionTarget): string {
       return "primary";
     case "RelayConnectionTarget":
       return RELAY_ROUTE_ID;
+    case "PersonalNetworkConnectionTarget":
+      return "personal-network";
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
       return target.connectionId;
@@ -83,6 +86,8 @@ export function targetWithLabel(target: ConnectionTarget, label: string): Connec
       return new RelayConnectionTarget({ ...target, label });
     case "SshConnectionTarget":
       return new SshConnectionTarget({ ...target, label });
+    case "PersonalNetworkConnectionTarget":
+      return new PersonalNetworkConnectionTarget({ ...target, label });
   }
 }
 
@@ -115,6 +120,8 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
       return "relay";
     case "SshConnectionTarget":
       return "ssh";
+    case "PersonalNetworkConnectionTarget":
+      return "public";
     case "PrimaryConnectionTarget":
     case "BearerConnectionTarget": {
       const hostname = routeHostname(route);

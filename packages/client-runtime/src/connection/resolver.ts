@@ -1,8 +1,8 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import type {
-  AuthClientPresentationMetadata,
+import {
   ExecutionEnvironmentDescriptor,
+  type AuthClientPresentationMetadata,
 } from "@t3tools/contracts";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Context from "effect/Context";
@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as HttpClient from "effect/http/HttpClient";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   appendClientConnectionParams,
@@ -44,7 +44,11 @@ import type {
   RelayConnectionTarget,
   SshConnectionTarget,
 } from "./model.ts";
-import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  type ConnectionAttemptError,
+} from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import {
   appendOrchestrationProtocol,
@@ -52,6 +56,22 @@ import {
 } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+
+function rejectMemberBearerEndpoint(httpBaseUrl: string) {
+  try {
+    return /^\/api\/personal-network\/members(?:\/|$)/.test(
+      decodeURIComponent(new URL(httpBaseUrl).pathname),
+    );
+  } catch {
+    return true;
+  }
+}
+
+const memberCredentialError = () =>
+  new ConnectionBlockedError({
+    reason: "configuration",
+    detail: "Personal network mounts cannot use direct credentials.",
+  });
 
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
@@ -99,6 +119,12 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
     target: PrimaryConnectionTarget,
   ) {
     const bearerToken = yield* auth.bearerToken;
+    if (
+      rejectMemberBearerEndpoint(target.httpBaseUrl) ||
+      rejectMemberBearerEndpoint(target.wsBaseUrl)
+    ) {
+      return yield* memberCredentialError();
+    }
     if (Option.isNone(bearerToken)) {
       return {
         environmentId: target.environmentId,
@@ -142,6 +168,12 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
           msg`Connection profile ${{ connectionId: target.connectionId }} is not a bearer connection.`,
         ),
       });
+    }
+    if (
+      rejectMemberBearerEndpoint(profile.httpBaseUrl) ||
+      rejectMemberBearerEndpoint(profile.wsBaseUrl)
+    ) {
+      return yield* memberCredentialError();
     }
     if (profile.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({
@@ -240,6 +272,12 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       target: profile.target,
       ...(savedToken === undefined ? {} : { bearerToken: savedToken }),
     });
+    if (
+      rejectMemberBearerEndpoint(prepared.bootstrap.httpBaseUrl) ||
+      rejectMemberBearerEndpoint(prepared.bootstrap.wsBaseUrl)
+    ) {
+      return yield* memberCredentialError();
+    }
     if (prepared.bearerToken !== savedToken) {
       yield* credentials.put(
         target.connectionId,
@@ -302,17 +340,56 @@ export const make = Effect.gen(function* () {
           return relay(target);
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
+        case "PersonalNetworkConnectionTarget":
+          return Effect.gen(function* () {
+            const origin = globalThis.location?.origin;
+            const id = target.environmentId;
+            if (!origin || id === "." || id === ".." || !/^https?:\/\//.test(origin)) {
+              return yield* new ConnectionBlockedError({
+                reason: "configuration",
+                detail: "Personal network requires a browser origin and a valid member ID.",
+              });
+            }
+            const httpBaseUrl = `${origin}/api/personal-network/members/${encodeURIComponent(id)}`;
+            const socket = new URL(`${httpBaseUrl}/ws`);
+            socket.protocol = socket.protocol === "https:" ? "wss:" : "ws:";
+            return {
+              environmentId: id,
+              label: target.label,
+              httpBaseUrl,
+              socketUrl: socket.toString(),
+              httpAuthorization: null,
+              target,
+            } satisfies PreparedConnection;
+          });
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
     const descriptor =
       authorizedDescriptor ??
-      (yield* fetchRemoteEnvironmentDescriptor({
-        httpBaseUrl: prepared.httpBaseUrl,
-      }).pipe(
-        Effect.mapError(mapRemoteEnvironmentError),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      ));
+      (target._tag === "PersonalNetworkConnectionTarget"
+        ? yield* HttpClient.get(`${prepared.httpBaseUrl}/.well-known/t3/environment`).pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
+            Effect.provideService(FetchHttpClient.RequestInit, {
+              credentials: "same-origin",
+              redirect: "error",
+            }),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.mapError(
+              (cause) =>
+                new ConnectionTransientError({
+                  reason: "endpoint-unavailable",
+                  detail: `Personal network descriptor unavailable: ${String(cause)}`,
+                }),
+            ),
+          )
+        : yield* fetchRemoteEnvironmentDescriptor({
+            httpBaseUrl: prepared.httpBaseUrl,
+          }).pipe(
+            Effect.mapError(mapRemoteEnvironmentError),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          ));
     if (descriptor.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({
         expected: target.environmentId,

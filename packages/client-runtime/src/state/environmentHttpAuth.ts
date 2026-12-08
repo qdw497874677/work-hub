@@ -193,6 +193,11 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   RemoteEnvironmentRequestError,
   Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
 > {
+  if (input.prepared.target._tag === "PersonalNetworkConnectionTarget")
+    return yield* new RemoteEnvironmentAuthFetchError({
+      message: "This HTTP operation is unavailable over a personal network connection.",
+      cause: input.prepared.target._tag,
+    });
   const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const reportHttpOriginTransportFailure = (failedOrigin: string) => {

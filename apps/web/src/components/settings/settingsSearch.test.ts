@@ -42,6 +42,11 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
+  it("finds the personal network detail page", () => {
+    expect(searchSettings("personal network")).toContainEqual(
+      expect.objectContaining({ id: "personal-network", to: "/settings/labs/personal-network" }),
+    );
+  });
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("network", ITEMS).map((item) => item.id)).toEqual(["network-access"]);

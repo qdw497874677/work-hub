@@ -45,6 +45,9 @@ import {
   PersonalNetworkSetEnabledInput,
   PersonalNetworkStatus,
   PersonalNetworkIdentity,
+  PersonalNetworkJoinAction,
+  PersonalNetworkJoinResult,
+  PersonalNetworkMembers,
   PersonalNetworkEnrollmentAction,
   PersonalNetworkEnrollmentResult,
   PersonalNetworkWebAccessInput,
@@ -156,6 +159,7 @@ import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
+  AuthSessionState,
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
@@ -688,6 +692,10 @@ export const WS_METHODS = {
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   personalNetworkStatus: "personalNetwork.status",
+  personalNetworkRouteSession: "personalNetwork.routeSession",
+  personalNetworkJoin: "personalNetwork.join",
+  personalNetworkConsent: "personalNetwork.consent",
+  personalNetworkMembers: "personalNetwork.members",
   personalNetworkSetEnabled: "personalNetwork.setEnabled",
   personalNetworkIdentity: "personalNetwork.identity",
   personalNetworkEnroll: "personalNetwork.enroll",
@@ -1169,6 +1177,27 @@ const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
 const WsPersonalNetworkStatusRpc = Rpc.make(WS_METHODS.personalNetworkStatus, {
   payload: Schema.Struct({}),
   success: PersonalNetworkStatus,
+  error: EnvironmentAuthorizationError,
+});
+const WsPersonalNetworkRouteSessionRpc = Rpc.make(WS_METHODS.personalNetworkRouteSession, {
+  payload: Schema.Struct({}),
+  success: AuthSessionState,
+  error: EnvironmentAuthorizationError,
+});
+const WsPersonalNetworkMembersRpc = Rpc.make(WS_METHODS.personalNetworkMembers, {
+  payload: Schema.Struct({}),
+  success: PersonalNetworkMembers,
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+const WsPersonalNetworkConsentRpc = Rpc.make(WS_METHODS.personalNetworkConsent, {
+  payload: Schema.Struct({ allow: Schema.Boolean }),
+  success: Schema.Struct({ allowed: Schema.Boolean }),
+  error: EnvironmentAuthorizationError,
+});
+const WsPersonalNetworkJoinRpc = Rpc.make(WS_METHODS.personalNetworkJoin, {
+  payload: PersonalNetworkJoinAction,
+  success: PersonalNetworkJoinResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -3005,6 +3034,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPersonalNetworkStatusRpc,
+  WsPersonalNetworkRouteSessionRpc,
+  WsPersonalNetworkJoinRpc,
+  WsPersonalNetworkMembersRpc,
+  WsPersonalNetworkConsentRpc,
   WsPersonalNetworkSetEnabledRpc,
   WsPersonalNetworkIdentityRpc,
   WsPersonalNetworkEnrollRpc,

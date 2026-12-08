@@ -20,6 +20,9 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PersonalNetwork from "./personalNetwork/runtime.ts";
+import { isMemberRpcAllowed } from "./personalNetwork/memberRpc.ts";
+import { memberRouteSessionState } from "./personalNetwork/memberSession.ts";
+import { MEMBER_ROUTE_SUBJECT_PREFIX } from "./auth/memberRouteSubject.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
@@ -3160,6 +3163,18 @@ export const layerWsRpc = (
         [WS_METHODS.peerLinksList]: (_input) =>
           peerLinks.list.pipe(Effect.map((links) => ({ links }))),
         [WS_METHODS.personalNetworkStatus]: () => personalNetwork.getStatus,
+        [WS_METHODS.personalNetworkRouteSession]: () =>
+          serverAuth
+            .getDescriptor()
+            .pipe(
+              Effect.flatMap((descriptor) =>
+                memberRouteSessionState(currentSession, descriptor, personalNetwork.isRouteSession),
+              ),
+            ),
+        [WS_METHODS.personalNetworkMembers]: () => personalNetwork.members(currentSessionId),
+        [WS_METHODS.personalNetworkConsent]: ({ allow }) =>
+          personalNetwork.consent(currentSession, allow),
+        [WS_METHODS.personalNetworkJoin]: (input) => personalNetwork.join(input),
         [WS_METHODS.personalNetworkSetEnabled]: ({ enabled }) =>
           personalNetwork.setEnabled(enabled),
         [WS_METHODS.personalNetworkIdentity]: () => personalNetwork.getIdentity,
@@ -4322,21 +4337,29 @@ export const layer = Layer.unwrap(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
             Effect.provide(
               Layer.merge(
-                RpcAuthorization.layer(session.scopes, (method, payload) => {
-                  // Anonymous product signal: the feature and its enum variant,
-                  // credited to the connecting client's surface only.
-                  const usage = featureUsage(method, payload);
-                  return usage === undefined
-                    ? Effect.void
-                    : analytics
-                        .record("feature.used", {
-                          ...usage,
-                          ...(clientAnalyticsProps.surface === undefined
-                            ? {}
-                            : { surface: clientAnalyticsProps.surface }),
-                        })
-                        .pipe(Effect.ignore);
-                }),
+                RpcAuthorization.layer(
+                  session.scopes,
+                  (method, payload) => {
+                    // Anonymous product signal: the feature and its enum variant,
+                    // credited to the connecting client's surface only.
+                    const usage = featureUsage(method, payload);
+                    return usage === undefined
+                      ? Effect.void
+                      : analytics
+                          .record("feature.used", {
+                            ...usage,
+                            ...(clientAnalyticsProps.surface === undefined
+                              ? {}
+                              : { surface: clientAnalyticsProps.surface }),
+                          })
+                          .pipe(Effect.ignore);
+                  },
+                  session.subject.startsWith(MEMBER_ROUTE_SUBJECT_PREFIX)
+                    ? (method, payload) =>
+                        personalNetwork.isRouteSession(session.sessionId) &&
+                        isMemberRpcAllowed(method, payload)
+                    : undefined,
+                ),
                 rpcInstrumentationLayer,
               ),
             ),

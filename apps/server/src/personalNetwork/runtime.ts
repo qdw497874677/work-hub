@@ -6,6 +6,18 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as Queue from "effect/Queue";
+import * as Deferred from "effect/Deferred";
+import { HttpServer } from "effect/http";
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import {
+  EnvironmentAuth,
+  isPairedFullBrowser,
+  type AuthenticatedSession,
+} from "../auth/EnvironmentAuth.ts";
+import { createMemberRpcConnector, type MemberRpcService } from "./memberRpc.ts";
+import type { EnvironmentChannel } from "./memberStreams.ts";
 import type {
   AuthSessionId,
   PersonalNetworkWebAccessInput,
@@ -16,6 +28,9 @@ import type {
   PersonalNetworkIdentity,
   PersonalNetworkEnrollmentAction,
   PersonalNetworkEnrollmentResult,
+  PersonalNetworkJoinAction,
+  PersonalNetworkJoinResult,
+  PersonalNetworkMembers,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
@@ -34,12 +49,31 @@ import {
 } from "./enrollmentStore.ts";
 import { startNetworkNode, type NetworkNodeOptions } from "./node.ts";
 import { accessOffline, projectsOffline, WebProjectBridge } from "./webBridge.ts";
+import { createJoinWorkflow } from "./joinWorkflow.ts";
 
 export class PersonalNetwork extends Context.Service<
   PersonalNetwork,
   {
     readonly getStatus: Effect.Effect<PersonalNetworkStatus>;
     readonly setEnabled: (enabled: boolean) => Effect.Effect<PersonalNetworkStatus>;
+    readonly members: (session: AuthSessionId) => Stream.Stream<PersonalNetworkMembers>;
+    readonly consent: (
+      session: AuthenticatedSession,
+      allow: boolean,
+    ) => Effect.Effect<{ allowed: boolean }>;
+    readonly browserHttpAllowed: (id: AuthSessionId) => boolean;
+    readonly awaitBrowserHttpRevocation: (id: AuthSessionId) => Effect.Effect<void>;
+    readonly isRouteSession: (id: AuthSessionId) => boolean;
+    readonly memberDescriptor: (
+      id: string,
+      session: AuthenticatedSession,
+    ) => Effect.Effect<ExecutionEnvironmentDescriptor | null>;
+    readonly openMember: (
+      id: string,
+      session: AuthenticatedSession,
+      callbacks: { message: (text: string) => void; closed: () => void },
+    ) => Effect.Effect<EnvironmentChannel, string>;
+    readonly join: (action: PersonalNetworkJoinAction) => Effect.Effect<PersonalNetworkJoinResult>;
     readonly getIdentity: Effect.Effect<PersonalNetworkIdentity | null>;
     readonly webAccess: (
       session: AuthSessionId,
@@ -60,6 +94,10 @@ type Roster = Extract<Config, { role: unknown }>;
 type Node = Awaited<ReturnType<typeof startNetworkNode>>;
 type Problem = "not-configured" | "policy" | "invalid-config" | "startup-failed" | "persist-failed";
 const isEnrollmentError = Schema.is(NetworkEnrollmentError);
+const descriptorRequest = "work-hub.environment-descriptor.v1";
+const decodeDescriptor = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ExecutionEnvironmentDescriptor),
+);
 
 const readConfig = () => readNetworkConfig().pipe(Effect.mapError((): Problem => "invalid-config"));
 
@@ -67,6 +105,8 @@ const openNode = Effect.fn("PersonalNetwork.openNode")(function* (
   config: Roster,
   onPeerState?: NetworkNodeOptions["onPeerState"],
   onApplication?: NetworkNodeOptions["onApplication"],
+  onDirectoryChange?: () => void,
+  createConnector?: (key: string) => MemberRpcService | undefined,
 ) {
   if (!allowsRemoteClients(yield* ManagedPolicy.ManagedPolicy))
     return yield* Effect.fail<Problem>("policy");
@@ -96,16 +136,29 @@ const openNode = Effect.fn("PersonalNetwork.openNode")(function* (
     try: () => prepareNetworkNode(config, id, tls),
     catch: (): Problem => "invalid-config",
   });
+  const connector = config.version === 2 ? createConnector?.(tls.key) : undefined;
   const node = yield* Effect.tryPromise({
     try: () =>
       startNetworkNode({
         ...options,
         ...(onPeerState && { onPeerState }),
         ...(onApplication && { onApplication }),
+        ...(onDirectoryChange && { directory: true, onDirectoryChange }),
+        ...(connector && {
+          acceptEnvironment: connector.acceptEnvironment,
+          verifyEnvironmentSource: (source, target, proof) => {
+            try {
+              connector.verifyGatewayOpen(source.id, target, proof);
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        }),
       }),
     catch: (): Problem => "startup-failed",
   });
-  return { node, id };
+  return { node, id, connector };
 });
 
 const make = Effect.gen(function* () {
@@ -119,8 +172,22 @@ const make = Effect.gen(function* () {
   let problem: Problem | null = null;
   let node: Node | null = null;
   let environmentId: string | null = null;
+  let connector: MemberRpcService | undefined;
+  const serverEnvironment = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment),
+  );
+  const auth = Option.getOrUndefined(yield* Effect.serviceOption(EnvironmentAuth));
+  const address = Option.getOrUndefined(
+    yield* Effect.serviceOption(HttpServer.HttpServer),
+  )?.address;
+  const consents = new Map<AuthSessionId, Deferred.Deferred<void>>();
   const connected = new Set<string>();
   const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WebProjectBridge));
+  let workflow: ReturnType<typeof createJoinWorkflow> | undefined;
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    for (const notify of listeners) notify();
+  };
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
   const configPath = path.join(stateDir, "personal-network", "config.json");
   const dependencies = yield* Effect.context<
@@ -139,6 +206,38 @@ const make = Effect.gen(function* () {
     peerIds: config && "role" in config ? config.peers.map((peer) => peer.id) : [],
     problem,
   });
+  const membersSnapshot = (): PersonalNetworkMembers => ({
+    running: node !== null && config?.enabled === true,
+    members:
+      node?.getDirectory?.() ??
+      (config && "peers" in config
+        ? config.peers.map((p) => ({ id: p.id, role: p.role, connected: false }))
+        : []),
+    pending: workflow?.pending() ?? [],
+    joining: workflow?.joining() ?? null,
+  });
+  const members = (sessionId: AuthSessionId) =>
+    Stream.callback<PersonalNetworkMembers>(
+      (mailbox) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const notify = () => {
+              Queue.offerUnsafe(mailbox, {
+                ...membersSnapshot(),
+                httpAccessAllowed: consents.has(sessionId),
+              });
+            };
+            listeners.add(notify);
+            notify();
+            return notify;
+          }),
+          (notify) =>
+            Effect.sync(() => {
+              listeners.delete(notify);
+            }),
+        ),
+      { bufferSize: 1, strategy: "sliding" },
+    );
   const launch = Effect.fn("PersonalNetwork.launch")(function* (roster: Roster) {
     const result = yield* openNode(
       roster,
@@ -146,15 +245,44 @@ const make = Effect.gen(function* () {
         if (state === "connected") connected.add(id);
         else connected.delete(id);
       },
-      roster.version === 2 && bridge
-        ? (source, packet, signal) => run(bridge.receive(roster.id, source, packet), { signal })
+      roster.version === 2
+        ? (source, packet, signal) =>
+            packet === descriptorRequest && serverEnvironment
+              ? run(serverEnvironment.getDescriptor.pipe(Effect.map((d) => JSON.stringify(d))), {
+                  signal,
+                })
+              : bridge
+                ? run(bridge.receive(roster.id, source, packet), { signal })
+                : Promise.reject(new Error("Unsupported application request"))
         : undefined,
+      changed,
+      (key) =>
+        auth && address && typeof address === "object" && "port" in address
+          ? createMemberRpcConnector({
+              auth,
+              key: () => key,
+              address: () => address,
+              roster: () =>
+                config?.version === 2 &&
+                roster.version === 2 &&
+                config.id === roster.id &&
+                config.cert === roster.cert
+                  ? config
+                  : null,
+              connected: (id) =>
+                node !== null &&
+                config?.enabled === true &&
+                (id === environmentId ||
+                  node.getDirectory().some((m) => m.id === id && m.connected)),
+            })
+          : undefined,
     ).pipe(Effect.provide(dependencies), Effect.result);
     if (result._tag === "Failure") {
       problem = result.failure;
       return;
     }
     node = result.success.node;
+    connector = result.success.connector;
     environmentId = result.success.id;
     problem = null;
   });
@@ -192,6 +320,11 @@ const make = Effect.gen(function* () {
       }),
     ),
   );
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      await workflow?.close();
+    }),
+  );
 
   const loaded = yield* readConfig().pipe(Effect.provide(dependencies), Effect.result);
   if (loaded._tag === "Failure") problem = loaded.failure;
@@ -204,8 +337,10 @@ const make = Effect.gen(function* () {
     }
   }
 
-  const setEnabled = Effect.fn("PersonalNetwork.setEnabled")(
-    function* (enabled: boolean) {
+  const setEnabledGuarded = Effect.fn("PersonalNetwork.setEnabled")(
+    function* (enabled: boolean, guard: () => boolean = () => true) {
+      if (!guard()) return snapshot();
+      if (!enabled) workflow?.reset();
       if (!config || !("role" in config)) {
         problem = problem === "invalid-config" ? problem : "not-configured";
         return snapshot();
@@ -249,10 +384,19 @@ const make = Effect.gen(function* () {
     },
     Effect.uninterruptible,
     lock.withPermits(1),
+    Effect.tap(() => Effect.sync(changed)),
   );
 
-  const enroll = Effect.fn("PersonalNetwork.enroll")(
-    function* (action: PersonalNetworkEnrollmentAction) {
+  const enrollGuarded = Effect.fn("PersonalNetwork.enroll")(
+    function* (action: PersonalNetworkEnrollmentAction, guard: () => boolean = () => true) {
+      if (!guard())
+        return {
+          ok: false,
+          message: "Invitation no longer active.",
+          identity: yield* getIdentity,
+          bundle: null,
+        };
+      if (action.type === "remove") workflow?.reset();
       // Do not overwrite a pending, unpersisted disable with an older snapshot from disk.
       if (dirty)
         return {
@@ -298,7 +442,65 @@ const make = Effect.gen(function* () {
     },
     Effect.uninterruptible,
     lock.withPermits(1),
+    Effect.tap(() => Effect.sync(changed)),
   );
+  workflow = createJoinWorkflow({
+    getRoster: () => (config?.version === 2 ? config : null),
+    tls: (roster) => run(tlsForEnrollment(roster, roster.id).pipe(Effect.provide(dependencies))),
+    enroll: (action, guard) => run(enrollGuarded(action, guard)),
+    enable: (guard) =>
+      run(setEnabledGuarded(true, guard)).then((status) => status.running && status.enabled),
+    allowed: () => allowsRemoteClients(policy),
+    changed,
+  });
+  const activeWorkflow = workflow;
+  const join = (action: PersonalNetworkJoinAction) => {
+    const handle = Effect.promise(() => activeWorkflow.handle(action));
+    // Cancellation must serialize with the commit that consumes the invitation, not its network round trips.
+    return action.type === "cancel" ? lock.withPermits(1)(handle) : handle;
+  };
+  const openMember = (
+    id: string,
+    session: AuthenticatedSession,
+    callbacks: { message: (text: string) => void; closed: () => void },
+  ) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        const active = node;
+        if (
+          !active ||
+          !connector ||
+          !config?.enabled ||
+          !isPairedFullBrowser(session) ||
+          !allowsRemoteClients(policy)
+        )
+          throw new Error();
+        const channel = await active.openEnvironment(id, connector.sign(id, session), callbacks);
+        if (signal.aborted || active !== node || !config.enabled) {
+          channel.close();
+          throw new Error();
+        }
+        return channel;
+      },
+      catch: () => "Member connection unavailable",
+    });
+  const memberDescriptor = (id: string, session: AuthenticatedSession) =>
+    Effect.tryPromise({
+      try: async () => {
+        const active = node;
+        if (
+          !active ||
+          !config?.enabled ||
+          !isPairedFullBrowser(session) ||
+          !allowsRemoteClients(policy) ||
+          !active.getDirectory().some((d) => d.id === id && d.nativeRoute && d.connected)
+        )
+          return null;
+        const parsed = decodeDescriptor(await active.callApplication(id, descriptorRequest));
+        return active === node && config.enabled && parsed.environmentId === id ? parsed : null;
+      },
+      catch: () => null,
+    }).pipe(Effect.orElseSucceed(() => null));
 
   const webAccess = Effect.fn("PersonalNetwork.webAccess")(function* (
     session: AuthSessionId,
@@ -319,9 +521,34 @@ const make = Effect.gen(function* () {
   });
   return PersonalNetwork.of({
     getStatus: Effect.sync(snapshot),
-    setEnabled,
+    setEnabled: setEnabledGuarded,
     getIdentity,
-    enroll,
+    enroll: enrollGuarded,
+    members,
+    join,
+    memberDescriptor,
+    openMember,
+    isRouteSession: (id) => !!node && !!connector?.isRouteSession(id),
+    consent: Effect.fn("PersonalNetwork.consent")((session: AuthenticatedSession, allow: boolean) =>
+      Effect.sync(() => {
+        const previous = consents.get(session.sessionId);
+        if (!allow || !isPairedFullBrowser(session) || !allowsRemoteClients(policy)) {
+          consents.delete(session.sessionId);
+          if (previous) Deferred.doneUnsafe(previous, Effect.void);
+        } else if (!previous && consents.size < 256)
+          consents.set(session.sessionId, Deferred.makeUnsafe<void>());
+        changed();
+        return { allowed: consents.has(session.sessionId) };
+      }),
+    ),
+    browserHttpAllowed: (id) => consents.has(id),
+    awaitBrowserHttpRevocation: Effect.fn("PersonalNetwork.awaitBrowserHttpRevocation")(
+      (id: AuthSessionId) =>
+        Effect.suspend(() => {
+          const grant = consents.get(id);
+          return grant ? Deferred.await(grant) : Effect.void;
+        }),
+    ),
     webAccess,
     webProjects,
   });

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
+  AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthStandardClientScopes,
   AuthEnvironmentMaintainScope,
@@ -129,6 +130,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,
   [WS_METHODS.personalNetworkSetEnabled]: AuthAccessWriteScope,
   [WS_METHODS.personalNetworkEnroll]: AuthAccessWriteScope,
+  [WS_METHODS.personalNetworkJoin]: AuthAccessWriteScope,
+  [WS_METHODS.personalNetworkConsent]: AuthAccessWriteScope,
+  [WS_METHODS.personalNetworkMembers]: AuthAccessReadScope,
   [WS_METHODS.personalNetworkWebAccess]: AuthAccessWriteScope,
   [WS_METHODS.personalNetworkWebProjects]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
@@ -155,7 +159,11 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
-  if (method === WS_METHODS.personalNetworkEnroll || method === WS_METHODS.personalNetworkWebAccess)
+  if (
+    method === WS_METHODS.personalNetworkJoin ||
+    method === WS_METHODS.personalNetworkEnroll ||
+    method === WS_METHODS.personalNetworkWebAccess
+  )
     return AuthStandardClientScopes;
   if (method === WS_METHODS.personalNetworkWebProjects && input !== undefined) {
     return personalNetworkOperationScopes(decodePersonalNetworkWebProjects(input).operation);

@@ -59,6 +59,8 @@ function parseAssetCollectionKey(
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
   try {
+    // Mounted members do not serve signed assets yet; a root-relative link would hit the entry machine.
+    if (new URL(httpBaseUrl).pathname.startsWith("/api/personal-network/members/")) return null;
     return new URL(relativeUrl, httpBaseUrl).toString();
   } catch {
     return null;
@@ -269,6 +271,7 @@ export function createAssetEnvironmentAtoms<R, E>(
       : null;
     if (
       !local ||
+      supervisor.target._tag === "PersonalNetworkConnectionTarget" ||
       local.environmentId === supervisor.target.environmentId ||
       !(
         error._tag === "AssetWorkspaceAssetNotFoundError" ||

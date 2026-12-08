@@ -31,25 +31,17 @@ A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, Work Hub 
 
 ### Enroll machines in a personal network
 
-Personal network enrollment connects machines to one gateway and remembers the relationship on each server. Enrollment alone gives neither browsers nor agents access to another machine's data. The machines use a separate encrypted connection; their web addresses do not have to use Tailscale or HTTPS.
+Choose one always-on machine as the gateway. Open **Settings → Labs → Personal network** on that machine and select **Create network**. Choose an address the other machines can reach. The machines need OpenSSL, but not Tailscale or a public HTTPS certificate.
 
-1. On each machine, open **Settings → Environments → Personal network → Set up** in the web or desktop app. Choose one gateway and make the others members. Configure a listening address and port on the side that will **receive** the connection. Setup creates the local identity (OpenSSL must be available); it leaves the network switched off.
-2. Open **Advanced enrollment**. On the gateway, create an invitation for the member's machine ID. Choose which side dials and enter the other side's reachable address. On the member, paste the invitation and verify the gateway fingerprint through a separate trusted channel.
-3. Take the public request back to the gateway, verify the member fingerprint independently, and approve. Paste the approval on the member to finish. Complete the exchange within ten minutes. Exchange only the public text shown in the dialog, never private keys.
-4. Turn on **Enable personal network** on both machines. Closing the browser does not disconnect them. Turning it off stops this machine's connections but keeps its roster; **Remove peer** drops the local trust and closes the connection. Remove the entry on the other machine as well to stop further connection attempts.
+1. Copy the gateway's invitation and send it privately to the machine you want to add. On that machine, open **Join a network**, paste the invitation, and check the gateway's fingerprint. An invitation expires after ten minutes.
+2. On the gateway, compare the pending machine's fingerprint with the one shown on that machine and approve it. No return code is needed. Keep the gateway reachable: the invitation uses a temporary TLS port as well as the configured connection port. Use **Advanced → Manual enrollment** if only a fixed port or the reverse connection direction is available.
+3. Open your usual sidebar. In a fully paired web browser, a connected member's conversations appear alongside the others. They live on the member, not on the gateway. You do not add the environment again or approve projects individually. Only admit machines you trust with your projects.
 
-For a stopped server, `work-hub network --help` provides the same enrollment steps using files. Enrollment does not replace an existing manually provisioned identity.
+If you open the entry machine by its numeric LAN address over HTTP, explicitly select **Allow for this browser** in Personal network settings. Anyone able to intercept that first connection could read or change the session. The machine-to-machine connection is still encrypted. The choice applies to that browser session only; turn it off there to cut its LAN HTTP access. Use HTTPS instead on untrusted networks.
 
-### Manage a browser's access to another machine
+Closing the browser does not disconnect the machines. Turning off the network keeps the roster. Removing a member on the gateway cuts its network access without deleting conversations or revoking a separately paired direct connection. Leaving on a member removes its local trust; remove its entry on the gateway as well.
 
-Pair your browser with the **entry** machine. In **Settings → Environments → Personal network**, request access using the **target** machine's ID. Give the public request to a target administrator through a trusted channel. The administrator checks the entry machine's ID independently and chooses what to allow in the same settings on the target. Return the public approval and activate it in the browser session that made the request.
-
-- **Project titles** lets you list, read and rename project titles. Existing title approvals stay limited to those operations.
-- **Trusted entry, one project** lets the target administrator select a project and explicitly allow viewing its session titles, reading text files, or listing existing terminals. Text-file access is currently limited to the first 1 KiB of a regular file directly in a Linux project's root. It does not follow links. Listing terminals does not start a terminal, show its output or authorize commands. No grant here permits sending messages or editing files.
-
-Both machines remember the approval. Refreshing the page doesn't give it to a different browser session. To change the scope, revoke the old grant and approve a new request. Use **Revoke** on either machine to stop new operations. The entry may still show a saved grant after the target revokes it, but it cannot use it. Grants last at most 24 hours.
-
-Use HTTPS for the browser connection whenever possible. If you explicitly continue over HTTP on a trusted LAN, someone on the path between your browser and the entry machine could read or change your session, even though the connections between machines are encrypted. The entry machine acts on behalf of this session; this is not an independent signature from your device. Do not use unencrypted browser access on a public or untrusted network.
+This experimental route supports the conversation sidebar without copying history. It does not yet replace a direct connection for every feature: use a directly paired environment for file transfers, terminals, device and browser streams, or other unsupported operations.
 
 ### Tailscale HTTPS
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import {
+  AuthSessionId,
+  EnvironmentId,
+  WS_METHODS,
+  type AuthSessionState,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,6 +19,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
+  PersonalNetworkConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -51,15 +57,17 @@ const rpcSession = (): RpcSession => ({ closed: Effect.never }) as unknown as Rp
 
 const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
   reply: (requestNumber: number) => Promise<Response>,
+  prepared: PreparedConnection = PREPARED,
+  initialSession: RpcSession = rpcSession(),
 ) {
   let requestCount = 0;
   const originChecks = yield* Ref.make(0);
-  const transport = yield* SubscriptionRef.make(Option.some(rpcSession()));
+  const transport = yield* SubscriptionRef.make(Option.some(initialSession));
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
     session: transport,
-    prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+    prepared: yield* SubscriptionRef.make(Option.some(prepared)),
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
@@ -106,6 +114,38 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
 
 describe("environment session state", () => {
+  it.effect("reads a mounted member session from its verified RPC transport, never HTTP", () =>
+    Effect.gen(function* () {
+      const target = new PersonalNetworkConnectionTarget({
+        environmentId: TARGET.environmentId,
+        label: "Member C",
+        ownerEnvironmentId: EnvironmentId.make("owner-b"),
+        connected: true,
+      });
+      const member = { ...SESSION, sessionId: AuthSessionId.make("c-route") };
+      let rpcCalls = 0;
+      const transport = {
+        client: {
+          [WS_METHODS.personalNetworkRouteSession]: () =>
+            Effect.sync(() => {
+              rpcCalls += 1;
+              return member;
+            }),
+        },
+        closed: Effect.never,
+      } as unknown as RpcSession;
+      const harness = yield* makeHarness(
+        () => {
+          throw new Error("unexpected HTTP");
+        },
+        { ...PREPARED, target },
+        transport,
+      );
+      expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: member });
+      expect(rpcCalls).toBe(1);
+      expect(yield* Ref.get(harness.originChecks)).toBe(0);
+    }),
+  );
   it.effect("fetches permissions again when the connection is re-established", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness((requestNumber) =>

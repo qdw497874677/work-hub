@@ -35,7 +35,7 @@ import type {
   PersistedConnectionTarget,
   SupervisorConnectionState,
 } from "./model.ts";
-import { ConnectionBlockedError } from "./model.ts";
+import { ConnectionBlockedError, PersonalNetworkConnectionTarget } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -126,6 +126,14 @@ export class EnvironmentRegistry extends Context.Service<
     ) => Effect.Effect<void, ConnectionBlockedError>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
+    ) => Effect.Effect<void>;
+    /** Replaces the owner's transient, already-authorized member snapshot. */
+    readonly reconcilePersonalNetwork: (
+      ownerEnvironmentId: EnvironmentId,
+      members: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly connected: boolean;
+      }>,
     ) => Effect.Effect<void>;
     readonly remove: (
       environmentId: EnvironmentId,
@@ -292,6 +300,15 @@ export const make = Effect.gen(function* () {
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
   >(new Map());
   const platformEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
+  const personalNetworkMembers = yield* Ref.make<
+    ReadonlyMap<
+      EnvironmentId,
+      {
+        readonly ownerEnvironmentId: EnvironmentId;
+        readonly connected: boolean;
+      }
+    >
+  >(new Map());
   const persistedEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(persistedRoutesByEnvironment.keys()),
   );
@@ -527,6 +544,95 @@ export const make = Effect.gen(function* () {
     yield* createServiceScope(entry);
   });
 
+  const personalNetworkEntry = (
+    environmentId: EnvironmentId,
+    member: { readonly ownerEnvironmentId: EnvironmentId; readonly connected: boolean },
+  ): ConnectionCatalogEntry => ({
+    target: new PersonalNetworkConnectionTarget({ environmentId, ...member, label: environmentId }),
+    profile: Option.none(),
+    enabled: member.connected,
+  });
+
+  const reconcilePersonalNetworkLock = yield* Semaphore.make(1);
+  const reconcilePersonalNetwork = Effect.fn("EnvironmentRegistry.reconcilePersonalNetwork")(
+    function* (
+      ownerEnvironmentId: EnvironmentId,
+      members: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly connected: boolean;
+      }>,
+    ) {
+      const previous = yield* Ref.get(personalNetworkMembers);
+      const next = new Map(previous);
+      for (const [id, member] of next)
+        if (member.ownerEnvironmentId === ownerEnvironmentId) next.delete(id);
+      for (const member of members) {
+        if (member.environmentId !== ownerEnvironmentId)
+          next.set(member.environmentId, { ownerEnvironmentId, connected: member.connected });
+      }
+      yield* Ref.set(personalNetworkMembers, next);
+      const affected = new Set([...previous.keys(), ...next.keys()]);
+      yield* Effect.forEach(
+        affected,
+        (id) =>
+          withLeaseLock(
+            id,
+            Effect.gen(function* () {
+              const entry = (yield* SubscriptionRef.get(entries)).get(id);
+              const member = next.get(id);
+              if (member !== undefined) {
+                if (
+                  entry === undefined ||
+                  (entry.target._tag === "PersonalNetworkConnectionTarget" &&
+                    entry.target.ownerEnvironmentId !== member.ownerEnvironmentId)
+                ) {
+                  yield* installEntryLocked(personalNetworkEntry(id, member));
+                } else if (
+                  entry.target._tag === "PersonalNetworkConnectionTarget" &&
+                  entry.target.connected !== member.connected
+                ) {
+                  const updated = {
+                    ...entry,
+                    enabled: member.connected,
+                    target: new PersonalNetworkConnectionTarget({
+                      ...entry.target,
+                      connected: member.connected,
+                    }),
+                  };
+                  yield* SubscriptionRef.update(entries, (current) =>
+                    new Map(current).set(id, updated),
+                  );
+                  yield* SubscriptionRef.update(serviceScopes, (current) => {
+                    const lease = current.get(id);
+                    return lease === undefined
+                      ? current
+                      : new Map(current).set(id, { ...lease, entry: updated });
+                  });
+                  const lease = (yield* SubscriptionRef.get(serviceScopes)).get(id);
+                  if (lease !== undefined) {
+                    yield* member.connected
+                      ? lease.supervisor.connect
+                      : lease.supervisor.disconnect;
+                  }
+                }
+              } else if (entry?.target._tag === "PersonalNetworkConnectionTarget") {
+                yield* closeServiceScope(id);
+                yield* SubscriptionRef.update(entries, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(id);
+                  return updated;
+                });
+                yield* cache.clear(id).pipe(Effect.ignore);
+                yield* ownedDataCleanup.clear(id);
+              }
+            }),
+          ),
+        { discard: true },
+      );
+    },
+    reconcilePersonalNetworkLock.withPermits(1),
+  );
+
   const forgetRoutingTrust = (
     environmentId: EnvironmentId,
     operation: "register-connection" | "set-connection-routes",
@@ -596,7 +702,9 @@ export const make = Effect.gen(function* () {
         if (options?.knownAddressOnly === true) {
           yield* assertKnownAddress(incoming);
         }
-        const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        const current = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        const previous =
+          current?.target._tag === "PersonalNetworkConnectionTarget" ? undefined : current;
         let entry = registered;
         if (previous !== undefined) {
           // Keep the saved label (a local rename) unless Work Hub Connect, which owns relay labels, sent it.
@@ -651,7 +759,11 @@ export const make = Effect.gen(function* () {
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
       return yield* new PlatformEnvironmentRemovalError({ environmentId });
     }
-    return yield* getEntry(environmentId);
+    const entry = yield* getEntry(environmentId);
+    if (entry.target._tag === "PersonalNetworkConnectionTarget") {
+      return yield* new PlatformEnvironmentRemovalError({ environmentId });
+    }
+    return entry;
   });
 
   const installPlatformRegistration = Effect.fn("EnvironmentRegistry.installPlatformRegistration")(
@@ -834,20 +946,24 @@ export const make = Effect.gen(function* () {
               ),
             );
           }
-          yield* Effect.all(
-            [
-              cache.clear(environmentId).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not clear cached environment data after removal.", {
-                    environmentId,
-                    error,
-                  }),
+          const memberOwner = (yield* Ref.get(personalNetworkMembers)).get(environmentId);
+          if (memberOwner === undefined)
+            yield* Effect.all(
+              [
+                cache.clear(environmentId).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not clear cached environment data after removal.", {
+                      environmentId,
+                      error,
+                    }),
+                  ),
                 ),
-              ),
-              ownedDataCleanup.clear(environmentId),
-            ],
-            { concurrency: "unbounded", discard: true },
-          );
+                ownedDataCleanup.clear(environmentId),
+              ],
+              { concurrency: "unbounded", discard: true },
+            );
+          if (memberOwner !== undefined)
+            yield* installEntryLocked(personalNetworkEntry(environmentId, memberOwner));
           return true;
         }),
       );
@@ -895,6 +1011,9 @@ export const make = Effect.gen(function* () {
       });
     }
     const entry = yield* getEntry(environmentId);
+    if (entry.target._tag === "PersonalNetworkConnectionTarget") {
+      return yield* new PlatformEnvironmentRemovalError({ environmentId });
+    }
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
@@ -909,20 +1028,24 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
-    yield* Effect.all(
-      [
-        cache.clear(environmentId).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not clear cached environment data after removal.", {
-              environmentId,
-              error,
-            }),
+    const memberOwner = (yield* Ref.get(personalNetworkMembers)).get(environmentId);
+    if (memberOwner !== undefined)
+      yield* installEntryLocked(personalNetworkEntry(environmentId, memberOwner));
+    if (memberOwner === undefined)
+      yield* Effect.all(
+        [
+          cache.clear(environmentId).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not clear cached environment data after removal.", {
+                environmentId,
+                error,
+              }),
+            ),
           ),
-        ),
-        ownedDataCleanup.clear(environmentId),
-      ],
-      { concurrency: "unbounded", discard: true },
-    );
+          ownedDataCleanup.clear(environmentId),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
 
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);
@@ -970,6 +1093,8 @@ export const make = Effect.gen(function* () {
         }
         const entry = (yield* SubscriptionRef.get(entries)).get(input.environmentId);
         if (entry === undefined) return Option.none<ConnectionCatalogEntry>();
+        if (entry.target._tag === "PersonalNetworkConnectionTarget")
+          return Option.none<ConnectionCatalogEntry>();
         const routes = mergeLearnedRoutes({
           entry,
           activeRoute: input.activeRoute,
@@ -1132,6 +1257,12 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         const entry = yield* getEntry(environmentId);
+        if (entry.target._tag === "PersonalNetworkConnectionTarget") {
+          return yield* new ConnectionBlockedError({
+            reason: "unsupported",
+            detail: "Personal network routes are managed by the owner.",
+          });
+        }
         const retryUnsupported = enabled && entry.unsupportedReason !== undefined;
         if (retryUnsupported && !hasSavedBearerRoute(entry)) {
           return yield* new ConnectionBlockedError({
@@ -1266,6 +1397,7 @@ export const make = Effect.gen(function* () {
     register,
     assertKnownAddress,
     reconcilePlatform,
+    reconcilePersonalNetwork,
     remove,
     removeRoute,
     reorderRoutes,
