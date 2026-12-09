@@ -202,11 +202,13 @@ jobs:
             arch: arm64
             rust_target: aarch64-unknown-linux-gnu
             resource_key: linux-arm64
-          - runner: macos-15
+          - runner: macos-15-intel
             platform: mac
             arch: arm64
             rust_target: aarch64-apple-darwin
             resource_key: darwin-arm64
+            exe_target: darwin-arm64
+            cross_build: true
           - runner: windows-2025
             platform: win
             arch: x64
@@ -299,7 +301,14 @@ jobs:
         shell: bash
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
-        run: node apps/server/scripts/cli.ts build-exe
+          EXE_TARGET: ${{ matrix.exe_target }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$EXE_TARGET" ]]; then
+            node apps/server/scripts/cli.ts build-exe --target "$EXE_TARGET"
+          else
+            node apps/server/scripts/cli.ts build-exe
+          fi
 
       - name: Package CLI archive
         shell: bash
@@ -316,10 +325,30 @@ jobs:
           --output-dir release-cli
 
       - name: Smoke-test CLI archive
+        if: matrix.cross_build != true
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$RELEASE_VERSION"
+
+      - name: Verify cross-built macOS arm64 archive
+        if: matrix.cross_build == true && matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_dir="$RUNNER_TEMP/verify-cross"
+          rm -rf "$verify_dir"
+          mkdir -p "$verify_dir"
+          tar -xzf release-cli/*.tar.gz -C "$verify_dir"
+          root_dir="$(find "$verify_dir" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          test -f "$root_dir/work-hub"
+          test -f "$root_dir/client/index.html"
+          test -f "$root_dir/resource-monitor/t3-resource-monitor"
+          test -d "$root_dir/node_modules"
+          lipo -info "$root_dir/work-hub" | grep -q "arm64"
+          lipo -info "$root_dir/resource-monitor/t3-resource-monitor" | grep -q "arm64"
+          codesign --verify --strict "$root_dir/work-hub"
+          codesign --verify --strict "$root_dir/resource-monitor/t3-resource-monitor"
 
       - name: Upload CLI archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
