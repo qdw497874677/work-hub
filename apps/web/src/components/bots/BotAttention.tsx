@@ -1,8 +1,8 @@
 import {
-  type BotId,
   type BotAttentionSnapshot,
-  type BotProfile,
+  type BotId,
   type BotPostId,
+  type BotProfile,
   type BotRoomId,
   type BotWorkId,
   type EnvironmentId,
@@ -10,14 +10,20 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
+import { CheckCircle2Icon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+
 import { useQuietThreadShells } from "../../state/entities";
+import { SettingsGroup } from "../settings/SettingsGroup";
+import { SettingsSection } from "../settings/settingsLayout";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useBotCommands } from "./botCommands";
 import { BotRequestCard } from "./BotRequestCard";
-import { loadBotRequestBindings } from "./botRequestBindings";
 import { groupAttentionRequests } from "./botAttentionRequests";
+import { loadBotRequestBindings } from "./botRequestBindings";
 
 export function BotAttention({
   environmentId,
@@ -56,6 +62,7 @@ export function BotAttention({
     rows: readonly { botId: BotId; threadId: ThreadId }[];
   } | null>(null);
   const [bindingError, setBindingError] = useState<string | null>(null);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- join native pending shells to their authorized bot bindings and refresh on bot revisions
   useEffect(() => {
     let active = true;
@@ -84,6 +91,7 @@ export function BotAttention({
       unsubscribe();
     };
   }, [commands, environmentId, gt, pendingKey, reloadKey]);
+
   const visibleItems =
     attention?.waitingItems.filter((item) => filter === "all" || item.botId === filter) ?? [];
   const held =
@@ -105,22 +113,32 @@ export function BotAttention({
     bots,
     filter,
   );
+  const nothingWaiting =
+    attention !== null &&
+    pending.size === 0 &&
+    failures.length === 0 &&
+    visibleItems.length === 0 &&
+    held.length === 0 &&
+    !bindingError &&
+    !attentionError;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold">
+          <h2 className="text-lg font-semibold">
             <T>Needs You</T>
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             <T>
-              Conversation requests, items and rooms that need your attention in this environment.
+              Conversation requests, items, and group discussions waiting on your input in this
+              environment.
             </T>
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select value={filter} onValueChange={(value) => value && setFilter(value)}>
-            <SelectTrigger className="w-48">
+            <SelectTrigger size="sm" className="w-44">
               <SelectValue>{filter === "all" ? gt`All bots` : name(filter)}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
@@ -135,225 +153,256 @@ export function BotAttention({
             </SelectPopup>
           </Select>
           <Button
+            size="sm"
             variant="outline"
             onClick={() => {
               setReloadKey((n) => n + 1);
               onRefresh();
             }}
           >
+            <RefreshCwIcon />
             <T>Refresh</T>
           </Button>
         </div>
       </div>
-      <section className="space-y-2">
-        <h3 className="font-medium">
-          <T>Conversation requests</T>
-        </h3>
-        {bindingError && filter !== "all" ? (
-          <p role="alert" className="text-sm text-destructive">
-            {bindingError}
-          </p>
-        ) : !currentBindings && filter !== "all" ? (
-          <p className="text-sm text-muted-foreground">
-            <T>Loading…</T>
-          </p>
-        ) : pending.size ? (
-          [...pending].map(([threadId, matchedBots]) => (
-            <BotRequestCard
-              key={threadId}
-              threadRef={{ environmentId, threadId }}
-              bots={matchedBots}
-              title={
-                shells.find(
-                  (shell) => shell.environmentId === environmentId && shell.id === threadId,
-                )?.title ?? threadId
-              }
-            />
-          ))
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            <T>No conversation requests.</T>
-          </p>
-        )}
-      </section>
-      {attentionError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <T>Could not load items, rooms and delivery failures.</T>
-        </p>
-      ) : !attention ? (
-        <p className="text-sm text-muted-foreground">
-          <T>Loading…</T>
-        </p>
+
+      {nothingWaiting ? (
+        <SettingsGroup divided={false}>
+          <Empty size="compact">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CheckCircle2Icon />
+              </EmptyMedia>
+              <EmptyTitle>
+                <T>All clear</T>
+              </EmptyTitle>
+              <EmptyDescription>
+                <T>No conversation requests, waiting items, failures, or paused rooms right now.</T>
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </SettingsGroup>
       ) : (
         <div className="space-y-6">
-          <section className="space-y-2">
-            <h3 className="font-medium">
-              <T>Delivery and run failures</T>
-            </h3>
-            {failures.length ? (
-              failures.map((failure) => {
-                const threadId =
-                  failure.kind === "work"
-                    ? failure.threadId
-                    : failure.kind === "answer"
-                      ? null
-                      : failure.sourceThreadId;
-                const id =
-                  failure.kind === "work"
-                    ? failure.threadId
-                    : failure.kind === "schedule"
-                      ? failure.messageId
-                      : failure.id;
-                return (
-                  <article
-                    key={`${failure.kind}:${id}`}
-                    className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-4"
-                  >
-                    <div>
-                      <p className="font-medium">
-                        {failure.kind === "work" || failure.kind === "answer"
-                          ? failure.title
-                          : name(failure.botId)}
-                      </p>
-                      {failure.kind === "work" || failure.kind === "answer" ? (
-                        <p className="text-sm text-muted-foreground">{name(failure.botId)}</p>
-                      ) : null}
-                      <p className="text-sm text-muted-foreground">
-                        {failure.kind === "work" ? (
-                          <T>Item worker</T>
-                        ) : failure.kind === "answer" ? (
-                          <T>Item answer</T>
-                        ) : failure.kind === "action" ? (
-                          <T>Bot action</T>
-                        ) : (
-                          <T>Scheduled task</T>
-                        )}
-                      </p>
-                      <p className="mt-2 text-sm">
-                        {"detail" in failure ? (
-                          failure.detail
-                        ) : failure.reason === "dispatch" ? (
-                          <T>Worker dispatch could not be resumed.</T>
-                        ) : failure.reason === "run" ? (
-                          <T>The run failed or was stopped.</T>
-                        ) : failure.reason === "stopped" ? (
-                          <T>The worker was stopped before returning a result.</T>
-                        ) : failure.reason === "no-result" ? (
-                          <T>The run completed without a final result.</T>
-                        ) : failure.reason === "unavailable" ? (
-                          <T>The source or destination conversation is unavailable.</T>
-                        ) : (
-                          <T>The result could not be delivered or the run could not resume.</T>
-                        )}
-                      </p>
+          {pending.size > 0 || (filter !== "all" && (bindingError || !currentBindings)) ? (
+            <SettingsSection title={gt`Conversation requests`} variant="plain">
+              {bindingError && filter !== "all" ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {bindingError}
+                </p>
+              ) : !currentBindings && filter !== "all" ? (
+                <p className="text-sm text-muted-foreground">
+                  <T>Loading…</T>
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {[...pending].map(([threadId, matchedBots]) => (
+                    <BotRequestCard
+                      key={threadId}
+                      threadRef={{ environmentId, threadId }}
+                      bots={matchedBots}
+                      title={
+                        shells.find(
+                          (shell) => shell.environmentId === environmentId && shell.id === threadId,
+                        )?.title ?? threadId
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </SettingsSection>
+          ) : null}
+
+          {attentionError ? (
+            <p role="alert" className="text-sm text-destructive">
+              <T>Could not load items, rooms and delivery failures.</T>
+            </p>
+          ) : !attention ? (
+            <p className="text-sm text-muted-foreground">
+              <T>Loading…</T>
+            </p>
+          ) : (
+            <>
+              {failures.length > 0 ? (
+                <SettingsSection title={gt`Delivery and run failures`}>
+                  {failures.map((failure) => {
+                    const threadId =
+                      failure.kind === "work"
+                        ? failure.threadId
+                        : failure.kind === "answer"
+                          ? null
+                          : failure.sourceThreadId;
+                    const id =
+                      failure.kind === "work"
+                        ? failure.threadId
+                        : failure.kind === "schedule"
+                          ? failure.messageId
+                          : failure.id;
+                    return (
+                      <div
+                        key={`${failure.kind}:${id}`}
+                        className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium">
+                              {failure.kind === "work" || failure.kind === "answer"
+                                ? failure.title
+                                : name(failure.botId)}
+                            </span>
+                            <Badge variant="error" size="sm">
+                              {failure.kind === "work" ? (
+                                <T>Item worker</T>
+                              ) : failure.kind === "answer" ? (
+                                <T>Item answer</T>
+                              ) : failure.kind === "action" ? (
+                                <T>Bot action</T>
+                              ) : (
+                                <T>Scheduled task</T>
+                              )}
+                            </Badge>
+                          </div>
+                          {failure.kind === "work" || failure.kind === "answer" ? (
+                            <p className="text-xs text-muted-foreground">{name(failure.botId)}</p>
+                          ) : null}
+                          <p className="text-xs text-muted-foreground">
+                            {"detail" in failure ? (
+                              failure.detail
+                            ) : failure.reason === "dispatch" ? (
+                              <T>Worker dispatch could not be resumed.</T>
+                            ) : failure.reason === "run" ? (
+                              <T>The run failed or was stopped.</T>
+                            ) : failure.reason === "stopped" ? (
+                              <T>The worker was stopped before returning a result.</T>
+                            ) : failure.reason === "no-result" ? (
+                              <T>The run completed without a final result.</T>
+                            ) : failure.reason === "unavailable" ? (
+                              <T>The source or destination conversation is unavailable.</T>
+                            ) : (
+                              <T>The result could not be delivered or the run could not resume.</T>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          {failure.kind === "work" || failure.kind === "answer" ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => onItem(failure.botId, failure.workId)}
+                            >
+                              <T>Open item</T>
+                            </Button>
+                          ) : failure.kind === "schedule" ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                void navigate({
+                                  to: "/settings/scheduled-tasks",
+                                  search: {
+                                    environmentId,
+                                    taskId: failure.taskId,
+                                    project: undefined,
+                                    machine: undefined,
+                                    checkout: undefined,
+                                  },
+                                })
+                              }
+                            >
+                              <T>Open schedule</T>
+                            </Button>
+                          ) : null}
+                          {threadId !== null &&
+                          shells.some(
+                            (shell) =>
+                              shell.environmentId === environmentId && shell.id === threadId,
+                          ) ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                void navigate({
+                                  to: "/$environmentId/$threadId",
+                                  params: {
+                                    environmentId,
+                                    threadId,
+                                  },
+                                })
+                              }
+                            >
+                              <T>Open conversation</T>
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </SettingsSection>
+              ) : null}
+
+              {visibleItems.length > 0 ? (
+                <SettingsSection title={gt`Waiting items`}>
+                  {visibleItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">{item.title}</span>
+                          <Badge variant="warning" size="sm">
+                            {name(item.botId)}
+                          </Badge>
+                        </div>
+                        {item.waitingReason ? (
+                          <p className="whitespace-pre-wrap text-xs text-muted-foreground">
+                            {item.waitingReason}
+                          </p>
+                        ) : null}
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onItem(item.botId, item.id)}
+                      >
+                        <T>Open item</T>
+                      </Button>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {failure.kind === "work" || failure.kind === "answer" ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onItem(failure.botId, failure.workId)}
-                        >
-                          <T>Open item</T>
-                        </Button>
-                      ) : failure.kind === "schedule" ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            void navigate({
-                              to: "/settings/scheduled-tasks",
-                              search: { environmentId, taskId: failure.taskId },
-                            })
-                          }
-                        >
-                          <T>Open schedule</T>
-                        </Button>
-                      ) : null}
-                      {threadId !== null &&
-                      shells.some(
-                        (shell) => shell.environmentId === environmentId && shell.id === threadId,
-                      ) ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            void navigate({
-                              to: "/$environmentId/$threadId",
-                              params: {
-                                environmentId,
-                                threadId,
-                              },
-                            })
-                          }
-                        >
-                          <T>Open conversation</T>
-                        </Button>
-                      ) : null}
+                  ))}
+                </SettingsSection>
+              ) : null}
+
+              {held.length > 0 ? (
+                <SettingsSection title={gt`Paused room discussions`}>
+                  {held.map((root) => (
+                    <div
+                      key={root.id}
+                      className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">{root.roomName}</span>
+                          <Badge variant="outline" size="sm">
+                            {root.groupName}
+                          </Badge>
+                        </div>
+                        {root.reason ? (
+                          <p className="text-xs text-muted-foreground">{root.reason}</p>
+                        ) : null}
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onRoom(root.roomId, root.id)}
+                      >
+                        <T>Open room</T>
+                      </Button>
                     </div>
-                  </article>
-                );
-              })
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                <T>No delivery or run failures.</T>
-              </p>
-            )}
-          </section>
-          <section className="space-y-2">
-            <h3 className="font-medium">
-              <T>Waiting items</T>
-            </h3>
-            {visibleItems.length ? (
-              visibleItems.map((item) => (
-                <article
-                  key={item.id}
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-4"
-                >
-                  <div>
-                    <p className="font-medium">{item.title}</p>
-                    <p className="text-sm text-muted-foreground">{name(item.botId)}</p>
-                    {item.waitingReason ? (
-                      <p className="mt-2 whitespace-pre-wrap text-sm">{item.waitingReason}</p>
-                    ) : null}
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => onItem(item.botId, item.id)}>
-                    <T>Open item</T>
-                  </Button>
-                </article>
-              ))
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                <T>No waiting items.</T>
-              </p>
-            )}
-          </section>
-          <section className="space-y-2">
-            <h3 className="font-medium">
-              <T>Paused room discussions</T>
-            </h3>
-            {held.length ? (
-              held.map((root) => (
-                <article
-                  key={root.id}
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-4"
-                >
-                  <div>
-                    <p className="font-medium">{root.roomName}</p>
-                    <p className="text-sm text-muted-foreground">{root.groupName}</p>
-                    {root.reason ? <p className="mt-2 text-sm">{root.reason}</p> : null}
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => onRoom(root.roomId, root.id)}>
-                    <T>Open room</T>
-                  </Button>
-                </article>
-              ))
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                <T>No paused room discussions.</T>
-              </p>
-            )}
-          </section>
+                  ))}
+                </SettingsSection>
+              ) : null}
+            </>
+          )}
         </div>
       )}
     </div>

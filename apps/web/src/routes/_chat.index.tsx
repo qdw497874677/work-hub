@@ -6,6 +6,7 @@ import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
+import { isBotHomeProjectId } from "../components/bots/botSidebar";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
@@ -47,7 +48,7 @@ function IndexDraftLanding() {
 
   const mostRecentProject =
     sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
+      projects.filter((project) => project.archivedAt == null && !isBotHomeProjectId(project.id)),
       threads,
       "updated_at",
     )[0] ?? null;

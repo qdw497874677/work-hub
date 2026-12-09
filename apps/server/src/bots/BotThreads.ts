@@ -2,11 +2,14 @@ import {
   BotError,
   CommandId,
   ProjectId,
+  latestProviderTurnForAttempt,
   type BotProfile,
   type MessageId,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -167,21 +170,37 @@ export const makeBotThreads = Effect.gen(function* () {
           candidate.runAttemptId === run.activeAttemptId &&
           candidate.providerThreadId === run.providerThreadId,
       );
-      const terminal = root.length === 1 ? root[0] : undefined;
-      const matching = records.turnItems.filter(
-        (candidate) =>
+      const terminal =
+        root.length <= 1 ? root[0] : latestProviderTurnForAttempt(root, run.activeAttemptId);
+      const nonAsyncCompleted = records.turnItems.filter(
+        (
+          candidate,
+        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
           candidate.type === "assistant_message" &&
           candidate.runId === run.id &&
-          terminal?.resultMessageId !== undefined &&
+          terminal !== undefined &&
           candidate.providerTurnId === terminal.id &&
           candidate.delivery !== "async" &&
           candidate.status === "completed" &&
-          !candidate.streaming &&
-          candidate.messageId === terminal.resultMessageId,
+          !candidate.streaming,
       );
-      const item = matching.length === 1 ? matching[0] : undefined;
+      const item = (() => {
+        if (terminal === undefined) return undefined;
+        if (terminal.resultMessageId !== undefined) {
+          const matching = nonAsyncCompleted.filter(
+            (candidate) => candidate.messageId === terminal.resultMessageId,
+          );
+          return matching.length === 1 ? matching[0] : undefined;
+        }
+        const nonEmpty = nonAsyncCompleted.filter(
+          (candidate) => candidate.textOmitted || candidate.text.trim().length > 0,
+        );
+        const finalAnswers = nonEmpty.filter((candidate) => candidate.phase === "final_answer");
+        const candidates = finalAnswers.length > 0 ? finalAnswers : nonEmpty;
+        return candidates.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+      })();
       const reply =
-        item?.type === "assistant_message"
+        item !== undefined
           ? item.textOmitted
             ? (records.messages.find(
                 (message) =>
@@ -190,7 +209,22 @@ export const makeBotThreads = Effect.gen(function* () {
                   message.role === "assistant",
               )?.text ?? null)
             : item.text
-          : null;
+          : terminal !== undefined && terminal.resultMessageId === undefined
+            ? (records.messages
+                .filter(
+                  (message) =>
+                    message.runId === run.id &&
+                    message.role === "assistant" &&
+                    message.text.trim().length > 0,
+                )
+                .toSorted(
+                  (left, right) =>
+                    DateTime.toEpochMillis(right.updatedAt) -
+                      DateTime.toEpochMillis(left.updatedAt) ||
+                    DateTime.toEpochMillis(right.createdAt) -
+                      DateTime.toEpochMillis(left.createdAt),
+                )[0]?.text ?? null)
+            : null;
       return { runId: run.id, state, reply };
     }),
     cancel: Effect.fn("BotThreads.cancel")(function* (input: {

@@ -44,6 +44,7 @@ export const makeBotActionStore = Effect.gen(function* () {
     readonly threadId: string;
     readonly providerSessionId: string;
     readonly request: string;
+    readonly stagedRunId?: string | undefined;
   }) {
     const size = Buffer.byteLength(input.request, "utf8");
     if (!input.threadId || !input.providerSessionId || size === 0 || size > MAX_REQUEST_BYTES)
@@ -63,8 +64,8 @@ export const makeBotActionStore = Effect.gen(function* () {
           (counts[0]?.thread_count ?? 0) >= MAX_UNCLAIMED_PER_THREAD
         )
           return yield* new BotActionStoreError({ reason: "capacity" });
-        yield* sql`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at)
-          VALUES (${receipt}, ${input.threadId}, ${input.providerSessionId}, ${hash}, ${input.request}, ${now})`;
+        yield* sql`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, staged_run_id)
+          VALUES (${receipt}, ${input.threadId}, ${input.providerSessionId}, ${hash}, ${input.request}, ${now}, ${input.stagedRunId ?? null})`;
         return receipt;
       }),
     );

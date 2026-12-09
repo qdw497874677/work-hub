@@ -76,6 +76,7 @@ import {
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
 import {
+  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
@@ -270,6 +271,12 @@ import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import {
+  filterSidebarBotThreads,
+  isBotHomeProjectId,
+  useShowBotBackgroundThreads,
+} from "./bots/botSidebar";
+import { useBotEnvironmentIds } from "./bots/useBotEnvironmentIds";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -590,11 +597,15 @@ function useSidebarThreads(input: {
             canShowLess: showAll && hidden.length > 0,
           };
         });
+  const unassignedBotActiveThreads =
+    projectFolders === null
+      ? EMPTY_THREADS
+      : activeThreads.filter((thread) => isBotHomeProjectId(thread.projectId));
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : [...projectFolders.flatMap((folder) => folder.threads), ...unassignedBotActiveThreads]),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -960,6 +971,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectIconFallbacksByKey,
     projectScopeItems: lookupProjectScopeItems,
   } = useSidebarLookups();
+  const botEnvironmentIds = useBotEnvironmentIds();
+  const [showBotBackgroundThreads, setShowBotBackgroundThreads] = useShowBotBackgroundThreads();
+  const realProjects = projects.filter((project) => !isBotHomeProjectId(project.id));
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -1171,6 +1185,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  const botBackgroundFilter = filterSidebarBotThreads(listedThreads, {
+    showBotBackgroundThreads,
+    activeThreadKey: routeRowThreadKey,
+  });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -1430,7 +1448,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: botBackgroundFilter.threads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -3497,11 +3515,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         );
                       }}
                     </ComboboxList>
+                    {botEnvironmentIds.length > 0 ||
+                    botBackgroundFilter.totalBackgroundCount > 0 ||
+                    showBotBackgroundThreads ? (
+                      <div className="border-t border-border/60 p-1">
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={showBotBackgroundThreads}
+                          onClick={() => setShowBotBackgroundThreads((current) => !current)}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                        >
+                          <ProjectScopeRowIcon isSelected={showBotBackgroundThreads}>
+                            <BotIcon className="size-4 shrink-0" />
+                          </ProjectScopeRowIcon>
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                            <T>Bot room & worker runs</T>
+                          </span>
+                          {botBackgroundFilter.totalBackgroundCount > 0 ? (
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              {botBackgroundFilter.totalBackgroundCount}
+                            </span>
+                          ) : null}
+                        </button>
+                      </div>
+                    ) : null}
                   </ComboboxPopup>
                 </Combobox>
               }
               onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
+              newThreadDisabled={realProjects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
@@ -3623,7 +3666,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             0 &&
           (settledCount === 0 || scopedProjectGroups.length > 0) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
+              {realProjects.length === 0 ? (
                 <>
                   <span>
                     <T>No projects yet</T>
@@ -3821,7 +3864,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
+                        if (projectFolders !== null && item.section === "active") {
+                          const activeThread = threadByKey.get(item.key);
+                          if (!activeThread || !isBotHomeProjectId(activeThread.projectId))
+                            continue;
+                        }
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
@@ -4023,6 +4070,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
                                 },
                               )}`}
+                      </button>
+                    </li>
+                  ) : null}
+                  {botBackgroundFilter.hiddenCount > 0 ||
+                  (showBotBackgroundThreads && botBackgroundFilter.totalBackgroundCount > 0) ? (
+                    <li className="list-none pt-1">
+                      <button
+                        type="button"
+                        data-testid="sidebar-bot-background-toggle"
+                        aria-pressed={showBotBackgroundThreads}
+                        onClick={() => setShowBotBackgroundThreads((current) => !current)}
+                        className={REVEAL_ROW_CLASS_NAME}
+                      >
+                        <BotIcon aria-hidden className="size-3.5 shrink-0" />
+                        {showBotBackgroundThreads
+                          ? gt`${plural(
+                              { count: botBackgroundFilter.totalBackgroundCount },
+                              {
+                                one: part`Hide ${{ count: botBackgroundFilter.totalBackgroundCount }} bot run`,
+                                other: part`Hide ${{ count: botBackgroundFilter.totalBackgroundCount }} bot runs`,
+                              },
+                            )}`
+                          : gt`${plural(
+                              { count: botBackgroundFilter.hiddenCount },
+                              {
+                                one: part`Show ${{ count: botBackgroundFilter.hiddenCount }} hidden bot run`,
+                                other: part`Show ${{ count: botBackgroundFilter.hiddenCount }} hidden bot runs`,
+                              },
+                            )}`}
                       </button>
                     </li>
                   ) : null}

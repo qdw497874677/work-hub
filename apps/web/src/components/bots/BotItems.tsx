@@ -10,11 +10,36 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
+import { ArrowLeftIcon, ChevronRightIcon, ClipboardListIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import { SettingsGroup } from "../settings/SettingsGroup";
+import { SettingsSection } from "../settings/settingsLayout";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
 import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { BotActiveWorkers } from "./BotActiveWorkers";
@@ -29,6 +54,7 @@ const statuses: readonly BotWorkStatus[] = [
   "done",
   "cancelled",
 ];
+
 function Status({ value }: { value: BotWorkStatus }) {
   switch (value) {
     case "open":
@@ -41,6 +67,21 @@ function Status({ value }: { value: BotWorkStatus }) {
       return <T>Done</T>;
     case "cancelled":
       return <T>Cancelled</T>;
+  }
+}
+
+function statusBadgeVariant(value: BotWorkStatus) {
+  switch (value) {
+    case "open":
+      return "info" as const;
+    case "waiting-owner":
+      return "warning" as const;
+    case "waiting-external":
+      return "secondary" as const;
+    case "done":
+      return "success" as const;
+    case "cancelled":
+      return "outline" as const;
   }
 }
 
@@ -61,7 +102,9 @@ export function BotItems({
   const [selected, setSelected] = useState<BotWorkId | null>(initialWorkId);
   const [detail, setDetail] = useState<BotWorkDetail | null>(null);
   const [creating, setCreating] = useState(false);
-  const [projectId, setProjectId] = useState<ProjectId | null>(null);
+  const [projectId, setProjectId] = useState<ProjectId | null>(
+    () => bot.grants[0]?.projectId ?? projects[0]?.id ?? null,
+  );
   const [title, setTitle] = useState("");
   const [acceptance, setAcceptance] = useState("");
   const [status, setStatus] = useState<BotWorkStatus>("open");
@@ -77,8 +120,10 @@ export function BotItems({
   const dispatchCommand = useRef(createRetryableItemCommand());
   const createCommand = useRef(createRetryableItemCommand());
   const acting = useRef(false);
+
   const openThread = (threadId: ThreadId) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+
   async function act(fn: () => Promise<void>) {
     if (acting.current) return;
     acting.current = true;
@@ -92,14 +137,16 @@ export function BotItems({
     setBusy(false);
     acting.current = false;
   }
+
   async function refresh() {
     setItems(await commands.listWork({ botId: bot.bot.id }));
     if (selected) setDetail(await commands.getWork({ workId: selected }));
   }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the item view in sync with server revisions
   useEffect(() => {
-    let active = true,
-      sequence = 0;
+    let active = true;
+    let sequence = 0;
     const load = () => {
       sequence = sequence + 1;
       const n = sequence;
@@ -135,410 +182,534 @@ export function BotItems({
       unsubscribe();
     };
   }, [commands, bot.bot.id, selected, initialWorkId, initializedWork]);
+
   const selectedWork = detail?.work.id === selected ? detail : null;
   const grant = selectedWork && bot.grants.find((g) => g.projectId === selectedWork.work.projectId);
+  const projectLabel = (id: ProjectId) => projects.find((p) => p.id === id)?.title ?? id;
+
+  const openCreateDialog = () => {
+    updateCommand.current.invalidate();
+    dispatchCommand.current.invalidate();
+    createCommand.current.invalidate();
+    if (!projectId) {
+      setProjectId(bot.grants[0]?.projectId ?? projects[0]?.id ?? null);
+    }
+    setCreating(true);
+  };
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold">
-          <T>Items</T>
-        </h2>
-        <Button
-          disabled={!commands.canWrite || busy}
-          onClick={() => {
-            updateCommand.current.invalidate();
-            dispatchCommand.current.invalidate();
-            setCreating(true);
-            setSelected(null);
-            setDetail(null);
-          }}
-        >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">
+            <T>Items</T>
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            <T>Track delegated goals, acceptance criteria, and worker runs.</T>
+          </p>
+        </div>
+        <Button size="sm" disabled={!commands.canWrite || busy} onClick={openCreateDialog}>
+          <PlusIcon />
           <T>New item</T>
         </Button>
       </div>
+
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       ) : null}
-      {creating ? (
-        <form
-          className="max-w-xl space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!projectId) return;
-            void act(async () => {
-              const item = await createCommand.current.run(
-                {
-                  botId: bot.bot.id,
-                  projectId,
-                  title: title.trim(),
-                  acceptance: acceptance.trim(),
-                  source: null,
-                },
-                commands.createWork,
-              );
-              setCreating(false);
-              setTitle("");
-              setAcceptance("");
-              setStatus(item.status);
-              setReason(item.waitingReason ?? "");
-              setComment("");
-              setSelected(item.id);
-              setDetail(await commands.getWork({ workId: item.id }));
-            });
-          }}
-        >
-          <label className="block space-y-1 text-sm">
-            <span>
-              <T>Project</T>
-            </span>
-            <Select
-              value={projectId}
-              disabled={busy}
-              onValueChange={(value) => {
-                if (value !== projectId) createCommand.current.invalidate();
-                setProjectId(value);
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={gt`Select a project`} />
-              </SelectTrigger>
-              <SelectPopup>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.title}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span>
-              <T>Title</T>
-            </span>
-            <Input
-              required
-              disabled={busy}
-              value={title}
-              onChange={(e) => {
-                createCommand.current.invalidate();
-                setTitle(e.target.value);
-              }}
-            />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span>
-              <T>Completion criteria</T>
-            </span>
-            <Textarea
-              required
-              disabled={busy}
-              value={acceptance}
-              onChange={(e) => {
-                createCommand.current.invalidate();
-                setAcceptance(e.target.value);
-              }}
-            />
-          </label>
-          <div className="flex gap-2">
+
+      {selectedWork ? (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button
-              type="submit"
-              disabled={
-                !commands.canWrite || busy || !projectId || !title.trim() || !acceptance.trim()
-              }
-            >
-              <T>Create item</T>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
+              size="sm"
+              variant="ghost"
               disabled={busy}
               onClick={() => {
-                createCommand.current.invalidate();
-                setCreating(false);
+                updateCommand.current.invalidate();
+                dispatchCommand.current.invalidate();
+                setSelected(null);
+                setDetail(null);
               }}
             >
-              <T>Cancel</T>
+              <ArrowLeftIcon />
+              <T>Back to items</T>
             </Button>
-          </div>
-        </form>
-      ) : selectedWork ? (
-        <div className="space-y-6">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => {
-              updateCommand.current.invalidate();
-              dispatchCommand.current.invalidate();
-              setSelected(null);
-              setDetail(null);
-            }}
-          >
-            <T>Back to items</T>
-          </Button>
-          <div>
-            <h3 className="text-lg font-semibold">{selectedWork.work.title}</h3>
-            <p className="text-sm text-muted-foreground">
-              {projects.find((p) => p.id === selectedWork.work.projectId)?.title ??
-                selectedWork.work.projectId}{" "}
-              · <Status value={selectedWork.work.status} />
-            </p>
-            <p className="mt-3 whitespace-pre-wrap text-sm">{selectedWork.work.acceptance}</p>
-            {selectedWork.work.waitingReason ? (
-              <p className="mt-2 text-sm">
-                <T>Waiting reason:</T> {selectedWork.work.waitingReason}
-              </p>
+            {selectedWork.work.source?.kind === "thread" ? (
+              (() => {
+                const threadId = selectedWork.work.source.threadId;
+                return (
+                  <Button size="sm" variant="outline" onClick={() => openThread(threadId)}>
+                    <T>Open source thread</T>
+                  </Button>
+                );
+              })()
+            ) : selectedWork.work.source?.kind === "room" ? (
+              <Badge variant="outline" size="sm">
+                <T>Source: group room</T> · {selectedWork.work.source.roomId}
+              </Badge>
             ) : null}
           </div>
-          {selectedWork.work.source?.kind === "thread" ? (
-            (() => {
-              const threadId = selectedWork.work.source.threadId;
-              return (
-                <Button size="sm" variant="outline" onClick={() => openThread(threadId)}>
-                  <T>Open source thread</T>
-                </Button>
-              );
-            })()
-          ) : selectedWork.work.source?.kind === "room" ? (
-            <p className="text-sm text-muted-foreground">
-              <T>Source: group room</T> · {selectedWork.work.source.roomId}
-            </p>
-          ) : null}
-          <section className="space-y-3 border-t border-border pt-5">
-            <h4 className="font-medium">
-              <T>Progress</T>
-            </h4>
-            {selectedWork.events.map((event) => (
-              <div key={event.commandId} className="text-sm">
-                <time className="text-xs text-muted-foreground">
-                  {new Date(event.createdAt).toLocaleString()}
-                </time>
-                <p className="whitespace-pre-wrap">{event.text}</p>
+
+          <SettingsGroup className="p-4" divided={false}>
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-semibold">{selectedWork.work.title}</h3>
+                <Badge variant={statusBadgeVariant(selectedWork.work.status)} size="sm">
+                  <Status value={selectedWork.work.status} />
+                </Badge>
               </div>
-            ))}
-            <form
-              className="space-y-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act(async () => {
-                  await updateCommand.current.run(
-                    {
-                      workId: selectedWork.work.id,
-                      status,
-                      waitingReason: reason.trim() || null,
-                      comment,
-                    },
-                    commands.updateWork,
-                  );
-                  setComment("");
-                  await refresh();
-                });
-              }}
-            >
-              <Select
-                value={status}
-                disabled={busy}
-                onValueChange={(v) => {
-                  if (v && statuses.includes(v)) {
-                    if (v !== status) updateCommand.current.invalidate();
-                    setStatus(v);
-                  }
+              <p className="text-xs text-muted-foreground">
+                {projectLabel(selectedWork.work.projectId)}
+              </p>
+              <p className="whitespace-pre-wrap text-sm leading-relaxed">
+                {selectedWork.work.acceptance}
+              </p>
+              {selectedWork.work.waitingReason ? (
+                <div className="rounded-md border border-warning/30 bg-warning/8 px-3 py-2 text-sm text-warning-foreground">
+                  <span className="font-medium">
+                    <T>Waiting reason:</T>{" "}
+                  </span>
+                  {selectedWork.work.waitingReason}
+                </div>
+              ) : null}
+            </div>
+          </SettingsGroup>
+
+          <SettingsSection title={gt`Progress`} variant="plain">
+            {selectedWork.events.length > 0 ? (
+              <SettingsGroup className="divide-y">
+                {selectedWork.events.map((event) => (
+                  <div key={event.commandId} className="space-y-1 px-4 py-3 text-sm">
+                    <time className="block text-xs text-muted-foreground">
+                      {new Date(event.createdAt).toLocaleString()}
+                    </time>
+                    <p className="whitespace-pre-wrap">{event.text}</p>
+                  </div>
+                ))}
+              </SettingsGroup>
+            ) : null}
+            <SettingsGroup className="p-4" divided={false}>
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void act(async () => {
+                    await updateCommand.current.run(
+                      {
+                        workId: selectedWork.work.id,
+                        status,
+                        waitingReason: reason.trim() || null,
+                        comment,
+                      },
+                      commands.updateWork,
+                    );
+                    setComment("");
+                    await refresh();
+                  });
                 }}
               >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  {statuses.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      <Status value={s} />
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Input
-                disabled={busy}
-                aria-label={gt`Waiting reason`}
-                placeholder={gt`Waiting reason (optional)`}
-                value={reason}
-                onChange={(e) => {
-                  updateCommand.current.invalidate();
-                  setReason(e.target.value);
-                }}
-              />
-              <Textarea
-                disabled={busy}
-                aria-label={gt`Comment`}
-                placeholder={gt`Add a comment (optional)`}
-                value={comment}
-                onChange={(e) => {
-                  updateCommand.current.invalidate();
-                  setComment(e.target.value);
-                }}
-              />
-              <Button type="submit" disabled={!commands.canWrite || busy}>
-                <T>Update item</T>
-              </Button>
-            </form>
-          </section>
-          <section className="space-y-3 border-t border-border pt-5">
-            <h4 className="font-medium">
-              <T>Workers</T>
-            </h4>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label>
+                      <T>Status</T>
+                    </Label>
+                    <Select
+                      value={status}
+                      disabled={busy}
+                      onValueChange={(v) => {
+                        if (v && statuses.includes(v)) {
+                          if (v !== status) updateCommand.current.invalidate();
+                          setStatus(v);
+                        }
+                      }}
+                    >
+                      <SelectTrigger size="sm">
+                        <SelectValue>
+                          <Status value={status} />
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {statuses.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            <Status value={s} />
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="item-waiting-reason">
+                      <T>Waiting reason</T>
+                    </Label>
+                    <Input
+                      id="item-waiting-reason"
+                      disabled={busy}
+                      placeholder={gt`Optional`}
+                      value={reason}
+                      onChange={(e) => {
+                        updateCommand.current.invalidate();
+                        setReason(e.target.value);
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="item-comment">
+                    <T>Comment</T>
+                  </Label>
+                  <Textarea
+                    id="item-comment"
+                    disabled={busy}
+                    rows={2}
+                    placeholder={gt`Add a progress update (optional)`}
+                    value={comment}
+                    onChange={(e) => {
+                      updateCommand.current.invalidate();
+                      setComment(e.target.value);
+                    }}
+                  />
+                </div>
+                <Button type="submit" size="sm" disabled={!commands.canWrite || busy}>
+                  <T>Update item</T>
+                </Button>
+              </form>
+            </SettingsGroup>
+          </SettingsSection>
+
+          <SettingsSection title={gt`Workers`} variant="plain">
             {selectedWork.workers.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
+              <SettingsGroup className="px-4 py-3 text-sm text-muted-foreground" divided={false}>
                 <T>No workers yet.</T>
-              </p>
+              </SettingsGroup>
             ) : (
-              selectedWork.workers.map((worker) => (
-                <WorkerRow
-                  key={worker.threadId}
-                  environmentId={environmentId}
-                  detail={selectedWork}
-                  worker={worker}
-                  canWrite={commands.canWrite}
-                  onRefresh={refresh}
-                />
-              ))
+              <div className="space-y-3">
+                {selectedWork.workers.map((worker) => (
+                  <WorkerRow
+                    key={worker.threadId}
+                    environmentId={environmentId}
+                    detail={selectedWork}
+                    worker={worker}
+                    canWrite={commands.canWrite}
+                    onRefresh={refresh}
+                  />
+                ))}
+              </div>
             )}
             <BotActiveWorkers
               environmentId={environmentId}
               botId={bot.bot.id}
               workId={selectedWork.work.id}
             />
-            <form
-              className="space-y-3 rounded-lg border border-border p-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (acting.current) return;
-                if (
-                  mode === "direct" &&
-                  !window.confirm(gt`Start this worker in the original project directory?`)
-                )
-                  return;
-                void act(async () => {
-                  const result = await dispatchCommand.current.run(
-                    {
-                      workId: selectedWork.work.id,
-                      text: instruction.trim(),
-                      mode,
-                      ...(baseRef.trim() && mode === "worktree" ? { baseRef: baseRef.trim() } : {}),
-                    },
-                    commands.dispatchWork,
-                  );
-                  setInstruction("");
-                  await refresh();
-                  openThread(result.threadId);
-                });
-              }}
-            >
-              <h5 className="font-medium">
-                <T>Start a worker</T>
-              </h5>
-              {!grant ? (
-                <p className="text-sm text-muted-foreground">
-                  <T>Grant this bot access to the project before starting work.</T>
-                </p>
-              ) : null}
-              <Textarea
-                required
-                disabled={busy}
-                aria-label={gt`Instructions`}
-                value={instruction}
-                onChange={(e) => {
-                  dispatchCommand.current.invalidate();
-                  setInstruction(e.target.value);
-                }}
-              />
-              <Select
-                value={mode}
-                disabled={busy}
-                onValueChange={(v) => {
-                  if (v === "direct" || v === "worktree") {
-                    if (v !== mode) dispatchCommand.current.invalidate();
-                    setMode(v);
-                  }
+            <SettingsGroup className="p-4" divided={false}>
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (acting.current) return;
+                  void act(async () => {
+                    if (mode === "direct") {
+                      const prompt = gt`Start this worker in the original project directory?`;
+                      const confirmed = await (requestConfirmDialog(prompt, {
+                        variant: "destructive",
+                      }) ?? Promise.resolve(window.confirm(prompt)));
+                      if (!confirmed) return;
+                    }
+                    const result = await dispatchCommand.current.run(
+                      {
+                        workId: selectedWork.work.id,
+                        text: instruction.trim(),
+                        mode,
+                        ...(baseRef.trim() && mode === "worktree"
+                          ? { baseRef: baseRef.trim() }
+                          : {}),
+                      },
+                      commands.dispatchWork,
+                    );
+                    setInstruction("");
+                    await refresh();
+                    openThread(result.threadId);
+                  });
                 }}
               >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="worktree">
-                    <T>Worktree</T>
-                  </SelectItem>
-                  {grant?.mode === "direct" ? (
-                    <SelectItem value="direct">
-                      <T>Direct access</T>
-                    </SelectItem>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-medium">
+                    <T>Start a worker</T>
+                  </h4>
+                  {!grant ? (
+                    <Badge variant="warning" size="sm">
+                      <T>Project access required in Bot settings</T>
+                    </Badge>
                   ) : null}
-                </SelectPopup>
-              </Select>
-              {mode === "worktree" ? (
-                <Input
+                </div>
+                <Textarea
+                  required
                   disabled={busy}
-                  aria-label={gt`Base ref`}
-                  placeholder={gt`Base ref (default: HEAD)`}
-                  value={baseRef}
+                  rows={3}
+                  aria-label={gt`Instructions`}
+                  placeholder={gt`Give the worker clear instructions for this item...`}
+                  value={instruction}
                   onChange={(e) => {
                     dispatchCommand.current.invalidate();
-                    setBaseRef(e.target.value);
+                    setInstruction(e.target.value);
                   }}
                 />
-              ) : null}
-              <Button
-                type="submit"
-                disabled={
-                  !commands.canWrite ||
-                  busy ||
-                  bot.bot.paused ||
-                  !grant ||
-                  (mode === "direct" && grant.mode !== "direct") ||
-                  !instruction.trim()
-                }
-              >
-                <T>Start worker</T>
-              </Button>
-            </form>
-          </section>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label>
+                      <T>Checkout mode</T>
+                    </Label>
+                    <Select
+                      value={mode}
+                      disabled={busy}
+                      onValueChange={(v) => {
+                        if (v === "direct" || v === "worktree") {
+                          if (v !== mode) dispatchCommand.current.invalidate();
+                          setMode(v);
+                        }
+                      }}
+                    >
+                      <SelectTrigger size="sm">
+                        <SelectValue>
+                          {mode === "direct" ? <T>Direct access</T> : <T>Worktree</T>}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="worktree">
+                          <T>Worktree</T>
+                        </SelectItem>
+                        {grant?.mode === "direct" ? (
+                          <SelectItem value="direct">
+                            <T>Direct access</T>
+                          </SelectItem>
+                        ) : null}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                  {mode === "worktree" ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="worker-base-ref">
+                        <T>Base ref</T>
+                      </Label>
+                      <Input
+                        id="worker-base-ref"
+                        disabled={busy}
+                        placeholder={gt`HEAD`}
+                        value={baseRef}
+                        onChange={(e) => {
+                          dispatchCommand.current.invalidate();
+                          setBaseRef(e.target.value);
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    !commands.canWrite ||
+                    busy ||
+                    bot.bot.paused ||
+                    !grant ||
+                    (mode === "direct" && grant.mode !== "direct") ||
+                    !instruction.trim()
+                  }
+                >
+                  <T>Start worker</T>
+                </Button>
+              </form>
+            </SettingsGroup>
+          </SettingsSection>
         </div>
       ) : (
-        <div className="space-y-2">
+        <>
           {items === null ? (
-            <p className="text-sm text-muted-foreground">
+            <SettingsGroup className="px-4 py-3 text-sm text-muted-foreground" divided={false}>
               <T>Loading…</T>
-            </p>
+            </SettingsGroup>
           ) : items.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">
-              <T>No items yet.</T>
-            </p>
+            <SettingsGroup divided={false}>
+              <Empty size="compact">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ClipboardListIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>
+                    <T>No items yet</T>
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    <T>
+                      Create an item for a granted project to track deliverables and dispatch
+                      isolated workers.
+                    </T>
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button
+                    size="sm"
+                    disabled={!commands.canWrite || busy}
+                    onClick={openCreateDialog}
+                  >
+                    <PlusIcon />
+                    <T>New item</T>
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            </SettingsGroup>
           ) : (
-            items.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                disabled={busy}
-                className="flex w-full items-center justify-between gap-3 rounded-lg border border-border p-4 text-left hover:bg-accent"
-                onClick={() => {
-                  updateCommand.current.invalidate();
-                  dispatchCommand.current.invalidate();
+            <SettingsGroup className="divide-y">
+              {items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={busy}
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  onClick={() => {
+                    updateCommand.current.invalidate();
+                    dispatchCommand.current.invalidate();
+                    setStatus(item.status);
+                    setReason(item.waitingReason ?? "");
+                    setComment("");
+                    setSelected(item.id);
+                  }}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-medium">{item.title}</span>
+                      <Badge variant={statusBadgeVariant(item.status)} size="sm">
+                        <Status value={item.status} />
+                      </Badge>
+                    </div>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {projectLabel(item.projectId)}
+                      {item.waitingReason ? ` · ${item.waitingReason}` : ""}
+                    </p>
+                  </div>
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                </button>
+              ))}
+            </SettingsGroup>
+          )}
+        </>
+      )}
+
+      <Dialog open={creating} onOpenChange={setCreating}>
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>
+              <T>New item</T>
+            </DialogTitle>
+            <DialogDescription>
+              <T>Define what this bot should complete and which project it belongs to.</T>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
+              <div className="space-y-1.5">
+                <Label>
+                  <T>Project</T>
+                </Label>
+                <Select
+                  value={projectId}
+                  onValueChange={(value) => {
+                    if (value !== projectId) createCommand.current.invalidate();
+                    setProjectId(value);
+                  }}
+                >
+                  <SelectTrigger size="sm">
+                    <SelectValue placeholder={gt`Select a project`}>
+                      {projectId ? projectLabel(projectId) : null}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.title}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-item-title">
+                  <T>Title</T>
+                </Label>
+                <Input
+                  id="new-item-title"
+                  required
+                  placeholder={gt`e.g. Audit release notes for v1.4`}
+                  value={title}
+                  onChange={(e) => {
+                    createCommand.current.invalidate();
+                    setTitle(e.target.value);
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-item-acceptance">
+                  <T>Completion criteria</T>
+                </Label>
+                <Textarea
+                  id="new-item-acceptance"
+                  required
+                  rows={4}
+                  placeholder={gt`Describe what done looks like...`}
+                  value={acceptance}
+                  onChange={(e) => {
+                    createCommand.current.invalidate();
+                    setAcceptance(e.target.value);
+                  }}
+                />
+              </div>
+            </fieldset>
+          </DialogPanel>
+          <DialogFooter>
+            <DialogClose
+              render={<Button type="button" variant="outline" size="sm" disabled={busy} />}
+            >
+              <T>Cancel</T>
+            </DialogClose>
+            <Button
+              type="button"
+              size="sm"
+              disabled={
+                !commands.canWrite || busy || !projectId || !title.trim() || !acceptance.trim()
+              }
+              onClick={() => {
+                if (!projectId) return;
+                void act(async () => {
+                  const item = await createCommand.current.run(
+                    {
+                      botId: bot.bot.id,
+                      projectId,
+                      title: title.trim(),
+                      acceptance: acceptance.trim(),
+                      source: null,
+                    },
+                    commands.createWork,
+                  );
+                  setCreating(false);
+                  setTitle("");
+                  setAcceptance("");
                   setStatus(item.status);
                   setReason(item.waitingReason ?? "");
                   setComment("");
                   setSelected(item.id);
-                }}
-              >
-                <span className="font-medium">{item.title}</span>
-                <span className="text-sm text-muted-foreground">
-                  <Status value={item.status} />
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-      )}
+                  setDetail(await commands.getWork({ workId: item.id }));
+                });
+              }}
+            >
+              <T>Create item</T>
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }
@@ -566,6 +737,7 @@ function WorkerRow({
   const [error, setError] = useState<string | null>(null);
   const instructCommand = useRef(createRetryableItemCommand());
   const acting = useRef(false);
+
   async function act(fn: () => Promise<void>) {
     if (acting.current) return;
     acting.current = true;
@@ -580,11 +752,28 @@ function WorkerRow({
     setBusy(false);
     acting.current = false;
   }
+
   return (
-    <article className="space-y-2 rounded-lg border border-border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm">{worker.state}</span>
-        <div className="flex gap-2">
+    <SettingsGroup className="p-4" divided={false}>
+      <article className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Badge
+              variant={
+                worker.state === "completed"
+                  ? "success"
+                  : worker.state === "failed" || worker.state === "stopped"
+                    ? "error"
+                    : "info"
+              }
+              size="sm"
+            >
+              {worker.state}
+            </Badge>
+            {shell?.title ? (
+              <span className="truncate text-sm font-medium">{shell.title}</span>
+            ) : null}
+          </div>
           <Button
             size="sm"
             variant="outline"
@@ -598,68 +787,71 @@ function WorkerRow({
             <T>Open worker</T>
           </Button>
         </div>
-      </div>
-      {worker.result ? <p className="whitespace-pre-wrap text-sm">{worker.result}</p> : null}
-      {worker.deliveryError ? (
-        <p className="text-sm text-destructive">{worker.deliveryError}</p>
-      ) : null}
-      {workerPullRequests(worker, shell).map((pr) => {
-        const state = pr.snapshot && resolvePullRequestState(pr.snapshot, messages);
-        return (
-          <a
-            key={pr.url}
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            className="flex w-fit flex-wrap items-center gap-1.5 text-sm text-primary underline"
-          >
-            {pr.repository} #{pr.number}
-            {state ? (
-              <span
-                className={`inline-flex items-center gap-1 no-underline ${state.toneClassName}`}
-              >
-                <state.Icon aria-hidden className="size-3.5" />
-                {state.label}
-              </span>
-            ) : null}
-          </a>
-        );
-      })}
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void act(async () => {
-            await instructCommand.current.run(
-              {
-                workId: detail.work.id,
-                threadId: worker.threadId,
-                text: text.trim(),
-              },
-              commands.instructWork,
-            );
-            setText("");
-          });
-        }}
-      >
-        <Input
-          disabled={busy}
-          aria-label={gt`Additional instruction`}
-          value={text}
-          onChange={(e) => {
-            instructCommand.current.invalidate();
-            setText(e.target.value);
+        {worker.result ? (
+          <p className="whitespace-pre-wrap text-sm leading-relaxed">{worker.result}</p>
+        ) : null}
+        {worker.deliveryError ? (
+          <p className="text-sm text-destructive">{worker.deliveryError}</p>
+        ) : null}
+        {workerPullRequests(worker, shell).map((pr) => {
+          const state = pr.snapshot && resolvePullRequestState(pr.snapshot, messages);
+          return (
+            <a
+              key={pr.url}
+              href={pr.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-fit flex-wrap items-center gap-1.5 text-sm text-primary underline"
+            >
+              {pr.repository} #{pr.number}
+              {state ? (
+                <span
+                  className={`inline-flex items-center gap-1 no-underline ${state.toneClassName}`}
+                >
+                  <state.Icon aria-hidden className="size-3.5" />
+                  {state.label}
+                </span>
+              ) : null}
+            </a>
+          );
+        })}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(async () => {
+              await instructCommand.current.run(
+                {
+                  workId: detail.work.id,
+                  threadId: worker.threadId,
+                  text: text.trim(),
+                },
+                commands.instructWork,
+              );
+              setText("");
+            });
           }}
-        />
-        <Button type="submit" size="sm" disabled={!canWrite || busy || !text.trim()}>
-          <T>Send</T>
-        </Button>
-      </form>
-    </article>
+        >
+          <Input
+            disabled={busy}
+            aria-label={gt`Additional instruction`}
+            placeholder={gt`Send follow-up instructions to this worker...`}
+            value={text}
+            onChange={(e) => {
+              instructCommand.current.invalidate();
+              setText(e.target.value);
+            }}
+          />
+          <Button type="submit" size="sm" disabled={!canWrite || busy || !text.trim()}>
+            <T>Send</T>
+          </Button>
+        </form>
+      </article>
+    </SettingsGroup>
   );
 }

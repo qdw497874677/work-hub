@@ -35,6 +35,8 @@ export interface McpThreadCaller {
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
+  /** True only when the adapter registers an isolated `t3-bot-tools: direct` MCP endpoint. */
+  readonly directBotToolsOnly?: boolean;
 }
 
 export interface McpClientCaller {
@@ -162,6 +164,8 @@ export interface McpInvocationScope {
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
   readonly workflows?: boolean;
+  /** True while Labs → Bots is on here; `/mcp` reads it per request. Unset is off. */
+  readonly botsEnabled?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a Work Hub Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.

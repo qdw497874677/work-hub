@@ -122,6 +122,27 @@ const watchAtom = Atom.family((environmentId: EnvironmentId) =>
   ),
 );
 
+export function fetchBotAttentionFailures(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+) {
+  return Effect.runPromise(attentionFailures.run(registry, { environmentId, input: {} }));
+}
+
+export function subscribeBotEnvironmentWatch(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  onChange: () => void,
+) {
+  return registry.subscribe(
+    watchAtom(environmentId),
+    (result) => {
+      if (AsyncResult.isSuccess(result)) onChange();
+    },
+    { immediate: true },
+  );
+}
+
 function invoke<Input, A, E>(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId | null,

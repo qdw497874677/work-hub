@@ -46,6 +46,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     readonly threadId: ThreadId;
     readonly providerSessionId: string;
     readonly request: string;
+    readonly stagedRunId?: RunId | undefined;
   }) {
     yield* profiles.requireEnabled;
     const binding = yield* profiles.ownership.lookup(input.threadId);
@@ -261,9 +262,20 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
   });
 
   const reconcile = Effect.fn("BotActions.reconcile")(function* (threadId?: ThreadId) {
-    yield* profiles.withAdmission(
+    return yield* profiles.withAdmission(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
+        yield* sql`
+          DELETE FROM bot_action_store
+          WHERE run_id IS NULL AND staged_run_id IS NOT NULL
+            ${threadId === undefined ? sql`` : sql`AND thread_id = ${threadId}`}
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r
+              WHERE r.thread_id = bot_action_store.thread_id
+                AND r.run_id = bot_action_store.staged_run_id
+                AND r.status IN ('failed', 'cancelled', 'interrupted', 'rolled_back')
+            )
+        `;
         const proofs = yield* sql<{
           readonly thread_id: string;
           readonly run_id: string;
@@ -288,12 +300,42 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
           JOIN json_each(t.payload_json, '$.botActionReceipts') proof
             ON json_extract(proof.value, '$.receipt') = s.receipt
             AND json_extract(proof.value, '$.requestSha256') = s.request_sha256
-          WHERE s.run_id IS NULL AND s.created_at > ${now - terminalProofLifetimeMs}
+          WHERE s.run_id IS NULL AND s.staged_run_id IS NULL
+            AND s.created_at > ${now - terminalProofLifetimeMs}
             ${threadId === undefined ? sql`` : sql`AND s.thread_id = ${threadId}`}
           ORDER BY s.created_at, s.rowid
         `;
+        const stagedRunProofs = yield* sql<{
+          readonly thread_id: string;
+          readonly run_id: string;
+          readonly provider_session_id: string;
+          readonly receipt: string;
+          readonly hash: string;
+        }>`
+          SELECT s.thread_id, r.run_id, s.provider_session_id, s.receipt, s.request_sha256 AS hash
+          FROM bot_action_store s
+          JOIN orchestration_v2_projection_runs r
+            ON r.thread_id = s.thread_id AND r.run_id = s.staged_run_id AND r.status = 'completed'
+          JOIN orchestration_v2_projection_run_attempts a
+            ON a.attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
+            AND a.run_id = r.run_id AND a.thread_id = r.thread_id
+            AND a.provider_thread_id = r.provider_thread_id AND a.status = 'completed'
+          WHERE s.run_id IS NULL AND s.staged_run_id IS NOT NULL
+            AND s.created_at > ${now - terminalProofLifetimeMs}
+            ${threadId === undefined ? sql`` : sql`AND s.thread_id = ${threadId}`}
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_turns t
+              WHERE t.thread_id = r.thread_id
+                AND t.run_attempt_id = a.attempt_id
+                AND (a.provider_turn_id IS NULL OR t.provider_turn_id = a.provider_turn_id)
+                AND t.provider_thread_id = a.provider_thread_id
+                AND t.node_id = a.root_node_id
+                AND t.status = 'completed'
+            )
+          ORDER BY s.created_at, s.rowid
+        `;
         const unique = new Map<string, (typeof proofs)[number] | null>();
-        for (const proof of proofs)
+        for (const proof of [...proofs, ...stagedRunProofs])
           unique.set(proof.receipt, unique.has(proof.receipt) ? null : proof);
         for (const proof of unique.values()) {
           if (proof === null) continue;

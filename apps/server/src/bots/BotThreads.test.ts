@@ -130,7 +130,7 @@ it.effect("reads only the exact native result and cancels that run", () =>
     expect(yield* bots.findRun(threadId, messageId)).toEqual({
       runId,
       state: "completed",
-      reply: null,
+      reply: "display heuristic, not certified",
     });
     expect(yield* bots.findRun(threadId, MessageId.make("missing"))).toBeNull();
     const commandId = CommandId.make("cancel");

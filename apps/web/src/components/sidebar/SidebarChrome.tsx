@@ -50,6 +50,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useBotAttentionCount } from "../bots/useBotAttentionCount";
 import { useBotEnvironmentIds } from "../bots/useBotEnvironmentIds";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -213,18 +214,34 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarUtilityItem({
   icon,
   label,
+  badgeCount,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  badgeCount?: number;
   onClick: () => void;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton
+            aria-label={label}
+            onClick={onClick}
+            size="icon"
+            className={badgeCount && badgeCount > 0 ? "relative" : undefined}
+          >
             {icon}
+            {badgeCount && badgeCount > 0 ? (
+              <span
+                aria-hidden
+                data-testid="sidebar-utility-badge"
+                className="pointer-events-none absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-3xs font-semibold leading-none text-primary-foreground tabular-nums ring-2 ring-sidebar"
+              >
+                {badgeCount > 9 ? "9+" : badgeCount}
+              </span>
+            ) : null}
           </SidebarMenuButton>
         }
         label={label}
@@ -244,6 +261,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const botEnvironmentIds = useBotEnvironmentIds();
+  const botAttentionCount = useBotAttentionCount(botEnvironmentIds);
+  const botsLabel =
+    botAttentionCount > 0 ? gt`Bots (${{ count: botAttentionCount }} need attention)` : gt`Bots`;
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -302,7 +322,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             onClick={handleSettingsClick}
           />
           {botEnvironmentIds.length > 0 ? (
-            <SidebarUtilityItem icon={<BotIcon />} label={gt`Bots`} onClick={handleBotsClick} />
+            <SidebarUtilityItem
+              icon={<BotIcon />}
+              label={botsLabel}
+              badgeCount={botAttentionCount}
+              onClick={handleBotsClick}
+            />
           ) : null}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem

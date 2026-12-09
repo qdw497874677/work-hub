@@ -138,6 +138,23 @@ class DirectBotTools extends Context.Reference<boolean>("work-hub/mcp/DirectBotT
   defaultValue: () => false,
 }) {}
 
+const canUseStandardBotTools = (scope: McpInvocationContext.McpInvocationScope | undefined) =>
+  scope?.botsEnabled === true &&
+  scope.client === undefined &&
+  scope.thread !== undefined &&
+  scope.thread.subagent !== true &&
+  scope.thread.directBotToolsOnly !== true;
+
+const isBotStageToolEnabled = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const direct = fiber ? Context.getOrUndefined(fiber.context, DirectBotTools) : undefined;
+  if (direct === true) return true;
+  const scope = fiber
+    ? Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext)
+    : undefined;
+  return canUseStandardBotTools(scope);
+};
+
 /** Launched agents cannot open OAuth browsers; OAuth would mint credentials outliving their session. */
 const unauthorized = (input: {
   readonly request: HttpServerRequest.HttpServerRequest;
@@ -322,11 +339,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
+      botsEnabled: settings.botsEnabled,
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
+      botsEnabled: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -402,7 +421,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
+    const { linkedEnvironments, agentFeedback, workflows, botsEnabled } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -422,6 +441,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
+      botsEnabled,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1739,14 +1759,12 @@ const layerToolExposure = Layer.effect(
     const server = yield* McpServer.McpServer;
     return McpToolExposure.make(
       () =>
-        server.tools
-          .filter(({ tool }) => tool.name !== BOT_STAGE_TOOL)
-          .map(({ tool, annotations }) => ({
-            name: tool.name,
-            description: tool.description ?? "",
-            inputSchema: tool.inputSchema,
-            isEnabled: () => isToolRegistrationEnabled(annotations),
-          })),
+        server.tools.map(({ tool, annotations }) => ({
+          name: tool.name,
+          description: tool.description ?? "",
+          inputSchema: tool.inputSchema,
+          isEnabled: () => isToolRegistrationEnabled(annotations),
+        })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1807,7 +1825,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (
           name === McpToolExposure.TOOL_CALL ||
           name === McpToolExposure.TOOL_SEARCH ||
-          name === BOT_STAGE_TOOL
+          (name === BOT_STAGE_TOOL && !isBotStageToolEnabled())
         ) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
@@ -1913,7 +1931,11 @@ export const layerBotToolsVisibility = McpServer.visibility(
   ({ method, target, headers }) => {
     if (method !== "tools/list" && method !== "tools/call") return Effect.succeed(true);
     const direct = headers[BOT_TOOLS_HEADER] === "direct";
-    return Effect.succeed(direct ? target === BOT_STAGE_TOOL : target !== BOT_STAGE_TOOL);
+    if (direct) return Effect.succeed(target === BOT_STAGE_TOOL);
+    if (target !== BOT_STAGE_TOOL) return Effect.succeed(true);
+    return Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
+      Effect.map((scope) => canUseStandardBotTools(Option.getOrUndefined(scope))),
+    );
   },
   { global: true },
 );
@@ -1922,8 +1944,9 @@ export const layerBotStageTool = Layer.effectDiscard(
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const bots = yield* Bots.Bots;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
     yield* server.addTool({
-      annotations: Context.empty(),
+      annotations: Context.make(McpSchema.EnabledWhen, isBotStageToolEnabled),
       tool: new McpSchema.Tool({
         name: BOT_STAGE_TOOL,
         description:
@@ -1940,7 +1963,11 @@ export const layerBotStageTool = Layer.effectDiscard(
         const scope = Option.getOrUndefined(
           yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
         );
-        if (!direct || scope?.thread === undefined || scope.client !== undefined) {
+        if (direct) {
+          if (scope?.thread === undefined || scope.client !== undefined) {
+            return yield* new McpSchema.InternalError({ message: "Tool access is unavailable." });
+          }
+        } else if (!canUseStandardBotTools(scope)) {
           return yield* new McpSchema.InternalError({ message: "Tool access is unavailable." });
         }
         if (
@@ -1955,11 +1982,33 @@ export const layerBotStageTool = Layer.effectDiscard(
             message: "Expected only a string request.",
           });
         }
+        let stagedRunId: RunId | undefined;
+        if (!direct) {
+          const shell = yield* threads
+            .getThreadShell(scope!.thread!.threadId)
+            .pipe(
+              Effect.mapError(
+                () => new McpSchema.InternalError({ message: "Tool access is unavailable." }),
+              ),
+            );
+          if (
+            shell === null ||
+            shell.deletedAt !== null ||
+            shell.archivedAt !== null ||
+            shell.providerInstanceId !== scope!.thread!.providerInstanceId ||
+            shell.activeRunId === null ||
+            shell.interactionMode !== "default"
+          ) {
+            return yield* new McpSchema.InternalError({ message: "Tool access is unavailable." });
+          }
+          stagedRunId = shell.activeRunId;
+        }
         const receipt = yield* bots
           .stageAction({
-            threadId: scope.thread.threadId,
-            providerSessionId: scope.thread.providerSessionId,
+            threadId: scope!.thread!.threadId,
+            providerSessionId: scope!.thread!.providerSessionId,
             request: payload.request,
+            ...(stagedRunId === undefined ? {} : { stagedRunId }),
           })
           .pipe(
             Effect.mapError(

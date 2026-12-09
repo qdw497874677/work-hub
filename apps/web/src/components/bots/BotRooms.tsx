@@ -5,20 +5,31 @@ import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ChatAttachment,
   type BotGroup,
   type BotId,
   type BotPostId,
   type BotProfile,
   type BotRoomDetail,
   type BotRoomsSnapshot,
+  type ChatAttachment,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import {
+  ArrowLeftIcon,
+  HashIcon,
+  MessageSquarePlusIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SquareIcon,
+} from "lucide-react";
+import { part, plural, T, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
 import { useAssetUrls } from "~/assets/assetUrls";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
+import { m } from "~/i18n/messages";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -29,11 +40,9 @@ import {
   useAttachmentUploadStore,
 } from "~/lib/attachmentUploadQueue";
 import { attachmentUploadFailureText } from "~/lib/attachmentUploadState";
-import { m } from "~/i18n/messages";
 import { prepareImageForAttachment } from "~/lib/imageCompression";
-import { randomUUID } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { environmentServerConfigsAtom } from "~/state/server";
-import { AttachmentImage } from "../media/AttachmentImage";
 import { ComposerAttachButton, ComposerAttachInput } from "../chat/ComposerAttachmentStrip";
 import { ComposerSurface } from "../chat/ComposerSurface";
 import {
@@ -42,11 +51,35 @@ import {
   fileAttachmentCapabilityBlockReason,
   normalizeComposerImageFileMimeType,
 } from "../chat/composerAttachmentFiles";
+import { AttachmentImage } from "../media/AttachmentImage";
+import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
 import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { BotAvatarBadge } from "./BotProfileForm";
 import { useBotCommands } from "./botCommands";
+import { findRoomMentionQuery, insertRoomMention, type RoomMentionQuery } from "./botPresentation";
 
 export function BotRooms({
   environmentId,
@@ -81,12 +114,15 @@ export function BotRooms({
   } | null>(null);
   const followHistoryRef = useRef(true);
   const [editing, setEditing] = useState<BotGroup | "new" | null>(null);
+  const [roomDraftGroupId, setRoomDraftGroupId] = useState<BotGroupId | null>(null);
   const [roomName, setRoomName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
   async function refresh() {
     setSnapshot(await commands.rooms());
   }
+
   function openRoom(roomId: BotRoomId) {
     if (roomId === selectedRef.current && rootRef.current === null) return;
     selectedRef.current = roomId;
@@ -97,6 +133,17 @@ export function BotRooms({
     setEarlierCursor(null);
     setLoadingEarlier(false);
   }
+
+  function clearRoom() {
+    selectedRef.current = null;
+    rootRef.current = null;
+    setSelected(null);
+    setRootId(null);
+    setDetail(null);
+    setEarlierCursor(null);
+    setLoadingEarlier(false);
+  }
+
   async function act(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
@@ -107,6 +154,7 @@ export function BotRooms({
     }
     setBusy(false);
   }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to room revisions from the server
   useEffect(() => {
     let active = true;
@@ -225,10 +273,11 @@ export function BotRooms({
       unsubscribe();
     };
   }, [commands, selected, rootId, selectedRef, rootRef, refreshRoomRef, loadEarlierRef]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the history scroll position with appended and prepended posts
   useLayoutEffect(() => {
     const history = historyRef.current;
-    if (editing || !history || !detail || detail.room.id !== selected) {
+    if (!history || !detail || detail.room.id !== selected) {
       historyPositionRef.current = null;
       return;
     }
@@ -245,109 +294,197 @@ export function BotRooms({
       history.scrollTop = history.scrollHeight;
     }
     historyPositionRef.current = { scope, first, last, height: history.scrollHeight };
-  }, [detail, selected, rootId, editing]);
+  }, [detail, selected, rootId]);
+
   const group = snapshot?.groups.find((g) => g.id === detail?.room.groupId);
+  const groupMembers = group
+    ? bots.filter((bot) => group.botIds.includes(bot.id) && !bot.paused)
+    : bots.filter((bot) => !bot.paused);
+
   return (
-    <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-6 md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-1">
-      <aside className="max-h-40 space-y-5 overflow-y-auto md:max-h-none">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold">
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 md:grid-cols-[16rem_minmax(0,1fr)]">
+      <aside
+        className={cn("min-h-0 space-y-4 overflow-y-auto", selected !== null && "max-md:hidden")}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">
             <T>Groups</T>
           </h2>
           <Button
-            size="sm"
+            size="xs"
             variant="outline"
             disabled={!commands.canWrite}
             onClick={() => setEditing("new")}
           >
+            <PlusIcon />
             <T>New group</T>
           </Button>
         </div>
-        {snapshot?.groups.map((g) => (
-          <section key={g.id} className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-sm font-medium">{g.name}</span>
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={!commands.canWrite}
-                onClick={() => setEditing(g)}
-              >
-                <T>Edit</T>
-              </Button>
-            </div>
-            {snapshot.rooms
-              .filter((r) => r.groupId === g.id)
-              .map((r) => (
-                <Button
-                  key={r.id}
-                  size="sm"
-                  variant={selected === r.id ? "secondary" : "ghost"}
-                  onClick={() => void openRoom(r.id)}
-                >
-                  {r.name}
+
+        {snapshot?.groups.length === 0 ? (
+          <SettingsGroup divided={false}>
+            <Empty size="compact">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <MessageSquarePlusIcon />
+                </EmptyMedia>
+                <EmptyTitle>
+                  <T>No groups yet</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>Create a group to host multi-bot rooms and @mentions.</T>
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" disabled={!commands.canWrite} onClick={() => setEditing("new")}>
+                  <PlusIcon />
+                  <T>New group</T>
                 </Button>
-              ))}
-            <form
-              className="flex gap-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act(async () => {
-                  const room = await commands.createRoom({
-                    groupId: g.id,
-                    name: roomName,
-                    commandId: CommandId.make(randomUUID()),
-                  });
-                  setRoomName("");
-                  await refresh();
-                  await openRoom(room.id);
-                });
-              }}
-            >
-              <Input
-                aria-label={gt`New room name`}
-                value={roomName}
-                onChange={(e) => setRoomName(e.target.value)}
-              />
-              <Button
-                size="sm"
-                type="submit"
-                disabled={!commands.canWrite || busy || !roomName.trim()}
-              >
-                <T>Add</T>
-              </Button>
-            </form>
-          </section>
-        ))}
+              </EmptyContent>
+            </Empty>
+          </SettingsGroup>
+        ) : (
+          snapshot?.groups.map((g) => {
+            const groupRooms = snapshot.rooms.filter((r) => r.groupId === g.id);
+            const addingHere = roomDraftGroupId === g.id;
+            return (
+              <SettingsGroup key={g.id} className="p-3" divided={false}>
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="block truncate text-sm font-medium">{g.name}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {gt`${plural(
+                          { count: g.botIds.length },
+                          {
+                            one: part`${{ count: g.botIds.length }} member`,
+                            other: part`${{ count: g.botIds.length }} members`,
+                          },
+                        )}`}
+                      </span>
+                    </div>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={gt`Edit group ${{ name: g.name }}`}
+                      disabled={!commands.canWrite}
+                      onClick={() => setEditing(g)}
+                    >
+                      <PencilIcon />
+                    </Button>
+                  </div>
+
+                  <div className="space-y-1">
+                    {groupRooms.map((r) => (
+                      <Button
+                        key={r.id}
+                        size="sm"
+                        variant={selected === r.id ? "secondary" : "ghost"}
+                        className="w-full justify-start"
+                        onClick={() => openRoom(r.id)}
+                      >
+                        <HashIcon className="size-3.5 shrink-0 opacity-70" />
+                        <span className="truncate">{r.name}</span>
+                      </Button>
+                    ))}
+                  </div>
+
+                  {addingHere ? (
+                    <form
+                      className="flex gap-1.5"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void act(async () => {
+                          const room = await commands.createRoom({
+                            groupId: g.id,
+                            name: roomName.trim(),
+                            commandId: CommandId.make(randomUUID()),
+                          });
+                          setRoomName("");
+                          setRoomDraftGroupId(null);
+                          await refresh();
+                          openRoom(room.id);
+                        });
+                      }}
+                    >
+                      <Input
+                        aria-label={gt`New room name`}
+                        placeholder={gt`Room name`}
+                        value={roomName}
+                        onChange={(e) => setRoomName(e.target.value)}
+                      />
+                      <Button
+                        size="sm"
+                        type="submit"
+                        disabled={!commands.canWrite || busy || !roomName.trim()}
+                      >
+                        <T>Add</T>
+                      </Button>
+                    </form>
+                  ) : (
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      className="w-full justify-start"
+                      disabled={!commands.canWrite}
+                      onClick={() => {
+                        setRoomDraftGroupId(g.id);
+                        setRoomName("");
+                      }}
+                    >
+                      <PlusIcon />
+                      <T>Add room</T>
+                    </Button>
+                  )}
+                </section>
+              </SettingsGroup>
+            );
+          })
+        )}
       </aside>
-      <div className="flex min-h-0 min-w-0 flex-col gap-5 overflow-y-auto">
+
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-col gap-4 overflow-hidden",
+          selected === null && "max-md:hidden",
+        )}
+      >
         {error ? (
           <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         ) : null}
-        {editing ? (
-          <GroupForm
-            key={editing === "new" ? "new" : editing.id}
-            {...(editing === "new" ? {} : { group: editing })}
-            bots={bots}
-            canWrite={commands.canWrite}
-            onCancel={() => setEditing(null)}
-            onSave={async (input) => {
-              await commands.saveGroup(input);
-              setEditing(null);
-              await refresh();
-            }}
-          />
-        ) : detail ? (
+
+        {detail ? (
           <>
-            <div className="flex shrink-0 flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold">{detail.room.name}</h2>
-                <p className="text-sm text-muted-foreground">{group?.name}</p>
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  className="md:hidden"
+                  aria-label={gt`Back to groups`}
+                  onClick={clearRoom}
+                >
+                  <ArrowLeftIcon />
+                </Button>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <HashIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                    <h2 className="truncate text-base font-semibold">{detail.room.name}</h2>
+                  </div>
+                  {group ? (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {group.name} ·{" "}
+                      {groupMembers.map((member) => `@${member.handle}`).join(", ") ||
+                        gt`No active members`}
+                    </p>
+                  ) : null}
+                </div>
               </div>
-              <div className="flex gap-2">
+              <div className="flex shrink-0 gap-2">
                 <Button variant="outline" size="sm" onClick={() => void refreshRoomRef.current?.()}>
+                  <RefreshCwIcon />
                   <T>Refresh</T>
                 </Button>
                 <Button
@@ -361,16 +498,18 @@ export function BotRooms({
                     })
                   }
                 >
+                  <SquareIcon />
                   <T>Stop discussion</T>
                 </Button>
               </div>
             </div>
+
             <div
               ref={historyRef}
               role="region"
               aria-label={gt`Conversation history`}
               tabIndex={0}
-              className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-anchor:none]"
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 [overflow-anchor:none]"
               onScroll={(event) => {
                 const history = event.currentTarget;
                 followHistoryRef.current =
@@ -378,7 +517,7 @@ export function BotRooms({
               }}
             >
               {rootId ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card/40 px-3 py-2 text-sm">
                   <span className="text-muted-foreground">
                     <T>Showing one discussion</T>
                   </span>
@@ -390,7 +529,10 @@ export function BotRooms({
               {detail.pausedRoots
                 .filter((root) => !detail.posts.some((post) => post.id === root.id))
                 .map((root) => (
-                  <div key={root.id} className="space-y-2 rounded-md border border-border p-3">
+                  <div
+                    key={root.id}
+                    className="space-y-2 rounded-lg border border-warning/30 bg-warning/8 p-3.5"
+                  >
                     <p className="text-sm font-medium">
                       <T>Paused discussion</T>
                     </p>
@@ -432,7 +574,7 @@ export function BotRooms({
                     </div>
                   </div>
                 ))}
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {earlierCursor ? (
                   <Button
                     variant="outline"
@@ -445,13 +587,26 @@ export function BotRooms({
                 ) : null}
                 {detail.posts.map((item) => {
                   const root = detail.pausedRoots.find((r) => r.id === item.rootId);
+                  const author = item.author;
+                  const authorBot =
+                    author.kind === "bot"
+                      ? bots.find((candidate) => candidate.id === author.botId)
+                      : undefined;
                   return (
-                    <article key={item.id} className="border-b border-border pb-4">
-                      <div className="flex flex-wrap items-center gap-2 text-sm">
-                        <strong>{item.author.kind === "owner" ? gt`You` : item.author.name}</strong>
-                        <time className="text-muted-foreground">
-                          {new Date(item.createdAt).toLocaleString()}
-                        </time>
+                    <article
+                      key={item.id}
+                      className="rounded-xl border border-border/60 bg-card/30 px-4 py-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <div className="flex items-center gap-2">
+                          {authorBot ? <BotAvatarBadge bot={authorBot} size="xs" /> : null}
+                          <strong className="font-medium">
+                            {item.author.kind === "owner" ? gt`You` : item.author.name}
+                          </strong>
+                          <time className="text-xs text-muted-foreground">
+                            {new Date(item.createdAt).toLocaleString()}
+                          </time>
+                        </div>
                         {item.author.kind === "bot" ? (
                           <Button
                             variant="link"
@@ -470,7 +625,9 @@ export function BotRooms({
                           </Button>
                         ) : null}
                       </div>
-                      <p className="mt-2 whitespace-pre-wrap text-sm">{item.text}</p>
+                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
+                        {item.text}
+                      </p>
                       <RoomPostAttachments
                         environmentId={environmentId}
                         attachments={item.attachments}
@@ -481,8 +638,8 @@ export function BotRooms({
                         </p>
                       ) : null}
                       {root?.id === item.id && root.status === "paused" ? (
-                        <div className="mt-3 space-y-2">
-                          <p className="text-sm text-muted-foreground">{root.reason}</p>
+                        <div className="mt-3 space-y-2 rounded-lg border border-warning/30 bg-warning/8 p-3">
+                          <p className="text-xs text-muted-foreground">{root.reason}</p>
                           <div className="flex gap-2">
                             <Button
                               size="sm"
@@ -525,10 +682,12 @@ export function BotRooms({
                 })}
               </div>
             </div>
+
             <RoomComposer
               key={`${environmentId}:${detail.room.id}`}
               environmentId={environmentId}
               roomId={detail.room.id}
+              members={groupMembers}
               commands={commands}
               onAccepted={async () => {
                 if (selectedRef.current !== detail.room.id || rootRef.current !== rootId) return;
@@ -541,11 +700,44 @@ export function BotRooms({
             />
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">
-            <T>Choose a room or create a group to start a discussion.</T>
-          </p>
+          <SettingsGroup divided={false} className="my-auto">
+            <Empty size="compact">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <HashIcon />
+                </EmptyMedia>
+                <EmptyTitle>
+                  <T>Select a room</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>Choose a room on the left or create a group to start a discussion.</T>
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </SettingsGroup>
         )}
       </div>
+
+      <Dialog
+        open={editing !== null}
+        onOpenChange={(open) => (!open ? setEditing(null) : undefined)}
+      >
+        <DialogPopup>
+          {editing ? (
+            <GroupForm
+              key={editing === "new" ? "new" : editing.id}
+              {...(editing === "new" ? {} : { group: editing })}
+              bots={bots}
+              canWrite={commands.canWrite}
+              onSave={async (input) => {
+                await commands.saveGroup(input);
+                setEditing(null);
+                await refresh();
+              }}
+            />
+          ) : null}
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }
@@ -603,11 +795,13 @@ function RoomPostAttachments({
 function RoomComposer({
   environmentId,
   roomId,
+  members,
   commands,
   onAccepted,
 }: {
   environmentId: EnvironmentId;
   roomId: BotRoomId;
+  members: readonly BotProfile[];
   commands: ReturnType<typeof useBotCommands>;
   onAccepted: () => Promise<void>;
 }) {
@@ -616,17 +810,53 @@ function RoomComposer({
   const uploads = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const config = configs.get(environmentId);
   const [text, setText] = useState("");
+  const [mentionQuery, setMentionQuery] = useState<RoomMentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [attachments, setAttachments] = useState<RoomAttachment[]>([]);
   const attachmentsRef = useRef<RoomAttachment[]>([]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const alive = useRef(true);
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
+
+  const mentionCandidates = (() => {
+    if (!mentionQuery) return [];
+    const everyone = "everyone".includes(mentionQuery.query)
+      ? [
+          {
+            key: "everyone",
+            handle: "everyone",
+            label: "@everyone",
+            description: gt`All active group members`,
+            bot: undefined,
+          },
+        ]
+      : [];
+    const matchingBots = members
+      .filter(
+        (member) =>
+          member.handle.includes(mentionQuery.query) ||
+          member.displayName.toLowerCase().includes(mentionQuery.query),
+      )
+      .map((member) => ({
+        key: member.id,
+        handle: member.handle,
+        label: `@${member.handle}`,
+        description: member.displayName,
+        bot: member,
+      }));
+    return [...everyone, ...matchingBots].slice(0, 8);
+  })();
+  const boundedMentionIndex =
+    mentionCandidates.length === 0 ? 0 : Math.min(mentionIndex, mentionCandidates.length - 1);
+
   const updateAttachments = (next: RoomAttachment[]) => {
     attachmentsRef.current = next;
     setAttachments(next);
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release this room's pending uploads and local previews on navigation
   useEffect(() => {
     alive.current = true;
@@ -640,6 +870,21 @@ function RoomComposer({
       }
     };
   }, [attachmentsRef, alive, sending]);
+
+  function pickMention(handle: string) {
+    if (!mentionQuery) return;
+    const { nextText, nextCursor } = insertRoomMention(text, mentionQuery, handle);
+    setText(nextText);
+    setMentionQuery(null);
+    setMentionIndex(0);
+    queueMicrotask(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(nextCursor, nextCursor);
+    });
+  }
+
   async function addFiles(files: File[]) {
     setBusy(true);
     setError(null);
@@ -712,6 +957,7 @@ function RoomComposer({
     }
     if (alive.current) setBusy(false);
   }
+
   async function post(staged: readonly RoomAttachment[]) {
     for (const image of staged) startAttachmentUpload({ environmentId, image });
     await awaitAttachmentUploads(staged.map((item) => item.id));
@@ -735,9 +981,11 @@ function RoomComposer({
     if (alive.current) {
       setAttachments([]);
       setText("");
+      setMentionQuery(null);
       await onAccepted();
     }
   }
+
   async function send() {
     if (sending.current) return;
     setBusy(true);
@@ -754,14 +1002,49 @@ function RoomComposer({
       attachmentsRef.current = [];
     } else setBusy(false);
   }
+
   return (
     <form
-      className="max-h-1/2 shrink-0 overflow-y-auto"
+      className="relative max-h-1/2 shrink-0"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
       }}
     >
+      {mentionCandidates.length > 0 ? (
+        <div
+          role="listbox"
+          aria-label={gt`Mention recipients`}
+          className="dropdown-glass absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-52 overflow-y-auto rounded-xl border border-border p-1 shadow-lg"
+        >
+          {mentionCandidates.map((candidate, index) => (
+            <button
+              key={candidate.key}
+              type="button"
+              role="option"
+              aria-selected={index === boundedMentionIndex}
+              className={cn(
+                "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                index === boundedMentionIndex
+                  ? "bg-accent text-accent-foreground"
+                  : "hover:bg-accent/50",
+              )}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                pickMention(candidate.handle);
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                {candidate.bot ? <BotAvatarBadge bot={candidate.bot} size="xs" /> : null}
+                <span className="truncate font-mono text-xs font-medium">{candidate.label}</span>
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {candidate.description}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <ComposerAttachInput
         ref={attachInputRef}
         onPickFiles={(files) => {
@@ -771,11 +1054,37 @@ function RoomComposer({
       <ComposerSurface.Shell>
         <ComposerSurface.Host className="space-y-2 p-3">
           <Textarea
+            ref={textareaRef}
             aria-label={gt`Message`}
-            placeholder={gt`Write a message. Use @handle or @everyone to choose recipients.`}
+            placeholder={gt`Write a message. Type @ to mention a bot or @everyone.`}
             value={text}
             disabled={busy || !commands.canWrite}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              const nextValue = event.target.value;
+              const cursor = event.target.selectionStart ?? nextValue.length;
+              setText(nextValue);
+              setMentionQuery(findRoomMentionQuery(nextValue, cursor));
+              setMentionIndex(0);
+            }}
+            onKeyDown={(event) => {
+              if (mentionCandidates.length === 0) return;
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setMentionIndex((index) => (index + 1) % mentionCandidates.length);
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setMentionIndex(
+                  (index) => (index - 1 + mentionCandidates.length) % mentionCandidates.length,
+                );
+              } else if (event.key === "Enter" || event.key === "Tab") {
+                event.preventDefault();
+                const choice = mentionCandidates[boundedMentionIndex];
+                if (choice) pickMention(choice.handle);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setMentionQuery(null);
+              }
+            }}
           />
           {attachments.length ? (
             <div className="flex flex-wrap gap-2">
@@ -851,6 +1160,7 @@ function RoomComposer({
             />
             <Button
               type="submit"
+              size="sm"
               disabled={!commands.canWrite || busy || (!text.trim() && !attachments.length)}
             >
               <T>Send</T>
@@ -867,13 +1177,11 @@ function GroupForm({
   bots,
   canWrite,
   onSave,
-  onCancel,
 }: {
   group?: BotGroup;
   bots: readonly BotProfile[];
   canWrite: boolean;
   onSave: (input: import("@t3tools/contracts").BotGroupSaveInput) => Promise<void>;
-  onCancel: () => void;
 }) {
   const [name, setName] = useState(group?.name ?? "");
   const [botIds, setBotIds] = useState<readonly BotId[]>(group?.botIds ?? []);
@@ -885,6 +1193,7 @@ function GroupForm({
   const [replies, setReplies] = useState(group?.maxReplies ?? 10);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
   async function save() {
     setBusy(true);
     setError(null);
@@ -892,7 +1201,7 @@ function GroupForm({
       await onSave({
         commandId: CommandId.make(randomUUID()),
         ...(group ? { groupId: BotGroupId.make(group.id) } : {}),
-        name,
+        name: name.trim(),
         botIds,
         defaultReply:
           reply === "designated" && designated
@@ -908,133 +1217,182 @@ function GroupForm({
     }
     setBusy(false);
   }
+
   return (
-    <form
-      className="space-y-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <h2 className="text-lg font-semibold">{group ? <T>Edit group</T> : <T>New group</T>}</h2>
-      <label className="block space-y-1 text-sm">
-        <span>
-          <T>Name</T>
-        </span>
-        <Input required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-medium">
-          <T>Members</T>
-        </legend>
-        {bots.map((bot) => (
-          <label key={bot.id} className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={botIds.includes(bot.id)}
-              onChange={(e) =>
-                setBotIds(
-                  e.target.checked ? [...botIds, bot.id] : botIds.filter((id) => id !== bot.id),
-                )
-              }
+    <>
+      <DialogHeader>
+        <DialogTitle>{group ? <T>Edit group</T> : <T>New group</T>}</DialogTitle>
+        <DialogDescription>
+          <T>Choose member bots and default reply rules for rooms in this group.</T>
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="group-name">
+              <T>Name</T>
+            </Label>
+            <Input
+              id="group-name"
+              required
+              maxLength={80}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
             />
-            {bot.displayName} <span className="text-muted-foreground">@{bot.handle}</span>
-          </label>
-        ))}
-      </fieldset>
-      <label className="block space-y-1 text-sm">
-        <span>
-          <T>Default recipients</T>
-        </span>
-        <Select
-          value={reply}
-          onValueChange={(value) => {
-            if (value) setReply(value);
-          }}
-        >
-          <SelectTrigger>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            <SelectItem value="mention-only">
-              <T>Only mentioned members</T>
-            </SelectItem>
-            <SelectItem value="everyone">
-              <T>All members</T>
-            </SelectItem>
-            <SelectItem value="designated">
-              <T>One member</T>
-            </SelectItem>
-          </SelectPopup>
-        </Select>
-      </label>
-      {reply === "designated" ? (
-        <label className="block space-y-1 text-sm">
-          <span>
-            <T>Default member</T>
-          </span>
-          <Select value={designated} onValueChange={setDesignated}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {bots
-                .filter((b) => botIds.includes(b.id))
-                .map((b) => (
-                  <SelectItem key={b.id} value={b.id}>
-                    {b.displayName}
-                  </SelectItem>
-                ))}
-            </SelectPopup>
-          </Select>
-        </label>
-      ) : null}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm">
-          <span>
-            <T>Maximum rounds</T>
-          </span>
-          <Input
-            type="number"
-            min={1}
-            max={5}
-            value={rounds}
-            onChange={(e) => setRounds(Number(e.target.value))}
-          />
-        </label>
-        <label className="space-y-1 text-sm">
-          <span>
-            <T>Maximum replies</T>
-          </span>
-          <Input
-            type="number"
-            min={1}
-            max={20}
-            value={replies}
-            onChange={(e) => setReplies(Number(e.target.value))}
-          />
-        </label>
-      </div>
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex gap-2">
+          </div>
+
+          <div className="space-y-2">
+            <Label>
+              <T>Members</T>
+            </Label>
+            {bots.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                <T>Create a bot first before adding group members.</T>
+              </p>
+            ) : (
+              <SettingsGroup className="divide-y">
+                {bots.map((bot) => {
+                  const checked = botIds.includes(bot.id);
+                  return (
+                    <label
+                      key={bot.id}
+                      className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-sm"
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <BotAvatarBadge bot={bot} size="xs" />
+                        <span className="truncate font-medium">{bot.displayName}</span>
+                        <span className="truncate font-mono text-xs text-muted-foreground">
+                          @{bot.handle}
+                        </span>
+                      </span>
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={(next) =>
+                          setBotIds(
+                            next ? [...botIds, bot.id] : botIds.filter((id) => id !== bot.id),
+                          )
+                        }
+                      />
+                    </label>
+                  );
+                })}
+              </SettingsGroup>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>
+              <T>Default recipients</T>
+            </Label>
+            <Select
+              value={reply}
+              onValueChange={(value) => {
+                if (value) setReply(value);
+              }}
+            >
+              <SelectTrigger size="sm">
+                <SelectValue>
+                  {reply === "everyone" ? (
+                    <T>All members</T>
+                  ) : reply === "designated" ? (
+                    <T>One member</T>
+                  ) : (
+                    <T>Only mentioned members</T>
+                  )}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="mention-only">
+                  <T>Only mentioned members</T>
+                </SelectItem>
+                <SelectItem value="everyone">
+                  <T>All members</T>
+                </SelectItem>
+                <SelectItem value="designated">
+                  <T>One member</T>
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          </div>
+
+          {reply === "designated" ? (
+            <div className="space-y-1.5">
+              <Label>
+                <T>Default member</T>
+              </Label>
+              <Select value={designated} onValueChange={setDesignated}>
+                <SelectTrigger size="sm">
+                  <SelectValue>
+                    {bots.find((b) => b.id === designated)?.displayName ?? ""}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {bots
+                    .filter((b) => botIds.includes(b.id))
+                    .map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.displayName}
+                      </SelectItem>
+                    ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="group-max-rounds">
+                <T>Maximum rounds</T>
+              </Label>
+              <Input
+                id="group-max-rounds"
+                type="number"
+                min={1}
+                max={5}
+                value={rounds}
+                onChange={(e) => setRounds(Number(e.target.value))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="group-max-replies">
+                <T>Maximum replies</T>
+              </Label>
+              <Input
+                id="group-max-replies"
+                type="number"
+                min={1}
+                max={20}
+                value={replies}
+                onChange={(e) => setReplies(Number(e.target.value))}
+              />
+            </div>
+          </div>
+
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </fieldset>
+      </DialogPanel>
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" size="sm" disabled={busy} />}>
+          <T>Cancel</T>
+        </DialogClose>
         <Button
-          type="submit"
+          type="button"
+          size="sm"
           disabled={
             !canWrite ||
             busy ||
+            !name.trim() ||
             (reply === "designated" && (!designated || !botIds.includes(designated)))
           }
+          onClick={() => void save()}
         >
           <T>Save</T>
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel}>
-          <T>Cancel</T>
-        </Button>
-      </div>
-    </form>
+      </DialogFooter>
+    </>
   );
 }

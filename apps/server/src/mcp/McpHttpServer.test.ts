@@ -253,6 +253,192 @@ it.effect("isolates direct Bot staging from ordinary and outside MCP requests", 
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect("exposes workhub_bot_stage on standard MCP sessions when Bots is enabled", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const staged: Array<unknown> = [];
+      const receipt = "workhub-bot-receipt:12345678-1234-4234-8234-123456789abc";
+      const runId = McpToolAccessTestkit.liveThreadShell(threadId).activeRunId!;
+      const GenericToolkit = Toolkit.make(
+        Tool.make("generic_probe", {
+          description: "Reports success.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+        }),
+      );
+      const generic = McpHttpServer.toolkitRegistration(
+        GenericToolkit,
+        McpToolAccess.toLayer(GenericToolkit, {
+          generic_probe: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+        }),
+      );
+      let currentShell = McpToolAccessTestkit.liveThreadShell(threadId);
+      const settingsContext = yield* Layer.build(ServerSettings.layerTest({ botsEnabled: true }));
+      const scopeFor = (
+        overrides: Partial<McpInvocationContext.McpThreadCaller>,
+      ): McpInvocationContext.McpThreadInvocationScope => ({
+        ...invocation,
+        thread: { ...invocation.thread, ...overrides },
+      });
+      const tokens: Record<string, McpInvocationContext.McpThreadInvocationScope> = {
+        agent: invocation,
+        subagent: scopeFor({ subagent: true }),
+        opencode2: scopeFor({ directBotToolsOnly: true }),
+      };
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        Layer.mergeAll(
+          generic,
+          McpHttpServer.layerBotStageTool,
+          McpHttpServer.layerBotToolsVisibility,
+          McpHttpServer.layerToolSearch,
+        ),
+      ).pipe(
+        Layer.provide(Layer.succeedContext(settingsContext)),
+        Layer.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(currentShell),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(Bots.Bots)({
+            stageAction: (input) =>
+              Effect.sync(() => {
+                staged.push(input);
+                return receipt;
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: (token) => Effect.succeed(tokens[token]),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const http = yield* HttpClient.HttpClient;
+      const request = (
+        token: string,
+        method: string,
+        params: object,
+        extraHeaders: Record<string, string> = {},
+      ) =>
+        Effect.gen(function* () {
+          const headers = {
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${token}`,
+            ...extraHeaders,
+          };
+          const initialize = yield* http.post("/mcp", {
+            headers,
+            body: HttpBody.text(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: {
+                  protocolVersion: "2025-06-18",
+                  capabilities: {},
+                  clientInfo: { name: "probe", version: "1" },
+                },
+              }),
+              "application/json",
+            ),
+          });
+          const response = yield* http.post("/mcp", {
+            headers: {
+              ...headers,
+              "mcp-session-id": initialize.headers["mcp-session-id"]!,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.text(
+              JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+              "application/json",
+            ),
+          });
+          const text = yield* response.text;
+          const messages = text.startsWith("data:")
+            ? text
+                .split("\n")
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => JSON.parse(line.slice(5)))
+            : [JSON.parse(text)];
+          return messages.find((message) => message.id === 2);
+        });
+      expect(
+        (yield* request("agent", "tools/list", {})).result.tools.map(
+          (tool: { name: string }) => tool.name,
+        ),
+      ).toEqual(["generic_probe", "workhub_bot_stage"]);
+      expect(
+        (yield* request("agent", "tools/call", {
+          name: "workhub_bot_stage",
+          arguments: { request: '{"type":"ask_bot"}' },
+        })).result,
+      ).toEqual({ content: [{ type: "text", text: receipt }] });
+      const proxySearch = yield* request(
+        "agent",
+        "tools/call",
+        { name: "tool_search", arguments: { query: "workhub_bot_stage" } },
+        { "t3-tool-exposure": "deferred-proxy" },
+      );
+      expect(JSON.stringify(proxySearch)).toContain("workhub_bot_stage");
+      expect(
+        (yield* request(
+          "agent",
+          "tools/call",
+          {
+            name: "tool_call",
+            arguments: { name: "workhub_bot_stage", arguments: { request: '{"type":"ask_bot"}' } },
+          },
+          { "t3-tool-exposure": "deferred-proxy" },
+        )).result,
+      ).toEqual({ content: [{ type: "text", text: receipt }] });
+      expect(staged).toEqual([
+        {
+          threadId,
+          providerSessionId: invocation.thread.providerSessionId,
+          request: '{"type":"ask_bot"}',
+          stagedRunId: runId,
+        },
+        {
+          threadId,
+          providerSessionId: invocation.thread.providerSessionId,
+          request: '{"type":"ask_bot"}',
+          stagedRunId: runId,
+        },
+      ]);
+      for (const token of ["subagent", "opencode2"]) {
+        expect(
+          (yield* request(token, "tools/list", {})).result.tools.map(
+            (tool: { name: string }) => tool.name,
+          ),
+        ).toEqual(["generic_probe"]);
+        expect(
+          (yield* request(token, "tools/call", {
+            name: "workhub_bot_stage",
+            arguments: { request: "{}" },
+          })).error,
+        ).toBeDefined();
+      }
+      currentShell = McpToolAccessTestkit.liveThreadShell(threadId, { interactionMode: "plan" });
+      expect(
+        (yield* request("agent", "tools/call", {
+          name: "workhub_bot_stage",
+          arguments: { request: "{}" },
+        })).error,
+      ).toBeDefined();
+      currentShell = McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null });
+      expect(
+        (yield* request("agent", "tools/call", {
+          name: "workhub_bot_stage",
+          arguments: { request: "{}" },
+        })).error,
+      ).toBeDefined();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
   clientCapabilities: {},

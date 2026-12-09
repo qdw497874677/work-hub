@@ -762,14 +762,28 @@ export const layerWithOptions = (
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
-                  Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+                const adapterCapabilities = yield* registry.get(providerInstanceId).pipe(
+                  Effect.flatMap((adapter) =>
+                    adapter.getCapabilities().pipe(
+                      Effect.map((caps) => ({
+                        driver: adapter.driver,
+                        supportsBackgroundWait: caps.tools.supportsBackgroundWait === true,
+                        supportsMcpTools: caps.tools.supportsMcpTools,
+                      })),
+                    ),
+                  ),
                   Effect.option,
                 );
-                if (Option.getOrElse(backgroundWait, () => false)) {
+                if (
+                  Option.isSome(adapterCapabilities) &&
+                  adapterCapabilities.value.supportsBackgroundWait
+                ) {
                   capabilities.add("background-wait");
                 }
+                const directBotToolsOnly =
+                  Option.isSome(adapterCapabilities) &&
+                  adapterCapabilities.value.driver === "opencode" &&
+                  !adapterCapabilities.value.supportsMcpTools;
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -803,8 +817,10 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
-                    (Option.isNone(backgroundWait) ||
-                      resolved.capabilities.has("background-wait") === backgroundWait.value) &&
+                    (Option.isNone(adapterCapabilities) ||
+                      (resolved.capabilities.has("background-wait") ===
+                        adapterCapabilities.value.supportsBackgroundWait &&
+                        (resolved.thread.directBotToolsOnly === true) === directBotToolsOnly)) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
@@ -853,6 +869,7 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  directBotToolsOnly,
                 });
                 yield* mcpSessions.set({
                   ...credential.config,

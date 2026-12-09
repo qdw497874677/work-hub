@@ -77,6 +77,7 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -438,6 +439,7 @@ export const layer: Layer.Layer<
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const botTurnContext = yield* BotTurnContext.BotTurnContext;
+    const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1404,6 +1406,13 @@ export const layer: Layer.Layer<
         }),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
+      const mcpSession = Option.isSome(mcpSessions)
+        ? yield* mcpSessions.value.read(threadId)
+        : undefined;
+      const botToolsAvailable =
+        (Option.isNone(mcpSessions) || mcpSession?.botToolsAvailable === true) &&
+        (session.providerSession.capabilities.tools.supportsMcpTools ||
+          session.driver === "opencode");
       const botContext = slashCommand
         ? ""
         : yield* botTurnContext.read({
@@ -1415,7 +1424,7 @@ export const layer: Layer.Layer<
             scheduledTaskId: providerMessage.scheduledTaskId,
             senderThreadId: providerMessage.senderThreadId,
             linkedSender: providerMessage.linkedSender,
-            nativeOpenCode: session.driver === "opencode",
+            botToolsAvailable,
           });
       const goalDriver =
         session.driver === "codex" ||

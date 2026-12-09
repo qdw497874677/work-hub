@@ -159,6 +159,8 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
+import { BotThreadIcon, BotThreadKindBadge } from "../bots/BotSidebarElements";
+import { classifyBotThread, isBotHomeProjectId } from "../bots/botSidebar";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -1425,15 +1427,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className="size-3.5 shrink-0 text-icon-muted"
     />
   );
+  const botThreadKind = classifyBotThread(thread);
+  const isBotHomeProject = isBotHomeProjectId(thread.projectId);
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
-  const projectFavicon = props.project ? (
-    <ProjectFavicon
-      project={props.project}
-      fallbackProjects={projectIconFallbacks}
-      className="size-4 shrink-0"
-    />
-  ) : null;
+  const projectFavicon =
+    botThreadKind !== null && (isBotHomeProject || botThreadKind === "room") ? (
+      <BotThreadIcon seed={thread.projectId} />
+    ) : props.project ? (
+      <ProjectFavicon
+        project={props.project}
+        fallbackProjects={projectIconFallbacks}
+        className="size-4 shrink-0"
+      />
+    ) : botThreadKind !== null ? (
+      <BotThreadIcon seed={thread.id} />
+    ) : null;
+  const botKindBadge = botThreadKind !== null ? <BotThreadKindBadge kind={botThreadKind} /> : null;
   const compactEnvironment =
     props.environmentLabel === null ? null : (
       <SharedTooltipTrigger
@@ -1563,6 +1573,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "projectIcon":
         return projectFavicon;
       case "projectName":
+        if (botThreadKind === "home" || botThreadKind === "chat" || botThreadKind === "room") {
+          return botKindBadge;
+        }
+        if (botThreadKind === "worker") {
+          return (
+            <span
+              className={cn(
+                "inline-flex min-w-0 items-center gap-1.5",
+                sidebarRowItemFlexClassName(token, titleStretches),
+              )}
+            >
+              {props.projectDisplayName ? (
+                <span className="truncate font-normal text-secondary-label text-xs">
+                  {props.projectDisplayName}
+                </span>
+              ) : null}
+              {botKindBadge}
+            </span>
+          );
+        }
         return props.projectDisplayName ? (
           <span
             className={cn(
@@ -1793,17 +1823,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
                 )}
               >
-                {props.project ? (
+                {botThreadKind !== null && (isBotHomeProject || botThreadKind === "room") ? (
+                  <BotThreadIcon seed={thread.projectId} />
+                ) : props.project ? (
                   <ProjectFavicon
                     project={props.project}
                     fallbackProjects={projectIconFallbacks}
                     className="size-4"
                   />
+                ) : botThreadKind !== null ? (
+                  <BotThreadIcon seed={thread.id} />
                 ) : null}
               </span>
             )}
             {draftIndicator}
             {title}
+            {botKindBadge}
             {multiline ? titleLineItems : null}
             {pinIndicator}
             {hostPressureIcon}
@@ -2278,6 +2313,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     },
     addFolders: () => {},
   });
+  const botThreadKind = classifyBotThread(thread);
+  const isBotHomeProject = isBotHomeProjectId(thread.projectId);
   return (
     <li
       ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
@@ -2344,7 +2381,18 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
       >
-        {props.project ? (
+        {botThreadKind !== null && (isBotHomeProject || botThreadKind === "room") ? (
+          <BotThreadIcon
+            seed={thread.projectId}
+            className={cn(
+              "transition-opacity",
+              props.isSettled &&
+                !props.isRouteActive &&
+                !props.isHighlighted &&
+                "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+            )}
+          />
+        ) : props.project ? (
           <ProjectFavicon
             project={props.project}
             fallbackProjects={projectIconFallbacks}
@@ -2356,6 +2404,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
             )}
           />
+        ) : botThreadKind !== null ? (
+          <BotThreadIcon seed={thread.id} />
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
@@ -2376,6 +2426,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
+            {botThreadKind !== null ? <BotThreadKindBadge kind={botThreadKind} /> : null}
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
                 thread={thread}
