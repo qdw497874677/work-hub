@@ -334,6 +334,8 @@ jobs:
       - name: Verify cross-built macOS arm64 archive
         if: matrix.cross_build == true && matrix.platform == 'mac'
         shell: bash
+        env:
+          RESOURCE_KEY: ${{ matrix.resource_key }}
         run: |
           set -euo pipefail
           verify_dir="$RUNNER_TEMP/verify-cross"
@@ -341,14 +343,15 @@ jobs:
           mkdir -p "$verify_dir"
           tar -xzf release-cli/*.tar.gz -C "$verify_dir"
           root_dir="$(find "$verify_dir" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          monitor="$root_dir/resource-monitor/$RESOURCE_KEY/t3-resource-monitor"
           test -f "$root_dir/work-hub"
           test -f "$root_dir/client/index.html"
-          test -f "$root_dir/resource-monitor/t3-resource-monitor"
+          test -f "$monitor"
           test -d "$root_dir/node_modules"
           lipo -info "$root_dir/work-hub" | grep -q "arm64"
-          lipo -info "$root_dir/resource-monitor/t3-resource-monitor" | grep -q "arm64"
+          lipo -info "$monitor" | grep -q "arm64"
           codesign --verify --strict "$root_dir/work-hub"
-          codesign --verify --strict "$root_dir/resource-monitor/t3-resource-monitor"
+          codesign --verify --strict "$monitor"
 
       - name: Upload CLI archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
