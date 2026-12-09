@@ -137,11 +137,15 @@ jobs:
           install-args: --filter=work-hub... --filter=@t3tools/web... --filter=@t3tools/scripts...
 
       - name: Align package versions
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: node scripts/update-release-package-versions.ts "$RELEASE_VERSION"
 
       - name: Build server and web client
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
         run: vp run --filter work-hub build
 
       - name: Stage web asset manifest
@@ -161,6 +165,7 @@ jobs:
           retention-days: 1
 
       - name: Build npm launcher tarball
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           NPM_PACKAGE_NAME: ${{ needs.prepare.outputs.npm_package_name }}
@@ -197,7 +202,7 @@ jobs:
             arch: arm64
             rust_target: aarch64-unknown-linux-gnu
             resource_key: linux-arm64
-          - runner: macos-14
+          - runner: macos-latest
             platform: mac
             arch: arm64
             rust_target: aarch64-apple-darwin
@@ -223,6 +228,7 @@ jobs:
           save-pnpm-store: "false"
 
       - name: Align package versions
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: node scripts/update-release-package-versions.ts "$RELEASE_VERSION"
@@ -286,6 +292,8 @@ jobs:
 
       - name: Build single executable
         shell: bash
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
         run: node apps/server/scripts/cli.ts build-exe
 
       - name: Package CLI archive
