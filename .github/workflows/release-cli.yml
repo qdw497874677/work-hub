@@ -227,6 +227,11 @@ jobs:
           install-args: --filter=work-hub... --filter=@t3tools/scripts...
           save-pnpm-store: "false"
 
+      - name: Ensure Windows Vite+ PATH
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE ".vite-plus\bin")
+
       - name: Align package versions
         shell: bash
         env:
