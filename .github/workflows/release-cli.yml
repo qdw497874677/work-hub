@@ -1,0 +1,469 @@
+name: Release CLI
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (leave blank to use apps/server/package.json)"
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease (auto-enabled for versions containing '-')"
+        required: false
+        type: boolean
+        default: false
+      publish_npm:
+        description: "Also publish the npm launcher package after the GitHub Release succeeds"
+        required: false
+        type: boolean
+        default: false
+      npm_package_name:
+        description: "npm package name override (defaults to WORKHUB_NPM_PACKAGE_NAME variable or @<owner>/work-hub)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cli-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare CLI release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish_npm: ${{ steps.meta.outputs.publish_npm }}
+      npm_package_name: ${{ steps.meta.outputs.npm_package_name }}
+      npm_tag: ${{ steps.meta.outputs.npm_tag }}
+    steps:
+      - name: Checkout manifest
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /apps/server/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
+          INPUT_NPM_PACKAGE_NAME: ${{ inputs.npm_package_name }}
+          VAR_NPM_PUBLISH: ${{ vars.WORKHUB_NPM_PUBLISH }}
+          VAR_NPM_PACKAGE_NAME: ${{ vars.WORKHUB_NPM_PACKAGE_NAME }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            version="${REF_NAME#v}"
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            version="${INPUT_VERSION#v}"
+          else
+            version="$(jq -r '.version' apps/server/package.json)"
+          fi
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid semver version: '$version'." >&2
+            exit 1
+          fi
+
+          prerelease="false"
+          if [[ "$INPUT_PRERELEASE" == "true" || "$version" == *-* ]]; then
+            prerelease="true"
+          fi
+
+          publish_npm="false"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$INPUT_PUBLISH_NPM" == "true" ]]; then
+              publish_npm="true"
+            fi
+          elif [[ "$VAR_NPM_PUBLISH" == "true" ]]; then
+            publish_npm="true"
+          fi
+
+          owner_lower="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          pkg_name="${INPUT_NPM_PACKAGE_NAME:-${VAR_NPM_PACKAGE_NAME:-@${owner_lower}/work-hub}}"
+          if [[ ! "$pkg_name" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "::error::Invalid npm package name: '$pkg_name'." >&2
+            exit 1
+          fi
+
+          npm_tag="latest"
+          if [[ "$prerelease" == "true" ]]; then
+            npm_tag="next"
+          fi
+
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "prerelease=$prerelease"
+            echo "publish_npm=$publish_npm"
+            echo "npm_package_name=$pkg_name"
+            echo "npm_tag=$npm_tag"
+          } >> "$GITHUB_OUTPUT"
+
+  build_bundle:
+    name: Build server & web bundle
+    needs: [prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=work-hub... --filter=@t3tools/web... --filter=@t3tools/scripts...
+
+      - name: Align package versions
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/update-release-package-versions.ts "$RELEASE_VERSION"
+
+      - name: Build server and web client
+        run: vp run --filter work-hub build
+
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
+      - name: Upload server dist bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-js-bundle
+          path: apps/server/dist
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Build npm launcher tarball
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          NPM_PACKAGE_NAME: ${{ needs.prepare.outputs.npm_package_name }}
+        run: >-
+          node scripts/build-npm-launcher.ts
+          --version "$RELEASE_VERSION"
+          --package-name "$NPM_PACKAGE_NAME"
+          --output-dir npm-packages
+
+      - name: Upload npm launcher tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-npm-launcher
+          path: npm-packages/work-hub.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  build_cli:
+    name: Build CLI (${{ matrix.resource_key }})
+    needs: [prepare, build_bundle]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            rust_target: x86_64-unknown-linux-gnu
+            resource_key: linux-x64
+          - runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            rust_target: aarch64-unknown-linux-gnu
+            resource_key: linux-arm64
+          - runner: macos-14
+            platform: mac
+            arch: arm64
+            rust_target: aarch64-apple-darwin
+            resource_key: darwin-arm64
+          - runner: windows-2025
+            platform: win
+            arch: x64
+            rust_target: x86_64-pc-windows-msvc
+            resource_key: win32-x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=work-hub... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+
+      - name: Align package versions
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/update-release-package-versions.ts "$RELEASE_VERSION"
+
+      - name: Download server dist bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-js-bundle
+          path: apps/server/dist
+
+      - name: Restore web asset manifest
+        shell: bash
+        run: |
+          client=apps/server/dist/client
+          if [[ -f "$client/vite-manifest.release.json" ]]; then
+            mkdir -p "$client/.vite"
+            mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
+          fi
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/${{ matrix.rust_target }}/release/t3-resource-monitor${{ matrix.platform == 'win' && '.exe' || '' }}
+          key: cli-resource-monitor-${{ matrix.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+
+      - name: Ensure Rust target
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: rustup target add "$RUST_TARGET"
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$RUST_TARGET"
+
+      - name: Stage resource monitor
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          RESOURCE_KEY: ${{ matrix.resource_key }}
+        run: |
+          set -euo pipefail
+          binary_name="t3-resource-monitor"
+          if [[ "$PLATFORM" == "win" ]]; then
+            binary_name="${binary_name}.exe"
+          fi
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/$RESOURCE_KEY"
+          mkdir -p "$target_dir"
+          cp "native/resource-monitor/target/$RUST_TARGET/release/$binary_name" "$target_dir/$binary_name"
+
+      - name: Install patchelf (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build single executable
+        shell: bash
+        run: node apps/server/scripts/cli.ts build-exe
+
+      - name: Package CLI archive
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: >-
+          node scripts/build-cli-archive.ts
+          --platform "$PLATFORM"
+          --arch "$ARCH"
+          --version "$RELEASE_VERSION"
+          --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor"
+          --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$RELEASE_VERSION"
+
+      - name: Upload CLI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-archive-${{ matrix.resource_key }}
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build_cli]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout install scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /scripts/install.sh
+            /scripts/install.ps1
+          sparse-checkout-cone-mode: false
+
+      - name: Download CLI archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-archive-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          archives=(t3-*.tar.gz t3-*.zip)
+          if [[ "${#archives[@]}" -eq 0 ]]; then
+            echo "::error::No CLI archives found in release-assets." >&2
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          PUBLISH_NPM: ${{ needs.prepare.outputs.publish_npm }}
+          NPM_PACKAGE_NAME: ${{ needs.prepare.outputs.npm_package_name }}
+        run: |
+          set -euo pipefail
+          cp scripts/install.sh release-assets/install.sh
+          cp scripts/install.ps1 release-assets/install.ps1
+
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes_file" <<EOF
+          ## Install Work Hub CLI ($TAG)
+
+          ### macOS (Apple Silicon) / Linux
+          \`\`\`bash
+          curl -fsSL https://github.com/${REPO}/releases/download/${TAG}/install.sh | sh
+          \`\`\`
+
+          ### Windows (PowerShell)
+          \`\`\`powershell
+          irm https://github.com/${REPO}/releases/download/${TAG}/install.ps1 | iex
+          \`\`\`
+          EOF
+
+          if [[ "$PUBLISH_NPM" == "true" ]]; then
+            cat >> "$notes_file" <<EOF
+
+          ### npm
+          \`\`\`bash
+          npx ${NPM_PACKAGE_NAME}@${VERSION}
+          \`\`\`
+          EOF
+          fi
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "$REPO"
+            gh release edit "$TAG" --notes-file "$notes_file" --repo "$REPO"
+          else
+            prerelease_args=()
+            if [[ "$PRERELEASE" == "true" ]]; then
+              prerelease_args+=(--prerelease)
+            fi
+            gh release create "$TAG" release-assets/* \
+              --repo "$REPO" \
+              --title "Work Hub CLI $TAG" \
+              --notes-file "$notes_file" \
+              "${prerelease_args[@]}"
+          fi
+
+  publish_npm:
+    name: Publish npm launcher
+    needs: [prepare, build_bundle, release]
+    if: needs.prepare.outputs.publish_npm == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout toolchain config
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.github/actions/setup-ci-deps/
+            /package.json
+            /pnpm-workspace.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      - name: Download npm launcher tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-npm-launcher
+          path: npm-packages
+
+      - name: Verify tarball metadata
+        shell: bash
+        env:
+          EXPECTED_NAME: ${{ needs.prepare.outputs.npm_package_name }}
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          actual_name="$(tar -xzOf npm-packages/work-hub.tgz package/package.json | jq -r .name)"
+          actual_version="$(tar -xzOf npm-packages/work-hub.tgz package/package.json | jq -r .version)"
+          if [[ "$actual_name" != "$EXPECTED_NAME" || "$actual_version" != "$EXPECTED_VERSION" ]]; then
+            echo "::error::Tarball holds ${actual_name}@${actual_version}, expected ${EXPECTED_NAME}@${EXPECTED_VERSION}." >&2
+            exit 1
+          fi
+
+      - name: Publish to npm
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$NPM_TOKEN" ]]; then
+            npmrc="$RUNNER_TEMP/.npmrc"
+            (umask 077 && printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$npmrc")
+            npm publish npm-packages/work-hub.tgz --userconfig "$npmrc" --access public --tag "$NPM_TAG"
+          else
+            npm publish npm-packages/work-hub.tgz --provenance --access public --tag "$NPM_TAG"
+          fi

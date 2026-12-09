@@ -8,21 +8,115 @@ Work Hub runs coding agents on your computer (or server) and lets you control th
 
 You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch Work Hub first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.
 
-## Command line
+## Install from source (recommended)
 
-Install the `work-hub` command to `~/.local/bin`:
+Until packaged releases are published, build and run the local server directly from this repository.
+
+### 1. Install the toolchain
+
+Install [Vite+](https://viteplus.dev/guide/) (`vp` automatically manages the pinned Node and `pnpm` versions from `package.json`):
 
 ```bash
 # macOS / Linux
-curl -fsSL https://work-hub.example/install.sh | sh
+curl -fsSL https://vite.plus | bash
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://work-hub.example/install.ps1 | iex
+irm https://vite.plus/ps1 | iex
 ```
 
-Set `T3CODE_CHANNEL=nightly` for nightly builds or `T3CODE_VERSION=<ver>` to pin a version. To try once without installing, run `npx t3@latest` (requires Node.js; always runs the latest stable release).
+### 2. Clone and build the server
+
+```bash
+git clone https://github.com/qdw497874677/work-hub.git
+cd work-hub
+vp i
+vp run --filter work-hub build
+```
+
+On Windows, clone with `git clone -c core.longpaths=true https://github.com/qdw497874677/work-hub.git`.
+
+`vp run --filter work-hub build` builds the web UI (`apps/web/dist`), bundles the server CLI (`apps/server/dist/bin.mjs`), and copies the web assets into `apps/server/dist/client` so the server serves both API and UI from one command.
+
+### 3. Start the server and pair
+
+```bash
+# Start the server and open Work Hub in your browser (data stored in ~/.work-hub)
+node apps/server/dist/bin.mjs
+
+# Or start headless without opening a browser
+node apps/server/dist/bin.mjs serve --port 3773
+
+# Allow LAN / Tailscale connections (still gated by one-time pairing)
+node apps/server/dist/bin.mjs serve --lan --port 3773
+
+# Expose over Tailscale Serve HTTPS
+node apps/server/dist/bin.mjs serve --tailscale-serve --port 3773
+```
+
+Open the one-time pairing URL printed at startup. To pair another browser or phone later, run in a second terminal:
+
+```bash
+node apps/server/dist/bin.mjs pair
+# Or over Tailscale Serve HTTPS:
+node apps/server/dist/bin.mjs pair --tailscale
+```
+
+Pass `--base-dir <path>` (or set `T3CODE_HOME=<path>`) to keep state in a separate directory instead of `~/.work-hub`.
+
+### 4. Optional: add a `work-hub` command to your `PATH`
+
+On macOS / Linux, create a thin wrapper in `~/.local/bin/work-hub` (make sure `~/.local/bin` is on your `PATH`):
+
+```bash
+mkdir -p ~/.local/bin
+cat > ~/.local/bin/work-hub <<EOF
+#!/usr/bin/env sh
+exec "$(command -v node)" "$PWD/apps/server/dist/bin.mjs" "\$@"
+EOF
+chmod +x ~/.local/bin/work-hub
+```
+
+You can then run `work-hub`, `work-hub serve`, `work-hub pair`, `work-hub status`, or `work-hub doctor` from any directory.
+
+### 5. Run in the background and update
+
+- To keep the source-built server running across logins/reboots, follow [Running a source build in the background](./background-service.md#running-a-source-build-in-the-background).
+- To update your local installation later:
+
+```bash
+cd /path/to/work-hub
+git pull --ff-only
+vp i
+vp run --filter work-hub build
+```
+
+Then restart your server (or background service).
+
+## Command line
+
+> Requires a published `v*` CLI release on [GitHub Releases](https://github.com/qdw497874677/work-hub/releases) (built by `.github/workflows/release-cli.yml`). If no release has been published yet, use [Install from source](#install-from-source-recommended) above.
+
+Install the `work-hub` command to `~/.local/bin` (no Node.js or compiler required):
+
+```bash
+# macOS (Apple Silicon) / Linux
+curl -fsSL https://raw.githubusercontent.com/qdw497874677/work-hub/work/scripts/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/qdw497874677/work-hub/work/scripts/install.ps1 | iex
+```
+
+Set `T3CODE_VERSION=<ver>` to pin a release tag. When npm publishing is enabled for a release, you can also run via Node.js (`>=20.11`):
+
+```bash
+npx @qdw497874677/work-hub@latest
+# or install globally:
+npm install -g @qdw497874677/work-hub
+```
 
 | Task                          | Command                                                                       |
 | ----------------------------- | ----------------------------------------------------------------------------- |
@@ -38,13 +132,7 @@ If `work-hub` reports a server is already running, connect with `work-hub pair` 
 
 ### Intel Macs
 
-There is no standalone `work-hub` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/qdw497874677/work-hub/blob/main/docs/operations/00_development.md#first-checkout)):
-
-```bash
-git clone https://github.com/qdw497874677/work-hub
-cd t3code && vp i && vp run build:desktop
-node apps/server/dist/bin.mjs
-```
+There is no standalone `work-hub` binary for Intel Macs—use the desktop app, or follow [Install from source](#install-from-source-recommended) above.
 
 ## Desktop app
 

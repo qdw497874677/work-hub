@@ -64,7 +64,7 @@ export const resolveEntryPath = Effect.gen(function* () {
       .pipe(Effect.flatMap(decodeInstallManifest), Effect.option);
     if (
       Option.isSome(manifest) &&
-      manifest.value.name === "work-hub" &&
+      (manifest.value.name === "work-hub" || manifest.value.name.endsWith("/work-hub")) &&
       manifest.value.version === packageJson.version
     ) {
       return npmLauncher;

@@ -1,5 +1,22 @@
 # Release Runbook
 
+## Standalone CLI releases (`release-cli.yml`)
+
+For publishing prebuilt `work-hub` CLI archives directly from this fork without desktop signing certificates, relay deploys, or mobile builds, use `.github/workflows/release-cli.yml`.
+
+- **What it ships:** Self-contained CLI archives for `linux-x64`, `linux-arm64`, `darwin-arm64`, and `win32-x64`, plus `SHA256SUMS`, `install.sh`, and `install.ps1` on a GitHub Release (`vX.Y.Z`). Each archive is smoke-tested on its native GitHub-hosted runner before publication.
+- **How to release:**
+  - Push a version tag: `git tag v0.1.14 && git push origin v0.1.14`
+  - Or run **Actions → Release CLI → Run workflow** manually (optional `version`, `prerelease`, `publish_npm`, `npm_package_name` inputs).
+- **Optional npm publishing (`npx @<scope>/work-hub`):**
+  1. Set repository variable `WORKHUB_NPM_PACKAGE_NAME` (defaults to `@<repo-owner>/work-hub`, e.g. `@qdw497874677/work-hub`).
+  2. Configure either **npm OIDC Trusted Publishing** for `.github/workflows/release-cli.yml` (recommended, uses `--provenance`) or add an `NPM_TOKEN` repository secret with publish access to that package.
+  3. Set repository variable `WORKHUB_NPM_PUBLISH=true` to auto-publish on `v*` tag pushes, or toggle `publish_npm` during manual dispatch.
+
+---
+
+## Upstream unified release workflow (`release.yml`)
+
 Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
 
 ## Channels and triggers

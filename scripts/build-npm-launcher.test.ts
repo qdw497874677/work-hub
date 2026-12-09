@@ -358,4 +358,23 @@ fs.readFileSync = (file, ...rest) => {
         );
       }),
   );
+
+  it.effect("writes a scoped package name when packageName is provided", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-scoped-" });
+      const built = yield* buildNpmLauncher({
+        version: VERSION,
+        outputDir: path.join(root, "out"),
+        packageName: "@qdw497874677/work-hub",
+      });
+      const manifest = yield* decodeManifest(
+        yield* fs.readFileString(path.join(built.packageDir, "package.json")),
+      );
+      assert.equal(manifest.name, "@qdw497874677/work-hub");
+      assert.equal(manifest.version, VERSION);
+      assert.deepStrictEqual(manifest.bin, { "work-hub": "./bin/work-hub.mjs" });
+    }),
+  );
 });

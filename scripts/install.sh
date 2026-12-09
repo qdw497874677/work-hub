@@ -2,7 +2,7 @@
 # Installs the Work Hub CLI from a GitHub Release archive. Needs only sh, tar,
 # sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
-#   curl -fsSL https://work-hub.example/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/qdw497874677/work-hub/work/scripts/install.sh | sh
 #
 # Environment:
 #   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview

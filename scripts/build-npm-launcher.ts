@@ -31,9 +31,13 @@ export class NpmLauncherCommandFailedError extends Schema.TaggedError<NpmLaunche
 }
 
 /** engines requires import.meta.dirname and fetch. `t3code` is read back by npmReleaseDatabaseMigration. */
-export function npmLauncherPackageManifest(version: string, databaseMigration: number) {
+export function npmLauncherPackageManifest(
+  version: string,
+  databaseMigration: number,
+  packageName: string = NPM_LAUNCHER_PACKAGE_NAME,
+) {
   return {
-    name: NPM_LAUNCHER_PACKAGE_NAME,
+    name: packageName,
     version,
     description:
       "Work Hub CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
@@ -63,11 +67,13 @@ const latestServerMigrationId = Effect.fn("latestServerMigrationId")(function* (
 export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
+  readonly packageName?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const sourceDir = yield* path.fromFileUrl(new URL("./npm-launcher/", import.meta.url));
+  const packageName = input.packageName?.trim() || NPM_LAUNCHER_PACKAGE_NAME;
 
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
   const scratch = yield* fs.makeTempDirectoryScoped({
@@ -80,7 +86,7 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   yield* fs.writeFileString(
     path.join(stageDir, "package.json"),
     `${yield* encodePackageJson(
-      npmLauncherPackageManifest(input.version, yield* latestServerMigrationId()),
+      npmLauncherPackageManifest(input.version, yield* latestServerMigrationId(), packageName),
     )}\n`,
   );
   yield* fs.copyFile(path.join(sourceDir, "work-hub.mjs"), path.join(stageDir, "bin/work-hub.mjs"));
@@ -119,9 +125,15 @@ const command = Command.make(
       Flag.withDescription("Exact release version; the launcher downloads this version's archive."),
     ),
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("npm-packages")),
+    packageName: Flag.String("package-name").pipe(
+      Flag.withDescription(
+        "npm package name for package.json (for example @scope/work-hub; defaults to work-hub).",
+      ),
+      Flag.withDefault(NPM_LAUNCHER_PACKAGE_NAME),
+    ),
   },
   buildNpmLauncher,
-).pipe(Command.withDescription("Build the t3 npm launcher package."));
+).pipe(Command.withDescription("Build the Work Hub npm launcher package."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

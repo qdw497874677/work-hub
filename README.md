@@ -25,18 +25,42 @@ This is an early-stage fork. There are no official release builds or package-man
 - Cloud sign-in and the hosted relay are disabled by default. See [`.env.example`](./.env.example) to wire up your own.
 - Placeholder URLs use `work-hub.example` (RFC 2606) and do not resolve.
 
-## Build from source
+## Build and run locally from source
 
-Use the toolchain pinned in `package.json` (`engines` and `packageManager`):
+Install [Vite+](https://viteplus.dev/guide/) (`vp` provides the pinned Node and `pnpm` versions from `package.json`):
 
 ```bash
-pnpm install
-pnpm dev          # see docs/operations/00_development.md for the full runbook
+curl -fsSL https://vite.plus | bash
+# Windows PowerShell: irm https://vite.plus/ps1 | iex
 ```
 
-The [development runbook](./docs/operations/00_development.md#first-checkout) and the
-[architecture overview](./docs/internals/01_architecture.md) explain the rest. Some docs still describe the
-upstream product; they are being updated over time.
+Clone the repository, install dependencies, and build the local server + web UI:
+
+```bash
+git clone https://github.com/qdw497874677/work-hub.git
+cd work-hub
+vp i
+vp run --filter work-hub build
+```
+
+Start the server (stores runtime data in `~/.work-hub` by default):
+
+```bash
+# Start server and open the web UI in your browser
+node apps/server/dist/bin.mjs
+
+# Or run headless (add --lan for LAN/Tailscale access, or --port <port>)
+node apps/server/dist/bin.mjs serve --port 3773
+```
+
+Open the one-time pairing URL printed at startup, or generate a new one anytime with `node apps/server/dist/bin.mjs pair`.
+
+- Full local install guide (shell wrapper, LAN/Tailscale, updates): [docs/user/install.md](./docs/user/install.md#install-from-source-recommended)
+- Running a source build as a background service (`systemd --user` / `launchd`): [docs/user/background-service.md](./docs/user/background-service.md#running-a-source-build-in-the-background)
+- Active development with hot reload (`vp run dev`): [docs/operations/00_development.md](./docs/operations/00_development.md#first-checkout)
+- Architecture overview: [docs/internals/01_architecture.md](./docs/internals/01_architecture.md)
+
+Some docs still describe the upstream product; they are being updated over time.
 
 ## Branches and syncing with upstream
 

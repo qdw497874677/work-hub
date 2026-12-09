@@ -1,7 +1,7 @@
 # Installs the Work Hub CLI from a GitHub Release archive on Windows. Needs
 # only PowerShell 5.1+; no Node, npm, or compiler.
 #
-#   irm https://work-hub.example/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/qdw497874677/work-hub/work/scripts/install.ps1 | iex
 #
 # Environment:
 #   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview

@@ -2,7 +2,62 @@
 
 Run Work Hub as a background user service on Linux, macOS, or Windows so your host stays reachable without keeping a terminal open.
 
-## Manage the service
+## Running a source build in the background
+
+Because Work Hub does not publish standalone release archives yet, the built-in `work-hub service install` command is not available for source checkouts. Instead, build the server once ([Install from source](./install.md#install-from-source-recommended)) and register it with your OS user service manager.
+
+### Linux (`systemd --user`)
+
+1. Find your Node binary path (`command -v node`) and the `PATH` entries containing your agent CLIs (for example `~/.opencode/bin`, `~/.local/bin`, `~/.local/share/mise/shims`, or Homebrew/nvm bin directories).
+2. Create `~/.config/systemd/user/work-hub.service` (replace `/path/to/node`, `/path/to/work-hub`, and `PATH` for your machine):
+
+```ini
+[Unit]
+Description=Work Hub server
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+Environment=T3CODE_HOME=%h/.work-hub
+Environment=PATH=/path/to/node-bin:%h/.opencode/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/path/to/node /path/to/work-hub/apps/server/dist/bin.mjs serve --no-browser --port 3773
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+- Add `--lan` (or `--host 0.0.0.0`) to `ExecStart` if you want to connect from other devices on your LAN or Tailnet.
+- Keep your provider CLIs in `PATH` so non-interactive systemd sessions can find `opencode`, `claude`, `codex`, `pi`, etc.
+
+3. Enable, start, and allow the user service to survive logout:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now work-hub.service
+sudo loginctl enable-linger "$(id -un)"
+```
+
+4. Check status and generate a pairing link anytime:
+
+```bash
+systemctl --user status work-hub.service
+node /path/to/work-hub/apps/server/dist/bin.mjs pair
+```
+
+5. After updating and rebuilding (`git pull --ff-only && vp i && vp run --filter work-hub build`), restart the service:
+
+```bash
+systemctl --user restart work-hub.service
+```
+
+### macOS (`launchd`)
+
+Create `~/Library/LaunchAgents/com.workhub.server.plist` invoking `/path/to/node /path/to/work-hub/apps/server/dist/bin.mjs serve --no-browser --port 3773` with `KeepAlive` set to `true` and `EnvironmentVariables.PATH` including your Node and provider CLI bin directories, then load it with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workhub.server.plist`.
+
+## Manage the service (packaged releases)
 
 Install the `work-hub` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
