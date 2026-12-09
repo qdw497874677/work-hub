@@ -44,7 +44,7 @@ scripts/fork/sync-upstream.sh --apply  # 快进 main → 推送 → 建 sync 分
 
 换牌改动的原则：**能用配置、常量、新增文件解决的，不动上游文件的内容**。动了的上游文件如下，同步时优先检查这些：
 
-- **换牌脚本（可重复运行）**：`scripts/fork/rebrand.sh` 依次调用 `rebrand.mjs`（文本替换，规则集中在文件顶部）、`gt generate` + `remap-i18n.mjs`（i18n 键按新文案重新哈希）、`fix-effect-keys.py`（包名变化后修正 Effect 服务键）、`generate-brand-assets.py`（生成 WH 占位图标）。同步上游后，若出现新的 T3 字样，**先把规则补进 `rebrand.mjs` 再重跑**，比手工逐文件改冲突少。
+- **换牌脚本**：`scripts/fork/rebrand.sh` 做文本换牌、生成和重映射翻译、再格式化。重映射的基准必须含合并前的译文，不能用旧分支覆盖新翻译。`fix-effect-keys.py` 和 `generate-brand-assets.py` 是单独的工具，不在这个脚本内；不要在普通同步时重生成现有图标。
 - 已**整体删除**的上游内容：`apps/marketing`（T3 官网）、`.github/readme/hero.webp`、`apps/docs` 里带 T3 界面的截图、`assets/prod/t3-black-*`。上游再改这些文件会出现 modify/delete 冲突，直接保留删除。
 - 用户可见文案：`apps/web`、`apps/desktop`、`apps/mobile` 的 i18n 资源（`en.json`、`zh.json` 等）里带 T3 的字符串。上游改文案会和我们冲突，解决时保留我们的品牌词，吸收他们的其余改动。
 - 应用标识：`apps/desktop` 的打包配置、`apps/mobile/app.config.*`、`packaging/`。
@@ -65,6 +65,8 @@ monorepo 内部的 `@t3tools/*` 包名、`oxlint-plugin-t3code`、目录名、�
 - `ci.yml`：changes / lint / build / test / test_web / test_server / rust / mobile_native_static_analysis / release_smoke / check。把原来的 Blacksmith 付费 runner 改成「上游仓库用 Blacksmith，其他仓库用 `ubuntu-24.04`（mobile 静态分析用 `macos-latest`）」；缓存令牌 `T3_TASK_CACHE_READ_TOKEN` 在 fork 里为空，可选输入，不影响运行。
 - `agent-context-budget.yml`：轻量的 PR 检查，无密钥，保留。
 
+本 fork 自己的 `release-cli.yml` 也保留：它为 fork 的标签构建并发布 CLI，不是下表中的上游发布任务。同步本身不打标签，也不触发发布。
+
 **关掉**（所有 job 加守卫）：
 
 | 工作流                                                                                                                                                                                                  | 为什么关                                                                           |
@@ -83,9 +85,10 @@ monorepo 内部的 `@t3tools/*` 包名、`oxlint-plugin-t3code`、目录名、�
 
 ## 同步记录
 
-| 日期       | 合入的上游 commit    | 备注      |
-| ---------- | -------------------- | --------- |
-| 2026-12-05 | `5f43964b48`（基线） | fork 建立 |
+| 日期       | 合入的上游 commit    | 备注                                                                              |
+| ---------- | -------------------- | --------------------------------------------------------------------------------- |
+| 2026-12-05 | `5f43964b48`（基线） | fork 建立                                                                         |
+| 2026-12-10 | `7b91631361`         | 合入上游 `main`；保留 Work Hub 已发布的迁移 131–140，上游新增迁移顺延至 141–143。 |
 
 ## 外联默认值（已处理）
 

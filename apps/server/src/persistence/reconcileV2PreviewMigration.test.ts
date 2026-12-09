@@ -118,6 +118,10 @@ describe("V2 preview upgrade", () => {
         [137, "BotActionStore"],
         [138, "BotWorkOwnerAnswers"],
         [139, "BotRecoveryIndexes"],
+        [140, "BotActionStagedRun"],
+        [141, "WorkflowRunResultPreviews"],
+        [142, "DropCommandReceiptSequenceIndex"],
+        [143, "StripStoredToolOutputImageBytes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -156,6 +160,10 @@ describe("V2 preview upgrade", () => {
         [137, "BotActionStore"],
         [138, "BotWorkOwnerAnswers"],
         [139, "BotRecoveryIndexes"],
+        [140, "BotActionStagedRun"],
+        [141, "WorkflowRunResultPreviews"],
+        [142, "DropCommandReceiptSequenceIndex"],
+        [143, "StripStoredToolOutputImageBytes"],
       ]);
       assert.deepStrictEqual(
         yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id = 131`,

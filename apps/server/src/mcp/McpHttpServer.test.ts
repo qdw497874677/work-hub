@@ -2327,6 +2327,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),
+        tool("t3_thread_wait", "Waits for a thread."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
         oversizedTool,
@@ -2343,6 +2344,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             OptionalToolkit,
             McpToolAccess.toLayer(OptionalToolkit, {
               delegate_task: reads,
+              t3_thread_wait: reads,
               preview_open: reads,
               schedule_task: reads,
               oversized_budget_tool: reads,
@@ -2396,12 +2398,16 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
+      const session = (token: string, exposure?: "deferred" | "deferred-proxy" | "direct") =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
-            ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
+            ...(exposure === "direct"
+              ? { "t3-direct-tools": "1" }
+              : exposure === undefined
+                ? {}
+                : { "t3-tool-exposure": exposure }),
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -2469,6 +2475,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const deferring = yield* session("deferringToken", "deferred");
       const proxying = yield* session("proxyToken", "deferred-proxy");
       const other = yield* session("otherToken");
+      const direct = yield* session("otherToken", "direct");
+      expect(yield* direct.listed).toEqual(["delegate_task", "t3_thread_wait"]);
+      expect((yield* direct.call("schedule_task", {})).result?.structuredContent).toEqual({
+        ok: true,
+      });
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
@@ -2481,6 +2492,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_thread_wait",
       ]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
@@ -2583,6 +2595,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_thread_wait",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

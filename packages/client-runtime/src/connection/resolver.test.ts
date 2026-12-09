@@ -232,7 +232,7 @@ describe("ConnectionResolver", () => {
               platform: { os: "linux", arch: "x64" },
               serverVersion: "0.0.0-test",
               orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-              capabilities: { repositoryIdentity: true },
+              capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
             });
           },
         });
@@ -253,6 +253,7 @@ describe("ConnectionResolver", () => {
           "wss://owner.test/api/personal-network/members/environment-1/ws",
         );
         expect(prepared.httpAuthorization).toBeNull();
+        expect(prepared.descriptor?.capabilities.wsAckWindow).toBe(1);
       } finally {
         Object.defineProperty(globalThis, "location", { configurable: true, value: previous });
       }

@@ -160,6 +160,19 @@ describe("member RPC admission", () => {
       initialMessage: { messageId: MessageId.make("msg"), text: "hello", attachments: [] },
     } satisfies OrchestrationV2ThreadLaunchInput;
     expect(isMemberRpcAllowed(ORCHESTRATION_V2_WS_METHODS.launchThread, launch)).toBe(true);
+    const group = { id: "review", name: "Review" };
+    expect(isMemberRpcAllowed(ORCHESTRATION_V2_WS_METHODS.launchThread, { ...launch, group })).toBe(
+      false,
+    );
+    expect(
+      isMemberRpcAllowed(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
+        ...ids,
+        type: "thread.create",
+        branch: null,
+        worktreePath: null,
+        group,
+      }),
+    ).toBe(false);
     expect(
       isMemberRpcAllowed(ORCHESTRATION_V2_WS_METHODS.launchThread, {
         ...launch,

@@ -150,6 +150,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "work-hub auth session list",
   "work-hub auth session revoke",
   "work-hub environment",
+  "work-hub environment name",
   "work-hub environment link",
   "work-hub environment list",
   "work-hub environment unlink",
@@ -209,6 +210,9 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "work-hub connect login",
   "work-hub connect logout",
   "work-hub connect publish",
+  "work-hub connect request",
+  "work-hub connect request status",
+  "work-hub connect request cancel",
   "work-hub connect status",
   "work-hub connect unlink",
 ];

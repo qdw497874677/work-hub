@@ -396,7 +396,13 @@ export const make = Effect.gen(function* () {
         actual: descriptor.environmentId,
       });
     }
-    return { prepared, descriptor };
+    return {
+      prepared,
+      descriptor:
+        target._tag === "PersonalNetworkConnectionTarget"
+          ? { ...descriptor, capabilities: { ...descriptor.capabilities, wsAckWindow: 1 } }
+          : descriptor,
+    };
   });
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (

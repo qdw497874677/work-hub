@@ -195,13 +195,13 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
     }),
   );
 
-  it.effect("names the launcher that started a downloaded runtime", () =>
+  it.effect.each(["work-hub", "t3"])("names the launcher for a downloaded %s runtime", (binary) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       // The install script's launcher names ~/.work-hub, which here links to a home elsewhere.
-      const executable = path.join(root, "data/t3/runtime/versions/1.0.0/t3");
+      const executable = path.join(root, "data/t3/runtime/versions/1.0.0", binary);
       const launcher = path.join(root, "bin/work-hub");
       const copy = path.join(root, "bin/t3-copy");
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
@@ -209,7 +209,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       yield* fs.writeFileString(executable, "", { mode: 0o755 });
       yield* fs.writeFileString(copy, "", { mode: 0o755 });
       yield* fs.symlink(path.join(root, "data/t3"), path.join(root, ".work-hub"));
-      yield* fs.symlink(path.join(root, ".work-hub/runtime/versions/1.0.0/t3"), launcher);
+      yield* fs.symlink(path.join(root, ".work-hub/runtime/versions/1.0.0", binary), launcher);
       // Earlier PATH entries hold a directory and a non-executable file named t3.
       yield* fs.makeDirectory(path.join(root, "shadow-dir/t3"), { recursive: true });
       yield* fs.makeDirectory(path.join(root, "shadow-file"));
@@ -235,7 +235,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       yield* fs.remove(launcher);
       yield* fs.writeFileString(
         launcher,
-        posixLauncherScript(path.join(root, ".work-hub/runtime/versions/1.0.0/t3")),
+        posixLauncherScript(path.join(root, ".work-hub/runtime/versions/1.0.0", binary)),
         { mode: 0o755 },
       );
       expect(yield* resolve(executable, path.join(root, "bin"))).toEqual({

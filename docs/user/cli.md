@@ -12,7 +12,7 @@ See [Install Work Hub](./install.md#command-line) for installation (`curl -fsSL 
 | `work-hub serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                           |
 | `t3 app [path]`                | Open a directory as a project/thread in the running desktop app.                                                                       |
 | `work-hub up`                  | Interactive setup for remote access (Work Hub Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `work-hub connect`             | Manage Work Hub Connect (`work-hub connect`, `status`, `login`, `logout`, `link`, `unlink`).                                           |
+| `work-hub connect`             | Manage Work Hub Connect (`work-hub connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).               |
 | `work-hub status`              | Show how other devices can reach this host (`--json`).                                                                                 |
 | `work-hub pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                          |
 
@@ -34,18 +34,18 @@ See [Install Work Hub](./install.md#command-line) for installation (`curl -fsSL 
 
 ## Environments, auth, themes, and policy
 
-| Command                | Description                                                                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `work-hub environment` | Link or manage peer environments (`work-hub environment link <addr> --pairing-code <code> --access <mode>`, `--from <file>`).                                |
-| `work-hub auth`        | Manage pairing codes, sessions, and Work Hub Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`). |
-| `work-hub theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                          |
-| `work-hub policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                    |
+| Command                | Description                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `work-hub environment` | Name this environment on every device (`work-hub environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
+| `work-hub auth`        | Manage pairing codes, sessions, and Work Hub Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
+| `work-hub theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                         |
+| `work-hub policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                                   |
 
 ## Diagnostics and maintenance
 
 | Command                  | Description                                                                                                |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `work-hub doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`).                                       |
+| `work-hub doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
 | `work-hub browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
 | `work-hub trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
 | `work-hub triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the Work Hub triage playbook.              |

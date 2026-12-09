@@ -216,6 +216,7 @@ export function isMemberRpcAllowed(tag: string, payload: unknown): boolean {
       Object.entries(strategy).every(([key]) => key === "type") &&
       "type" in strategy &&
       strategy.type === "root" &&
+      command.group === undefined &&
       (command.initialMessage === undefined || plainMessage(command.initialMessage))
     );
   }
@@ -237,6 +238,7 @@ export function isMemberRpcAllowed(tag: string, payload: unknown): boolean {
           "linkOrigin",
           "delegatedFrom",
           "workflowRun",
+          "group",
           "importedNativeThread",
           "initialMessage",
         ].every((key) => command[key] === undefined)

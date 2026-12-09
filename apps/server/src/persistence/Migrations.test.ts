@@ -39,6 +39,145 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("installs a fresh database through the merged migration head", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* runMigrations(), migrationManifest);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "upgrades the installed Work Hub history without changing bot data or lineage indexes",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 140 });
+        yield* sql`
+        INSERT INTO bot_profiles
+          (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at)
+        VALUES ('bot', 'bot-command', 'bot', 'Bot', '', 'purpose', '{}', 'full-access', '2026-01-01')
+      `;
+        yield* sql`INSERT INTO bot_groups (id, command_id, data) VALUES ('group', 'group-command', 'group-data')`;
+        yield* sql`INSERT INTO bot_rooms (id, group_id, command_id, data) VALUES ('room', 'group', 'room-command', 'room-data')`;
+        yield* sql`INSERT INTO bot_work (id, command_id, bot_id, project_id, data) VALUES ('work', 'work-command', 'bot', 'project', 'work-data')`;
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, payload_json)
+        VALUES ('child', 'project', 'Child', 'codex', 'full-access', 'default',
+          '2026-01-01', '2026-01-01', '{"lineage":{"parentThreadId":"parent"}}')
+      `;
+        const payload = {
+          id: "item-read",
+          threadId: "child",
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "Read",
+          viewedImagePath: "/repo/shot.png",
+          output: {
+            content: [
+              {
+                type: "image",
+                source: { type: "base64", media_type: "image/png", data: "A".repeat(4096) },
+              },
+            ],
+          },
+        };
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('item-read', 'child', 1, 'dynamic_tool', 'completed', '2026-01-01', ${JSON.stringify(payload)})
+      `;
+        const installed = yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
+        const lineage = yield* sql`
+        SELECT name, sql FROM sqlite_master WHERE type = 'index'
+          AND name LIKE 'orchestration_v2_threads_project_lineage_%' ORDER BY name
+      `;
+        assert.strictEqual(lineage.length, 2);
+
+        assert.deepStrictEqual(yield* runMigrations(), [
+          [141, "WorkflowRunResultPreviews"],
+          [142, "DropCommandReceiptSequenceIndex"],
+          [143, "StripStoredToolOutputImageBytes"],
+        ]);
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 140 ORDER BY migration_id`,
+          installed,
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT name, sql FROM sqlite_master WHERE type = 'index'
+          AND name LIKE 'orchestration_v2_threads_project_lineage_%' ORDER BY name`,
+          lineage,
+        );
+        assert.strictEqual(
+          (yield* sql`SELECT display_name FROM bot_profiles WHERE id = 'bot'`)[0]?.display_name,
+          "Bot",
+        );
+        assert.strictEqual(
+          (yield* sql`SELECT data FROM bot_rooms WHERE id = 'room'`)[0]?.data,
+          "room-data",
+        );
+        assert.strictEqual(
+          (yield* sql`SELECT data FROM bot_work WHERE id = 'work'`)[0]?.data,
+          "work-data",
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT thread_id, json_extract(payload_json, '$.lineage.parentThreadId') AS parent
+          FROM orchestration_v2_projection_threads WHERE thread_id = 'child'`,
+          [{ thread_id: "child", parent: "parent" }],
+        );
+        const [item] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'item-read'
+      `;
+        assert.isUndefined(JSON.parse(item!.payload_json).output.content[0].source.data);
+        assert.strictEqual(
+          (yield* sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workflow_run_result_previews'`)
+            .length,
+          1,
+        );
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("refuses upstream migration names at fork-owned ids", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 130 });
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES
+          (131, 'WorkflowRunResultPreviews'),
+          (132, 'DropCommandReceiptSequenceIndex'),
+          (133, 'StripStoredToolOutputImageBytes')
+      `;
+      const before = yield* history;
+      const schema = yield* sql`SELECT type, name, sql FROM sqlite_master ORDER BY type, name`;
+      const [changesBefore] = yield* sql<{
+        readonly count: number;
+      }>`SELECT total_changes() AS count`;
+      const exit = yield* Effect.exit(runMigrations());
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(
+        String(exit),
+        "131_ProjectThreadLineageIndexes (recorded: WorkflowRunResultPreviews)",
+      );
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(
+        yield* sql`SELECT type, name, sql FROM sqlite_master ORDER BY type, name`,
+        schema,
+      );
+      const [changesAfter] = yield* sql<{
+        readonly count: number;
+      }>`SELECT total_changes() AS count`;
+      assert.strictEqual(changesAfter?.count, changesBefore?.count);
+      assert.strictEqual(
+        (yield* sql`SELECT name FROM sqlite_master WHERE name = 'bot_profiles'`).length,
+        0,
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -142,6 +281,61 @@ describe("runMigrations", () => {
       `;
 
       assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 142 });
+      const data = "iVBORw0KGgo".padEnd(4096, "A");
+      const payload = {
+        id: "item-read",
+        threadId: "thread-1",
+        type: "dynamic_tool",
+        status: "completed",
+        toolName: "Read",
+        viewedImagePath: "/repo/shot.png",
+        input: { file_path: "/repo/shot.png" },
+        output: {
+          content: [{ type: "image", source: { type: "base64", data, media_type: "image/png" } }],
+          structuredContent: { type: "image", file: { type: "image/png", sizeBytes: 3072 } },
+        },
+      };
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+        )
+        VALUES (
+          'item-read', 'thread-1', 1, 'dynamic_tool', 'completed',
+          '2026-12-01T00:00:00.000Z', ${JSON.stringify(payload)}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json,
+          application_event_version
+        )
+        VALUES (
+          'event-read', 'thread', 'thread-1', 0, 'turn-item.updated', '2026-12-01T00:00:00.000Z',
+          NULL, NULL, NULL, 'provider', ${JSON.stringify(payload)}, '{}', 2
+        )
+      `;
+
+      yield* runMigrations();
+
+      const [row] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = 'item-read'
+      `;
+      const source = JSON.parse(row!.payload_json).output.content[0].source;
+      assert.isUndefined(source.data);
+      assert.strictEqual(source.sizeBytes, 3072);
+      const [event] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_events WHERE event_id = 'event-read'
+      `;
+      assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
