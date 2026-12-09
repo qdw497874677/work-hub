@@ -131,10 +131,10 @@ export const FEEDBACK_CLI_CLIENT_LABEL = "work-hub feedback cli";
 
 /** Listed `work-hub` command paths a report may name. */
 const T3_CLI_COMMANDS: ReadonlyArray<string> = [
-  "t3",
-  "t3 help",
+  "work-hub",
+  "work-hub help",
   "work-hub serve",
-  "t3 app",
+  "work-hub app",
   "work-hub pair",
   "work-hub auth",
   "work-hub auth connect-device",
@@ -154,6 +154,14 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "work-hub environment link",
   "work-hub environment list",
   "work-hub environment unlink",
+  "work-hub network",
+  "work-hub network init",
+  "work-hub network fingerprint",
+  "work-hub network invite",
+  "work-hub network request",
+  "work-hub network approve",
+  "work-hub network finish",
+  "work-hub network remove",
   "work-hub browser",
   "work-hub browser setup",
   "work-hub project",
@@ -242,6 +250,7 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
+  const cliSubject = subject.replace(/^t3(?=\s|$)/u, "work-hub");
+  if (T3_CLI_COMMANDS.includes(cliSubject)) return subject;
   return resolveT3ToolName(subject, toolNames) ?? "general";
 };

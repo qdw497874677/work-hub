@@ -32,7 +32,7 @@ describe("parseNewThreadLink", () => {
   it("reads a repository by GitHub short form or by any known host's URL", () => {
     expect(
       parseNewThreadLink(
-        "?prompt=Rate+me&repo=https://github.com/qdw497874677/work-hub.git&provider=Codex&model=gpt-5",
+        "?prompt=Rate+me&repo=https://github.com/pingdotgg/t3code.git&provider=Codex&model=gpt-5",
       ),
     ).toEqual({
       ok: true,
@@ -125,7 +125,7 @@ describe("parseNewThreadLink", () => {
     for (const [pr, pullRequest] of [
       ["pingdotgg/t3code/42", t3code],
       ["pingdotgg/t3code#42", t3code],
-      ["https://github.com/qdw497874677/work-hub/pull/42/files", t3code],
+      ["https://github.com/pingdotgg/t3code/pull/42/files", t3code],
       [
         "https://bitbucket.org/atlassian/python-bitbucket/pull-requests/7/overview",
         {

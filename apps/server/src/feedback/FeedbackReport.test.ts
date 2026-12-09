@@ -17,9 +17,12 @@ const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArra
 };
 
 describe("resolveFeedbackSubject", () => {
-  it("keeps every listed t3 command as the subject", () => {
+  it("keeps every listed command and its legacy alias as the subject", () => {
     const paths = listedPaths(makeCli({ cloudEnabled: true }), "");
     expect(paths).toContain("work-hub thread send");
     expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
+    const aliases = paths.map((path) => path.replace(/^work-hub(?=\s|$)/u, "t3"));
+    expect(aliases.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
+    expect(resolveFeedbackSubject("t3 not-a-command", [])).toBe("general");
   });
 });

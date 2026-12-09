@@ -1214,6 +1214,7 @@ it.effect("a launch that fails because the project is gone records that reason",
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          ordinaryTargets,
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: (input) =>
