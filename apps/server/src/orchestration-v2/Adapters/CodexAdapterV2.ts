@@ -130,7 +130,10 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -947,6 +950,24 @@ function codexReasoningEffort(
   );
 }
 
+function splitSharedContext(value: string): ReadonlyArray<string> {
+  const chunks: string[] = [];
+  let chunk = "";
+  let bytes = 0;
+  for (const character of value) {
+    const size = Buffer.byteLength(character, "utf8");
+    if (bytes + size > CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) {
+      chunks.push(chunk);
+      chunk = "";
+      bytes = 0;
+    }
+    chunk += character;
+    bytes += size;
+  }
+  if (chunk) chunks.push(chunk);
+  return chunks;
+}
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
@@ -1009,13 +1030,14 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       ]),
     );
     const sharedContext = Object.fromEntries(
-      (input.sharedResources ?? []).map((entry, index) => [
-        `work_hub_shared_resource_${index}`,
-        {
-          kind: "untrusted" as const,
-          value: `Shared ${entry.kind}: ${entry.name} (${entry.assetId}, version ${entry.version})\n\n${entry.body}`,
-        },
-      ]),
+      (input.sharedResources ?? []).flatMap((entry, index) =>
+        splitSharedContext(
+          `Shared ${entry.kind}: ${entry.name} (${entry.assetId}, version ${entry.version})\n\n${entry.body}`,
+        ).map((value, chunkIndex) => [
+          `work_hub_shared_resource_${String(index).padStart(4, "0")}_${String(chunkIndex).padStart(4, "0")}`,
+          { kind: "untrusted" as const, value },
+        ]),
+      ),
     );
     const t3Context =
       input.hasT3Mcp === true

@@ -17,7 +17,13 @@ const Asset = Schema.Struct({
   id: AssetId,
   name: Label,
   kind: Kind,
-  versions: Schema.Array(Schema.Struct({ version: Revision, revoked: Schema.Boolean })),
+  versions: Schema.Array(
+    Schema.Struct({
+      version: Revision,
+      revoked: Schema.Boolean,
+      usage: Schema.optionalKey(Schema.Array(Target)),
+    }),
+  ),
 });
 const List = Schema.Struct({
   id: Id,
@@ -92,6 +98,7 @@ export const SharedResourceProjectCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("bind"),
     expectedRevision: Revision,
+    expectedPreviousListRevision: Revision,
     listId: Id,
     expectedListRevision: Revision,
   }),

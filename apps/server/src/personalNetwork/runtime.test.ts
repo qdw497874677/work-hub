@@ -17,7 +17,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import type { NetworkNodeOptions } from "./node.ts";
 import { certificatePin, generateEnrollmentIdentity } from "./enrollmentCrypto.ts";
-import { serveResourcePacket } from "../sharedResources/peer.ts";
+import { createResourcePacketCache, serveResourcePacket } from "../sharedResources/peer.ts";
 import type { SharedResourceRegistry } from "../sharedResources/Registry.ts";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), prepare: vi.fn(), failWrite: false }));
@@ -59,7 +59,12 @@ const test = (
     PlatformError.PlatformError,
     PersonalNetwork | FileSystem.FileSystem | Path.Path
   >,
-  options?: { config?: unknown; policy?: boolean; identity?: { cert: string; key: string } },
+  options?: {
+    config?: unknown;
+    policy?: boolean;
+    identity?: { cert: string; key: string };
+    reuse?: boolean;
+  },
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -113,9 +118,13 @@ const test = (
       } as ManagedPolicy.ManagedPolicy["Service"]),
       NodeServices.layer,
     );
-    yield* run({ dir, configPath, keyReads }).pipe(
-      Effect.provide(layer.pipe(Layer.provideMerge(dependencies))),
-    );
+    const invoke = () =>
+      run({ dir, configPath, keyReads }).pipe(
+        Effect.provide(layer.pipe(Layer.provideMerge(dependencies))),
+        Effect.scoped,
+      );
+    yield* invoke();
+    if (options?.reuse) yield* invoke();
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("personal network management", () => {
@@ -128,6 +137,8 @@ describe("personal network management", () => {
       mocked.prepare.mockReturnValue({});
       let observer: NetworkNodeOptions["onPeerState"];
       let deny = false;
+      let revision = 0;
+      let resolves = 0;
       const projectId = ProjectId.make("project");
       const snapshot = {
         project: {
@@ -141,8 +152,15 @@ describe("personal network management", () => {
         items: [],
       };
       const registry = {
-        peerResolve: () => (deny ? Effect.fail({ reason: "forbidden" }) : Effect.succeed(snapshot)),
+        peerResolve: () => {
+          resolves++;
+          return deny ? Effect.fail({ reason: "forbidden" }) : Effect.succeed(snapshot);
+        },
+        peerRevision: () => Effect.succeed(revision),
+        peerCatalog: () =>
+          Effect.succeed({ canAdmin: false, canGrantLocalProjects: false, assets: [], lists: [] }),
       } as unknown as SharedResourceRegistry["Service"];
+      const packetCache = createResourcePacketCache();
       // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Carrier callback requires a Promise outside the test fiber.
       const run = Effect.runPromiseWith(yield* Effect.context<never>());
       mocked.start.mockImplementation(async (options: NetworkNodeOptions) => {
@@ -151,26 +169,61 @@ describe("personal network management", () => {
           close: async () => {},
           getDirectory: () => [],
           callApplication: (_id: string, packet: string) =>
-            run(serveResourcePacket(registry, "local", packet)),
+            run(serveResourcePacket(registry, "local", packet, packetCache)),
         };
       });
+      let runNumber = 0;
       yield* test(
         () =>
           Effect.gen(function* () {
             const service = yield* PersonalNetwork;
             const peer = service.resourcePeer!;
+            if (++runNumber === 2) {
+              expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
+              expect(
+                (yield* Effect.result(peer.effective(ProjectId.make("never-cached"))))._tag,
+              ).toBe("Failure");
+              observer?.("gateway", "connected");
+              deny = false;
+              expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+              observer?.("gateway", "disconnected");
+              expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+              yield* service.setEnabled(false);
+              expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
+              return;
+            }
+            expect((yield* peer.effective(projectId).pipe(Effect.orDie)).items).toEqual([]);
             observer?.("gateway", "connected");
             expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+            expect(resolves).toBe(1);
             observer?.("gateway", "disconnected");
             expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+            expect(
+              (yield* Effect.result(
+                peer.editProject(projectId, { type: "setPins", expectedRevision: 1, pins: [] }),
+              ))._tag,
+            ).toBe("Failure");
+            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
             observer?.("gateway", "connected");
+            observer?.("gateway", "disconnected");
+            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
+            observer?.("gateway", "connected");
+            revision++;
+            yield* peer.catalog().pipe(Effect.orDie);
+            observer?.("gateway", "disconnected");
+            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
+            observer?.("gateway", "connected");
+            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
             deny = true;
+            revision++;
             expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
             observer?.("gateway", "disconnected");
             expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
           }),
         {
           identity,
+          reuse: true,
           config: {
             version: 2,
             id: "local",

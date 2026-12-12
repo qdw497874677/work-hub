@@ -41,6 +41,7 @@ type ListRow = {
 const isSharedResourceError = Schema.is(SharedResourceError);
 const isAdminCommand = Schema.is(SharedResourceAdminCommand);
 const isProjectCommand = Schema.is(SharedResourceProjectCommand);
+const MAX_PINNED_BODY_JSON_BYTES = 256 * 1024;
 
 export class SharedResourceRegistry extends Context.Service<
   SharedResourceRegistry,
@@ -52,6 +53,7 @@ export class SharedResourceRegistry extends Context.Service<
       version: number,
     ) => Effect.Effect<{ readonly body: string }, SharedResourceError>;
     readonly peerCatalog: () => Effect.Effect<SharedResourceCatalog, SharedResourceError>;
+    readonly peerRevision: () => Effect.Effect<number, SharedResourceError>;
     readonly peerPreview: (
       assetId: string,
       version: number,
@@ -165,7 +167,10 @@ const make = Effect.gen(function* () {
       yield* sql`SELECT 1 FROM shared_resource_list_grants WHERE session_id = ${actor.sessionId} AND list_id = ${id}`;
     return rows.length > 0;
   });
-  const validatePins = Effect.fnUntraced(function* (pins: readonly SharedResourcePin[]) {
+  const validatePins = Effect.fnUntraced(function* (
+    pins: readonly SharedResourcePin[],
+    requireActive = true,
+  ) {
     const seen = new Set<string>();
     for (const pin of pins) {
       if (pin.version === 0 || seen.has(pin.assetId)) return yield* invalid();
@@ -174,8 +179,24 @@ const make = Effect.gen(function* () {
     const encoded = yield* encodePins(pins);
     const [row] = yield* sql<{
       count: number;
-    }>`SELECT COUNT(*) AS count FROM json_each(${encoded}) p JOIN shared_resource_versions v ON v.asset_id = json_extract(p.value, '$.assetId') AND v.version = json_extract(p.value, '$.version') AND v.revoked = 0`;
+      bytes: number;
+    }>`SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN v.revoked = 0 THEN length(CAST(json_quote(v.body) AS BLOB)) ELSE 0 END), 0) AS bytes FROM json_each(${encoded}) p JOIN shared_resource_versions v ON v.asset_id = json_extract(p.value, '$.assetId') AND v.version = json_extract(p.value, '$.version') AND (v.revoked = 0 OR ${requireActive ? 0 : 1} = 1)`;
     if (row?.count !== pins.length) return yield* invalid();
+    if (row.bytes > MAX_PINNED_BODY_JSON_BYTES)
+      return yield* new SharedResourceError({
+        reason: "invalid",
+        detail:
+          "Pinned resource bodies exceed the 256 KiB encoded limit. Remove pins or publish smaller versions.",
+      });
+  });
+  const bumpPeerRevision = Effect.fnUntraced(function* () {
+    const rows =
+      yield* sql`UPDATE shared_resource_authority_revision SET revision = revision + 1 WHERE singleton = 1 AND revision < 9007199254740991 RETURNING revision`;
+    if (rows.length !== 1)
+      return yield* new SharedResourceError({
+        reason: "unavailable",
+        detail: "Shared resource authority revision is unavailable.",
+      });
   });
   const readProject = Effect.fnUntraced(function* (target: SharedResourceTarget, canEdit: boolean) {
     const row = yield* getProject(target);
@@ -202,6 +223,14 @@ const make = Effect.gen(function* () {
     }>`SELECT asset_id, version, revoked FROM shared_resource_versions ORDER BY version`;
     const lists =
       yield* sql<ListRow>`SELECT id, name, revision, pins FROM shared_resource_lists ORDER BY id`;
+    const versionUsage = actor?.admin
+      ? yield* sql<{
+          asset_id: string;
+          version: number;
+          environmentId: string;
+          projectId: string;
+        }>`SELECT json_extract(p.value, '$.assetId') AS asset_id, json_extract(p.value, '$.version') AS version, project.environment_id AS environmentId, project.project_id AS projectId FROM shared_resource_projects project LEFT JOIN shared_resource_lists list ON list.id = project.list_id JOIN json_each(CASE WHEN project.list_id IS NULL THEN project.pins ELSE list.pins END) p ORDER BY project.environment_id, project.project_id`
+      : [];
     const grants =
       actor && !actor.admin
         ? yield* sql<{
@@ -246,7 +275,17 @@ const make = Effect.gen(function* () {
         ...asset,
         versions: versions
           .filter((version) => version.asset_id === asset.id)
-          .map((version) => ({ version: version.version, revoked: !!version.revoked })),
+          .map((version) => ({
+            version: version.version,
+            revoked: !!version.revoked,
+            ...(actor?.admin
+              ? {
+                  usage: versionUsage
+                    .filter((use) => use.asset_id === asset.id && use.version === version.version)
+                    .map(({ environmentId, projectId }) => ({ environmentId, projectId })),
+                }
+              : {}),
+          })),
       })),
       lists: output,
     };
@@ -284,6 +323,21 @@ const make = Effect.gen(function* () {
   );
   const peerCatalog = Effect.fn("SharedResourceRegistry.peerCatalog")(() =>
     unavailable(sql.withTransaction(readCatalog(undefined))),
+  );
+  const peerRevision = Effect.fn("SharedResourceRegistry.peerRevision")(() =>
+    unavailable(
+      Effect.gen(function* () {
+        const [row] = yield* sql<{
+          revision: number;
+        }>`SELECT revision FROM shared_resource_authority_revision WHERE singleton = 1`;
+        if (!row || !Number.isSafeInteger(row.revision) || row.revision < 0)
+          return yield* new SharedResourceError({
+            reason: "unavailable",
+            detail: "Shared resource authority revision is unavailable.",
+          });
+        return row.revision;
+      }),
+    ),
   );
   const peerPreview = Effect.fn("SharedResourceRegistry.peerPreview")(
     (assetId: string, version: number) => unavailable(readPreview(assetId, version, false)),
@@ -381,6 +435,8 @@ const make = Effect.gen(function* () {
               break;
             }
           }
+          if (command.type !== "grantList" && command.type !== "grantProject")
+            yield* bumpPeerRevision();
           return yield* readCatalog(actor);
         }),
       ),
@@ -404,6 +460,9 @@ const make = Effect.gen(function* () {
         yield* validatePins(pins);
         break;
       case "bind": {
+        const previousList = row.list_id === null ? null : yield* getList(row.list_id);
+        if ((previousList?.revision ?? 0) !== command.expectedPreviousListRevision)
+          return yield* conflict();
         const list = yield* getList(command.listId);
         if (list.revision !== command.expectedListRevision) return yield* conflict();
         yield* validatePins(yield* decodePins(list.pins));
@@ -416,12 +475,13 @@ const make = Effect.gen(function* () {
         const list = yield* getList(row.list_id);
         if (list.revision !== command.expectedListRevision) return yield* conflict();
         pins = yield* decodePins(list.pins);
-        yield* validatePins(pins);
+        yield* validatePins(pins, false);
         break;
       }
     }
     const encoded = yield* encodePins(pins);
     yield* sql`INSERT INTO shared_resource_projects (environment_id, project_id, revision, list_id, pins) VALUES (${target.environmentId}, ${target.projectId}, ${row.revision + 1}, ${listId}, ${encoded}) ON CONFLICT (environment_id, project_id) DO UPDATE SET revision = excluded.revision, list_id = excluded.list_id, pins = excluded.pins`;
+    yield* bumpPeerRevision();
     return yield* readProject(target, canEdit);
   });
   const editProject = Effect.fn("SharedResourceRegistry.editProject")(function* (
@@ -459,6 +519,7 @@ const make = Effect.gen(function* () {
       sql.withTransaction(
         Effect.gen(function* () {
           const project = yield* readProject(target, false);
+          yield* validatePins(project.pins, false);
           return yield* readResolved(project.pins);
         }),
       ),
@@ -470,6 +531,7 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             const project = yield* readProject(target, false);
+            yield* validatePins(project.pins, false);
             return { project, items: yield* readResolved(project.pins) };
           }),
         ),
@@ -483,6 +545,7 @@ const make = Effect.gen(function* () {
     editProject,
     resolve,
     peerCatalog,
+    peerRevision,
     peerPreview,
     peerProject,
     peerEditProject,

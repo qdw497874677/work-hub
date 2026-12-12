@@ -2431,14 +2431,6 @@ export const layer: Layer.Layer<
                                     }),
                                 }),
                               ),
-                              Effect.mapError(
-                                () =>
-                                  new SharedResourceError({
-                                    reason: "unavailable",
-                                    detail:
-                                      "Shared resources could not be resolved for this project.",
-                                  }),
-                              ),
                             ),
                         });
                   const resolved = yield* resolveTurn();

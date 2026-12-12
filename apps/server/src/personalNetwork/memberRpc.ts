@@ -173,6 +173,7 @@ export function createMemberRpcProofVerifier() {
 }
 
 const allowed = new Set<string>([
+  WS_METHODS.sharedResourcesAvailable,
   WS_METHODS.personalNetworkRouteSession,
   WS_METHODS.serverProbe,
   WS_METHODS.serverGetConfig,

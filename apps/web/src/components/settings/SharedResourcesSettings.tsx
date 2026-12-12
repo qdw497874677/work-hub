@@ -17,7 +17,7 @@ import { Link } from "@tanstack/react-router";
 import { sharedResources } from "../../state/sharedResources";
 import { randomUUID } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
-import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -251,7 +251,7 @@ function VersionPreview({
   const query = useEnvironmentQuery(
     sharedResources.preview({ environmentId, input: { assetId, version } }),
   );
-  if (!query.data)
+  if (query.error || query.isPending || !query.data)
     return (
       <p className="text-xs text-muted-foreground" role="status">
         {query.error ?? gt`Loading version content…`}
@@ -267,7 +267,36 @@ function VersionPreview({
 function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label: string }) {
   const gt = useGT();
   const query = useEnvironmentQuery(sharedResources.catalog({ environmentId, input: {} }));
-  const catalog = query.data;
+  const catalog = query.error || query.isPending ? null : query.data;
+  if (!catalog)
+    return (
+      <p className="px-3 text-sm text-muted-foreground" role="status">
+        {query.error ?? gt`Loading shared resources…`}
+      </p>
+    );
+  return (
+    <CatalogContent
+      key={catalog.authority}
+      environmentId={environmentId}
+      label={label}
+      catalog={catalog}
+      query={query}
+    />
+  );
+}
+
+function CatalogContent({
+  environmentId,
+  label,
+  catalog,
+  query,
+}: {
+  environmentId: EnvironmentId;
+  label: string;
+  catalog: SharedResourceCatalog & { readonly authority: string };
+  query: EnvironmentQueryView<SharedResourceCatalog & { readonly authority: string }>;
+}) {
+  const gt = useGT();
   const [assetId, setAssetId] = useState("");
   const [preview, setPreview] = useState<{
     assetId: string;
@@ -285,6 +314,7 @@ function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label
   });
   const permission = useAtomValue(
     sharedResources.administer.permissionAtom(environmentId, {
+      expectedAuthority: catalog?.authority ?? "unavailable",
       command: {
         type: "createList",
         listId: "permission",
@@ -295,6 +325,7 @@ function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label
   );
   const canGrantProjectPermission = useAtomValue(
     sharedResources.administer.permissionAtom(environmentId, {
+      expectedAuthority: catalog?.authority ?? "unavailable",
       command: {
         type: "grantProject",
         sessionId: "permission",
@@ -304,10 +335,14 @@ function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label
     }),
   );
   const run = async (command: SharedResourceAdminCommand) => {
+    if (!catalog || query.error) return false;
     setBusy(true);
     setError(null);
     setNotice(null);
-    const result = await administer({ environmentId, input: { command } });
+    const result = await administer({
+      environmentId,
+      input: { expectedAuthority: catalog.authority, command },
+    });
     setBusy(false);
     if (AsyncResult.isFailure(result)) {
       setError(
@@ -326,12 +361,6 @@ function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label
     );
     return true;
   };
-  if (!catalog)
-    return (
-      <p className="px-3 text-sm text-muted-foreground" role="status">
-        {query.error ?? gt`Loading shared resources…`}
-      </p>
-    );
   const selectedAsset = catalog.assets.find((asset) => asset.id === assetId);
   const canAdmin = !query.error && catalog.canAdmin && permission;
   const canGrantProject =
@@ -401,18 +430,10 @@ function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label
                             variant="outline"
                             disabled={busy}
                             onClick={() => {
-                              const affected = catalog.lists.filter((list) =>
-                                list.pins.some(
-                                  (pin) =>
-                                    pin.assetId === asset.id && pin.version === version.version,
-                                ),
-                              );
-                              const impact = affected
-                                .map(
-                                  (list) =>
-                                    `${list.name}: ${list.usage.map((target) => `${target.environmentId} / ${target.projectId}`).join(", ") || gt`No projects`}`,
-                                )
-                                .join("\n");
+                              const impact =
+                                version.usage
+                                  ?.map((target) => `${target.environmentId} / ${target.projectId}`)
+                                  .join("\n") ?? "";
                               if (
                                 window.confirm(
                                   `${gt`Revoke this version? Projects using it may be affected.`}${impact ? `\n\n${impact}` : ""}`,
@@ -543,7 +564,7 @@ function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label
             catalog.lists.map((list) => (
               <SharedListEditor
                 environmentId={environmentId}
-                key={`${list.id}:${list.revision}`}
+                key={`${catalog.authority}:${list.id}:${list.revision}`}
                 list={list}
                 assets={catalog.assets}
                 canEdit={!query.error && list.canMaintain && permission}
@@ -585,6 +606,7 @@ function Catalog({ environmentId, label }: { environmentId: EnvironmentId; label
       </SettingsSection>
       {canGrantProject || canAdmin ? (
         <ResourceGrants
+          key={catalog.authority}
           environmentId={environmentId}
           lists={catalog.lists}
           canGrantProject={canGrantProject}
@@ -626,7 +648,10 @@ function ResourceGrants({
   const activeTargetType =
     targetType === "list" && canGrantList ? "list" : canGrantProject ? "project" : "list";
   const [targetId, setTargetId] = useState("");
-  const snapshot = sessions.data?.type === "snapshot" ? sessions.data.payload.clientSessions : [];
+  const snapshot =
+    !sessions.error && !sessions.isPending && sessions.data?.type === "snapshot"
+      ? sessions.data.payload.clientSessions
+      : [];
   const session = snapshot.find((item) => item.sessionId === sessionId);
   const member = members.find((item) => `${item.environmentId}:${item.id}` === targetId);
   const list = lists.find((item) => item.id === targetId);
@@ -991,16 +1016,27 @@ function ProjectResourcesConnected({
   const permission = useAtomValue(
     sharedResources.editProject.permissionAtom(environmentId, {
       projectId: member.id,
+      expectedAuthority: projectQuery.error
+        ? "unavailable"
+        : (projectQuery.data?.authority ?? "unavailable"),
       command: { type: "setPins", expectedRevision: 0, pins: [] },
     }),
   );
   const run = async (command: SharedResourceProjectCommand) => {
+    if (
+      projectQuery.error ||
+      catalogQuery.error ||
+      !projectQuery.data ||
+      !catalogQuery.data ||
+      projectQuery.data.authority !== catalogQuery.data.authority
+    )
+      return false;
     setBusy(true);
     setError(null);
     setNotice(null);
     const result = await edit({
       environmentId,
-      input: { projectId: member.id, command },
+      input: { projectId: member.id, expectedAuthority: projectQuery.data.authority, command },
     });
     setBusy(false);
     if (AsyncResult.isFailure(result)) {
@@ -1017,10 +1053,33 @@ function ProjectResourcesConnected({
     setNotice(gt`Project selection saved. Runtime application has not been verified.`);
     return true;
   };
-  if (!projectQuery.data || !catalogQuery.data)
+  if (
+    projectQuery.error ||
+    catalogQuery.error ||
+    projectQuery.isPending ||
+    catalogQuery.isPending ||
+    !projectQuery.data ||
+    !catalogQuery.data
+  )
     return (
       <p role="status" className="text-sm text-muted-foreground">
         {projectQuery.error ?? catalogQuery.error ?? gt`Loading project resources…`}
+      </p>
+    );
+  if (projectQuery.data.authority !== catalogQuery.data.authority)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {gt`The resource authority changed. Refresh the project and catalog to continue.`}{" "}
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            projectQuery.refresh();
+            catalogQuery.refresh();
+          }}
+        >
+          <T>Refresh</T>
+        </Button>
       </p>
     );
   return (
@@ -1041,10 +1100,14 @@ function ProjectResourcesConnected({
       ) : null}
       <ProjectListEditor
         environmentId={environmentId}
-        key={`${projectQuery.data.revision}:${projectQuery.data.listRevision}`}
+        key={`${projectQuery.data.authority}:${projectQuery.data.revision}:${projectQuery.data.listRevision}`}
         project={projectQuery.data}
         catalog={catalogQuery.data}
-        canEdit={projectQuery.data.canEdit && permission}
+        canEdit={
+          projectQuery.data.canEdit &&
+          permission &&
+          projectQuery.data.authority === catalogQuery.data.authority
+        }
         busy={busy}
         run={run}
       />
@@ -1202,6 +1265,7 @@ function ProjectListEditor({
                     void run({
                       type: "bind",
                       expectedRevision: project.revision,
+                      expectedPreviousListRevision: project.listRevision,
                       listId: nextList.id,
                       expectedListRevision: nextList.revision,
                     })

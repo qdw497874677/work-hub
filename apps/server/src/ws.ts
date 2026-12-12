@@ -3786,10 +3786,10 @@ export const layerWsRpc = (
           sharedResources.available(projectId),
         [WS_METHODS.sharedResourcesPreview]: ({ assetId, version }) =>
           sharedResources.preview(assetId, version),
-        [WS_METHODS.sharedResourcesAdminister]: ({ command }) =>
-          sharedResources.administer(command),
-        [WS_METHODS.sharedResourcesEditProject]: ({ projectId, command }) =>
-          sharedResources.editProject(projectId, command),
+        [WS_METHODS.sharedResourcesAdminister]: ({ expectedAuthority, command }) =>
+          sharedResources.administer(expectedAuthority, command),
+        [WS_METHODS.sharedResourcesEditProject]: ({ projectId, expectedAuthority, command }) =>
+          sharedResources.editProject(projectId, expectedAuthority, command),
         [WS_METHODS.personalNetworkStatus]: () => personalNetwork.getStatus,
         [WS_METHODS.personalNetworkRouteSession]: () =>
           serverAuth

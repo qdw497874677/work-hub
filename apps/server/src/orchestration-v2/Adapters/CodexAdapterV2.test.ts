@@ -1681,11 +1681,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                       params: {
                         ...entry.frame.params,
                         additionalContext: {
-                          work_hub_shared_resource_0: {
+                          work_hub_shared_resource_0000_0000: {
                             kind: "untrusted",
                             value: "Shared instruction: Rules (rules, version 2)\n\nBe careful.",
                           },
-                          work_hub_shared_resource_1: {
+                          work_hub_shared_resource_0001_0000: {
                             kind: "untrusted",
                             value: "Shared skill: Review (review, version 3)\n\nReview the change.",
                           },
@@ -1727,14 +1727,121 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const turnStart = requests.get("turn/start") as {
           additionalContext?: Record<string, unknown>;
         };
-        assert.deepEqual(turnStart.additionalContext?.["work_hub_shared_resource_0"], {
+        assert.deepEqual(turnStart.additionalContext?.["work_hub_shared_resource_0000_0000"], {
           kind: "untrusted",
           value: "Shared instruction: Rules (rules, version 2)\n\nBe careful.",
         });
-        assert.deepEqual(turnStart.additionalContext?.["work_hub_shared_resource_1"], {
+        assert.deepEqual(turnStart.additionalContext?.["work_hub_shared_resource_0001_0000"], {
           kind: "untrusted",
           value: "Shared skill: Review (review, version 3)\n\nReview the change.",
         });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("preserves ordered UTF-8 shared resource chunks in native turn/start", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scenario = "codex-shared-resource-chunks";
+        const requests = new Map<string, unknown>();
+        const body = "中😀".repeat(6_000);
+        const resources = Array.from({ length: 12 }, (_, index) => ({
+          assetId: `fixture-${index}`,
+          name: `Fixture ${index}`,
+          kind: "skill" as const,
+          version: 3,
+          body: index === 0 ? body : `body-${index}`,
+        }));
+        const header = "Shared skill: Fixture 0 (fixture-0, version 3)\n\n";
+        const firstChunk = header + "中😀".repeat(564) + "中";
+        assert.equal(Buffer.byteLength(firstChunk), 3_999);
+        const remaining = body.slice("中😀".repeat(564).length + "中".length);
+        const remainderChunks = remaining.match(/😀(?:中😀){0,570}中?/gu) ?? [];
+        const expected = Object.fromEntries([
+          ...[firstChunk, ...remainderChunks].map((value, index) => [
+            `work_hub_shared_resource_0000_${String(index).padStart(4, "0")}`,
+            { kind: "untrusted", value },
+          ]),
+          ...resources.slice(1).map((entry, index) => [
+            `work_hub_shared_resource_${String(index + 1).padStart(4, "0")}_0000`,
+            {
+              kind: "untrusted",
+              value: `Shared skill: ${entry.name} (${entry.assetId}, version ${entry.version})\n\n${entry.body}`,
+            },
+          ]),
+        ]);
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: codexReplayPreamble({
+              nativeThreadId: `native-${scenario}`,
+              nativeTurnId: `turn-${scenario}`,
+              prompt: "work",
+            }).map((entry) =>
+              entry.type === "expect_outbound" &&
+              entry.label === "turn/start" &&
+              Predicate.isObject(entry.frame) &&
+              Predicate.isObject(entry.frame.params)
+                ? {
+                    ...entry,
+                    frame: {
+                      ...entry.frame,
+                      params: { ...entry.frame.params, additionalContext: expected },
+                    },
+                  }
+                : entry,
+            ),
+          }),
+          undefined,
+          (method, params) => Effect.sync(() => requests.set(method, params)),
+        );
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`${scenario}-attempt`),
+            text: "work",
+          }),
+          sharedResources: resources,
+        });
+        const turnStart = requests.get("turn/start") as {
+          additionalContext: Record<string, { kind: string; value: string }>;
+        };
+        const entries = Object.entries(turnStart.additionalContext).sort(([a], [b]) =>
+          a.localeCompare(b),
+        );
+        assert.isAbove(entries.length, 20);
+        assert.isTrue(
+          entries.every(
+            ([, entry]) => entry.kind === "untrusted" && Buffer.byteLength(entry.value) <= 4_000,
+          ),
+        );
+        assert.equal(
+          entries.map(([, entry]) => entry.value).join(""),
+          resources
+            .map(
+              (entry) =>
+                `Shared skill: ${entry.name} (${entry.assetId}, version ${entry.version})\n\n${entry.body}`,
+            )
+            .join(""),
+        );
+        assert.equal(
+          entries
+            .map(([, entry]) => entry.value)
+            .join("")
+            .split(header).length - 1,
+          1,
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

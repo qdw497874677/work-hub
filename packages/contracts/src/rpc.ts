@@ -1815,15 +1815,24 @@ const IssueTrackerRpcError = Schema.Union([
 ]);
 
 const SharedResourceRpcError = Schema.Union([SharedResourceError, EnvironmentAuthorizationError]);
+const ResourceAuthority = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(768));
+const ResourceCatalogView = Schema.Struct({
+  ...SharedResourceCatalog.fields,
+  authority: ResourceAuthority,
+});
+const ResourceProjectView = Schema.Struct({
+  ...SharedResourceProject.fields,
+  authority: ResourceAuthority,
+});
 
 const WsSharedResourcesCatalogRpc = Rpc.make(WS_METHODS.sharedResourcesCatalog, {
   payload: Schema.Struct({}),
-  success: SharedResourceCatalog,
+  success: ResourceCatalogView,
   error: SharedResourceRpcError,
 });
 const WsSharedResourcesProjectRpc = Rpc.make(WS_METHODS.sharedResourcesProject, {
   payload: Schema.Struct({ projectId: ProjectId }),
-  success: SharedResourceProject,
+  success: ResourceProjectView,
   error: SharedResourceRpcError,
 });
 const WsSharedResourcesAvailableRpc = Rpc.make(WS_METHODS.sharedResourcesAvailable, {
@@ -1837,13 +1846,20 @@ const WsSharedResourcesPreviewRpc = Rpc.make(WS_METHODS.sharedResourcesPreview, 
   error: SharedResourceRpcError,
 });
 const WsSharedResourcesAdministerRpc = Rpc.make(WS_METHODS.sharedResourcesAdminister, {
-  payload: Schema.Struct({ command: SharedResourceAdminCommand }),
-  success: SharedResourceCatalog,
+  payload: Schema.Struct({
+    expectedAuthority: ResourceAuthority,
+    command: SharedResourceAdminCommand,
+  }),
+  success: ResourceCatalogView,
   error: SharedResourceRpcError,
 });
 const WsSharedResourcesEditProjectRpc = Rpc.make(WS_METHODS.sharedResourcesEditProject, {
-  payload: Schema.Struct({ projectId: ProjectId, command: SharedResourceProjectCommand }),
-  success: SharedResourceProject,
+  payload: Schema.Struct({
+    projectId: ProjectId,
+    expectedAuthority: ResourceAuthority,
+    command: SharedResourceProjectCommand,
+  }),
+  success: ResourceProjectView,
   error: SharedResourceRpcError,
 });
 

@@ -1,7 +1,68 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";
+import {
+  insertSharedSkillSelection,
+  isComposerSubmissionBlocked,
+  sharedSkillSelections,
+  sharedSkillSelectionsAvailable,
+  submitComposerDraft,
+} from "./composerSubmission";
+
+it("recognizes only standalone unfenced shared skill selections", () => {
+  expect(
+    sharedSkillSelections(
+      "$shared:review:v2\n> $shared:other:v1\n```\n$shared:other:v1\n```\n  $shared:other:v1\n$shared:review:v03",
+    ),
+  ).toEqual([{ assetId: "review", version: 2, start: 0, end: 17 }]);
+});
+
+it("requires each selected skill and exact version in the successful project result", () => {
+  const selection = [{ assetId: "review", version: 2 }];
+  expect(sharedSkillSelectionsAvailable(selection, [])).toBe(false);
+  expect(
+    sharedSkillSelectionsAvailable(selection, [
+      { assetId: "review", version: 1, name: "Review", kind: "skill" },
+    ]),
+  ).toBe(false);
+  expect(
+    sharedSkillSelectionsAvailable(selection, [
+      { assetId: "review", version: 2, name: "Review", kind: "instruction" },
+    ]),
+  ).toBe(false);
+  expect(
+    sharedSkillSelectionsAvailable(selection, [
+      { assetId: "review", version: 2, name: "Review", kind: "skill" },
+    ]),
+  ).toBe(true);
+});
+
+it("replaces an old selection without changing fenced examples", () => {
+  const prompt = "```\n$shared:review:v1\n```\n$shared:review:v1\n/skill";
+  const next = insertSharedSkillSelection(
+    prompt,
+    prompt.indexOf("/skill"),
+    prompt.length,
+    "review",
+    2,
+  );
+  expect(sharedSkillSelections(next).map(({ assetId, version }) => ({ assetId, version }))).toEqual(
+    [{ assetId: "review", version: 2 }],
+  );
+  expect(next).toContain("```\n$shared:review:v1\n```");
+});
+
+it("does not duplicate a selected version", () => {
+  const prompt = "$shared:review:v2\n/skill";
+  const next = insertSharedSkillSelection(
+    prompt,
+    prompt.indexOf("/skill"),
+    prompt.length,
+    "review",
+    2,
+  );
+  expect(sharedSkillSelections(next)).toHaveLength(1);
+});
 
 describe("submitComposerDraft", () => {
   it("keeps an oversized draft editable and sends a corrected follow-up", () => {

@@ -47,6 +47,22 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("upgrades shared resources without changing existing pins", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 144 });
+      yield* sql`INSERT INTO shared_resource_projects (environment_id, project_id, revision, list_id, pins) VALUES ('env', 'project', 1, NULL, '[]')`;
+      assert.deepStrictEqual(yield* runMigrations(), [[145, "SharedResourceAuthorityRevision"]]);
+      assert.deepStrictEqual(yield* sql`SELECT revision FROM shared_resource_authority_revision`, [
+        { revision: 0 },
+      ]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT revision, pins FROM shared_resource_projects WHERE environment_id = 'env' AND project_id = 'project'`,
+        [{ revision: 1, pins: "[]" }],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect(
     "upgrades the installed Work Hub history without changing bot data or lineage indexes",
     () =>
@@ -101,6 +117,7 @@ describe("runMigrations", () => {
           [142, "DropCommandReceiptSequenceIndex"],
           [143, "StripStoredToolOutputImageBytes"],
           [144, "SharedResources"],
+          [145, "SharedResourceAuthorityRevision"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 140 ORDER BY migration_id`,

@@ -26,6 +26,7 @@ import {
   RunAttemptId,
   RunId,
   ServerSettingsError,
+  SharedResourceError,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -42,6 +43,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
@@ -78,6 +80,7 @@ const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>
   });
 
 const driver = ProviderDriverKind.make("codex");
+const isSharedResourceError = Schema.is(SharedResourceError);
 const rootAppThread = (id: ThreadId) =>
   ({
     id,
@@ -831,8 +834,9 @@ it("selects only live background items from non-completed settled prior runs", (
   ]);
 });
 
-it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
-  Effect.gen(function* () {
+it.effect("passes the thread's MCP app context to the provider under a safe key", () => {
+  let available = true;
+  return Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
     const threadId = ThreadId.make("thread:run-execution-app-context");
@@ -892,6 +896,15 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
     assert.deepEqual(yield* input.resolveSharedResources!(), [
       { assetId: "review", name: "Review", kind: "skill", version: 1, body: "review" },
     ]);
+    available = false;
+    const failure = yield* Effect.flip(input.resolveSharedResources!());
+    assert.isTrue(isSharedResourceError(failure));
+    if (!isSharedResourceError(failure)) return;
+    assert.equal(failure.reason, "invalid");
+    assert.equal(
+      failure.detail,
+      "Shared skill is invalid or no longer available for this project.",
+    );
   }).pipe(
     Effect.provide(
       RunExecutionService.layer.pipe(
@@ -900,9 +913,19 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
             PreviewAgentActivity.layer,
             Layer.succeed(SharedResourceEffective.SharedResourceEffective, {
               forProject: () =>
-                Effect.succeed([
-                  { assetId: "review", name: "Review", kind: "skill", version: 1, body: "review" },
-                ]),
+                Effect.succeed(
+                  available
+                    ? [
+                        {
+                          assetId: "review",
+                          name: "Review",
+                          kind: "skill",
+                          version: 1,
+                          body: "review",
+                        },
+                      ]
+                    : [],
+                ),
             }),
             Layer.mock(McpAppModelContext.McpAppModelContext)({
               forThread: () =>
@@ -931,8 +954,8 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
         ),
       ),
     ),
-  ),
-);
+  );
+});
 
 it.effect(
   "dispatches only attachment-free compact commands through the native compaction path",

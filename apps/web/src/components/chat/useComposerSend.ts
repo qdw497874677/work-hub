@@ -56,6 +56,7 @@ import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
+  executeAtomQuery,
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -133,6 +134,8 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { sharedResources } from "../../state/sharedResources";
+import { sharedSkillSelections, sharedSkillSelectionsAvailable } from "./composerSubmission";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -1007,6 +1010,60 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
+    const sharedSelections =
+      ctxSelectedProvider === "codex" && multipleModelSelections === null
+        ? sharedSkillSelections(promptForSend)
+        : [];
+    if (sharedSelections.length > 0) {
+      const draftBeforeCheck = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      const availableAtom = sharedResources.available({
+        environmentId,
+        input: { projectId: activeProject.id },
+      });
+      const alreadyWaiting = appAtomRegistry.get(availableAtom).waiting;
+      const firstResult = await executeAtomQuery(appAtomRegistry, availableAtom, {
+        refresh: true,
+        reportFailure: false,
+      });
+      const result =
+        alreadyWaiting && firstResult._tag === "Success"
+          ? await executeAtomQuery(appAtomRegistry, availableAtom, {
+              refresh: true,
+              reportFailure: false,
+            })
+          : firstResult;
+      sendInFlightRef.current = false;
+      if (
+        composerDraftContentChanged(
+          draftBeforeCheck,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+      if (result._tag === "Failure") {
+        setThreadError(threadIdForSend, m(msg("The environment request failed.")));
+        return;
+      }
+      if (!sharedSkillSelectionsAvailable(sharedSelections, result.value)) {
+        setThreadError(
+          threadIdForSend,
+          m(
+            msg(
+              "A selected shared Skill is no longer available for this project. Remove it from the draft or choose an available version.",
+            ),
+          ),
+        );
+        return;
+      }
+    }
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,

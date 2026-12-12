@@ -123,15 +123,18 @@ export function useComposerMenuItems({
   const supportsSharedResources =
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.environment.capabilities.sharedResources === true;
+  const sharedSkillsQuery = useEnvironmentQuery(
+    selectedProvider === "codex" &&
+      sharedSkillProjectId &&
+      supportsSharedResources &&
+      (composerTriggerKind === "slash-command" || composerTriggerKind === "skill")
+      ? sharedResources.available({ environmentId, input: { projectId: sharedSkillProjectId } })
+      : null,
+  );
   const sharedSkills =
-    useEnvironmentQuery(
-      selectedProvider === "codex" &&
-        sharedSkillProjectId &&
-        supportsSharedResources &&
-        (composerTriggerKind === "slash-command" || composerTriggerKind === "skill")
-        ? sharedResources.available({ environmentId, input: { projectId: sharedSkillProjectId } })
-        : null,
-    ).data?.filter((item) => item.kind === "skill") ?? [];
+    sharedSkillsQuery.error || sharedSkillsQuery.isPending
+      ? []
+      : (sharedSkillsQuery.data?.filter((item) => item.kind === "skill") ?? []);
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";

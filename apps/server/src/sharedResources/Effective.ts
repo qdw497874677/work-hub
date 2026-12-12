@@ -27,7 +27,7 @@ const make = Effect.gen(function* () {
     forProject: Effect.fn("SharedResourceEffective.forProject")(function* (projectId) {
       const status = yield* network.getStatus;
       if (status.role === "member") {
-        if (!status.enabled) return [];
+        if (!status.enabled || (yield* network.getIdentity) === null) return [];
         if (!network.resourcePeer)
           return yield* new SharedResourceError({
             reason: "unavailable",

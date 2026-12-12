@@ -7,9 +7,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { EffectiveSnapshot } from "./peer.ts";
+import { EffectiveSnapshot, stampSchema, type ResourceStamp } from "./peer.ts";
 
 const decodeSnapshot = Schema.decodeUnknownSync(EffectiveSnapshot);
+const decodeStamp = Schema.decodeUnknownSync(stampSchema);
 
 export const makeMemberCache = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -20,14 +21,18 @@ export const makeMemberCache = Effect.gen(function* () {
     stateDir: string,
     gatewayPin: string,
     memberId: string,
-    projectId: string | null,
+    projectId: string | null | undefined,
   ) => {
     const key = NodeCrypto.createHash("sha256")
       .update(
         JSON.stringify([
           gatewayPin,
           memberId,
-          projectId === null ? ["authority"] : ["project", projectId],
+          projectId === null
+            ? ["authority"]
+            : projectId === undefined
+              ? ["stamp"]
+              : ["project", projectId],
         ]),
       )
       .digest("hex");
@@ -49,6 +54,28 @@ export const makeMemberCache = Effect.gen(function* () {
     return value;
   });
   return {
+    hasAuthorityMarker: Effect.fn("SharedResourceMemberCache.hasAuthorityMarker")(function* (
+      stateDir: string,
+      pin: string,
+      member: string,
+    ) {
+      return (
+        (yield* fs.exists(generationPath(stateDir, pin, member))) ||
+        (yield* fs.exists(keyPath(stateDir, pin, member, undefined)))
+      );
+    }),
+    readStamp: Effect.fn("SharedResourceMemberCache.readStamp")(
+      function* (stateDir: string, pin: string, member: string) {
+        const file = keyPath(stateDir, pin, member, undefined);
+        if (!(yield* fs.exists(file))) return null;
+        return decodeStamp(JSON.parse(yield* fs.readFileString(file)), {
+          onExcessProperty: "error",
+        });
+      },
+      Effect.orElseSucceed(() => null),
+    ),
+    saveStamp: (stateDir: string, pin: string, member: string, stamp: ResourceStamp) =>
+      write(keyPath(stateDir, pin, member, undefined), JSON.stringify(stamp)),
     invalidateAuthority: (stateDir: string, pin: string, member: string) =>
       write(generationPath(stateDir, pin, member), NodeCrypto.randomBytes(16).toString("hex")),
     invalidate: (stateDir: string, pin: string, member: string, project: string) =>

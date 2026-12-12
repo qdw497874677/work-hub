@@ -97,7 +97,8 @@ list to that project first.
 In a normal **Codex** turn, bound instructions are included automatically. Choose a shared skill
 from the chat composer’s `/` menu to include its selected version in that turn. Publishing a newer
 version does not replace a pinned one. An offline member can use previously cached text; it won't
-learn of a revocation until it reconnects. Never put secrets in these text resources.
+learn of a revocation until it reconnects. After restarting, the member must first check in with
+its gateway before using that cache. Never put secrets in these text resources.
 
 Shared resources do not distribute MCP credentials or make an environment's MCP servers available
 on other machines. For MCP servers on the current environment, use **Settings → Tools**.
