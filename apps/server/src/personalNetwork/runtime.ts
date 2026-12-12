@@ -656,6 +656,7 @@ const make = Effect.gen(function* () {
         const a = authority();
         if (!a || !sameAuthority(bound)) return Effect.fail(resourceUnavailable());
         const online = node !== null && connected.has(a.gateway.id);
+        if (!online) return Effect.fail(resourceUnavailable());
         return Effect.gen(function* () {
           const before = yield* reconcile(a);
           const value = yield* send(a, request, schema);

@@ -100,6 +100,10 @@ version does not replace a pinned one. An offline member can use previously cach
 learn of a revocation until it reconnects. After restarting, the member must first check in with
 its gateway before using that cache. Never put secrets in these text resources.
 
+If a selected skill becomes unavailable before sending, remove it or select an available version.
+If it is revoked after the message was accepted, the turn stops without loading it. To edit the text
+again, press ↑ in an empty chat input or copy the original message from the thread.
+
 Shared resources do not distribute MCP credentials or make an environment's MCP servers available
 on other machines. For MCP servers on the current environment, use **Settings → Tools**.
 

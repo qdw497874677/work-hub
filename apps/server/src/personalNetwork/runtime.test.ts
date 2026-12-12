@@ -199,6 +199,8 @@ describe("personal network management", () => {
             expect(resolves).toBe(1);
             observer?.("gateway", "disconnected");
             expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+            expect((yield* Effect.result(peer.catalog()))._tag).toBe("Failure");
+            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
             expect(
               (yield* Effect.result(
                 peer.editProject(projectId, { type: "setPins", expectedRevision: 1, pins: [] }),

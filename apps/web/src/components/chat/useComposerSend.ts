@@ -1,4 +1,6 @@
 import * as Equal from "effect/Equal";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -1014,56 +1016,6 @@ export function useComposerSend(input: ComposerSendInput) {
       ctxSelectedProvider === "codex" && multipleModelSelections === null
         ? sharedSkillSelections(promptForSend)
         : [];
-    if (sharedSelections.length > 0) {
-      const draftBeforeCheck = useComposerDraftStore
-        .getState()
-        .getComposerDraft(composerDraftTarget);
-      sendInFlightRef.current = true;
-      const availableAtom = sharedResources.available({
-        environmentId,
-        input: { projectId: activeProject.id },
-      });
-      const alreadyWaiting = appAtomRegistry.get(availableAtom).waiting;
-      const firstResult = await executeAtomQuery(appAtomRegistry, availableAtom, {
-        refresh: true,
-        reportFailure: false,
-      });
-      const result =
-        alreadyWaiting && firstResult._tag === "Success"
-          ? await executeAtomQuery(appAtomRegistry, availableAtom, {
-              refresh: true,
-              reportFailure: false,
-            })
-          : firstResult;
-      sendInFlightRef.current = false;
-      if (
-        composerDraftContentChanged(
-          draftBeforeCheck,
-          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-        )
-      ) {
-        setThreadError(
-          threadIdForSend,
-          m(msg("Draft changed while preparing this message. Review it and send again.")),
-        );
-        return;
-      }
-      if (result._tag === "Failure") {
-        setThreadError(threadIdForSend, m(msg("The environment request failed.")));
-        return;
-      }
-      if (!sharedSkillSelectionsAvailable(sharedSelections, result.value)) {
-        setThreadError(
-          threadIdForSend,
-          m(
-            msg(
-              "A selected shared Skill is no longer available for this project. Remove it from the draft or choose an available version.",
-            ),
-          ),
-        );
-        return;
-      }
-    }
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
@@ -1652,6 +1604,40 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       if (compactResult._tag === "Failure") {
         failure = compactResult;
+      }
+    }
+
+    if (failure === null && sharedSelections.length > 0) {
+      const availableAtom = sharedResources.available({
+        environmentId,
+        input: { projectId: activeProject.id },
+      });
+      const alreadyWaiting = appAtomRegistry.get(availableAtom).waiting;
+      const firstResult = await executeAtomQuery(appAtomRegistry, availableAtom, {
+        refresh: true,
+        reportFailure: false,
+      });
+      const result =
+        alreadyWaiting && firstResult._tag === "Success"
+          ? await executeAtomQuery(appAtomRegistry, availableAtom, {
+              refresh: true,
+              reportFailure: false,
+            })
+          : firstResult;
+      if (result._tag === "Failure") {
+        failure = result;
+      } else if (!sharedSkillSelectionsAvailable(sharedSelections, result.value)) {
+        failure = AsyncResult.failure(
+          Cause.fail(
+            new Error(
+              m(
+                msg(
+                  "A selected shared Skill is no longer available for this project. Remove it from the draft or choose an available version.",
+                ),
+              ),
+            ),
+          ),
+        );
       }
     }
 
