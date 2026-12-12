@@ -9,7 +9,7 @@ import { scoreProviderSkill } from "../../providerSkillSearch";
 
 type SlashSearchItem = Extract<
   ComposerCommandItem,
-  { type: "slash-command" | "provider-slash-command" | "skill" }
+  { type: "slash-command" | "provider-slash-command" | "skill" | "shared-skill" }
 >;
 
 /** Provider commands, `/side`, `/btw` and `/clear` work only at the message start. */
@@ -23,6 +23,7 @@ export function slashCommandItemsForPromptPosition(
   return items.filter(
     (item) =>
       item.type === "skill" ||
+      item.type === "shared-skill" ||
       (item.type === "slash-command" &&
         item.command !== "side" &&
         item.command !== "btw" &&
@@ -31,6 +32,14 @@ export function slashCommandItemsForPromptPosition(
 }
 
 function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | null {
+  if (item.type === "shared-skill") {
+    const needle = query.startsWith("skill:") ? query.slice(6) : query;
+    return query === "skill" ||
+      item.label.toLowerCase().includes(needle) ||
+      item.assetId.toLowerCase().includes(needle)
+      ? 0
+      : null;
+  }
   if (item.type === "skill") {
     if (query === "skill") {
       return 0;
@@ -109,7 +118,9 @@ export function searchSlashCommandItems(
             ? `0\u0000${item.command}`
             : item.type === "provider-slash-command"
               ? `1\u0000${item.command.name}\u0000${item.provider}`
-              : `2\u0000${item.skill.name}\u0000${item.provider}`,
+              : item.type === "skill"
+                ? `2\u0000${item.skill.name}\u0000${item.provider}`
+                : `3\u0000${item.assetId}`,
       },
       Number.POSITIVE_INFINITY,
     );

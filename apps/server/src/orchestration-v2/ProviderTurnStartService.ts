@@ -3023,6 +3023,12 @@ export const layer: Layer.Layer<
             ? {}
             : { senderThreadId: message.senderThreadId }),
         },
+        ...(providerMessage.createdBy === "user" &&
+        providerMessage.scheduledTaskId === undefined &&
+        providerMessage.senderThreadId === undefined &&
+        (providerMessage.creationSource === "web" || providerMessage.creationSource === "mobile")
+          ? { originalUserText: providerMessage.text }
+          : {}),
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
       });

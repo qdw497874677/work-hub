@@ -452,6 +452,10 @@
       "types": "./src/state/unstartedThreadModel.ts",
       "default": "./src/state/unstartedThreadModel.ts"
     },
+    "./state/shared-resources": {
+      "types": "./src/state/sharedResources.ts",
+      "default": "./src/state/sharedResources.ts"
+    },
     "./state/issue-trackers": {
       "types": "./src/state/issueTrackers.ts",
       "default": "./src/state/issueTrackers.ts"

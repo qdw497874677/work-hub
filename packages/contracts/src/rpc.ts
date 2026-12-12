@@ -7,6 +7,14 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  SharedResourceCatalog,
+  SharedResourceAvailable,
+  SharedResourceProject,
+  SharedResourceAdminCommand,
+  SharedResourceProjectCommand,
+  SharedResourceError,
+} from "./sharedResources.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -848,6 +856,12 @@ export const WS_METHODS = {
   issuesReact: "issues.react",
   issuesLinkedThreads: "issues.linkedThreads",
   issueTrackersList: "issueTrackers.list",
+  sharedResourcesCatalog: "sharedResources.catalog",
+  sharedResourcesProject: "sharedResources.project",
+  sharedResourcesAvailable: "sharedResources.available",
+  sharedResourcesPreview: "sharedResources.preview",
+  sharedResourcesAdminister: "sharedResources.administer",
+  sharedResourcesEditProject: "sharedResources.editProject",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
 
@@ -1799,6 +1813,39 @@ const IssueTrackerRpcError = Schema.Union([
   IssueTrackerConnectionError,
   EnvironmentAuthorizationError,
 ]);
+
+const SharedResourceRpcError = Schema.Union([SharedResourceError, EnvironmentAuthorizationError]);
+
+const WsSharedResourcesCatalogRpc = Rpc.make(WS_METHODS.sharedResourcesCatalog, {
+  payload: Schema.Struct({}),
+  success: SharedResourceCatalog,
+  error: SharedResourceRpcError,
+});
+const WsSharedResourcesProjectRpc = Rpc.make(WS_METHODS.sharedResourcesProject, {
+  payload: Schema.Struct({ projectId: ProjectId }),
+  success: SharedResourceProject,
+  error: SharedResourceRpcError,
+});
+const WsSharedResourcesAvailableRpc = Rpc.make(WS_METHODS.sharedResourcesAvailable, {
+  payload: Schema.Struct({ projectId: ProjectId }),
+  success: SharedResourceAvailable,
+  error: SharedResourceRpcError,
+});
+const WsSharedResourcesPreviewRpc = Rpc.make(WS_METHODS.sharedResourcesPreview, {
+  payload: Schema.Struct({ assetId: Schema.String, version: Schema.Number }),
+  success: Schema.Struct({ body: Schema.String }),
+  error: SharedResourceRpcError,
+});
+const WsSharedResourcesAdministerRpc = Rpc.make(WS_METHODS.sharedResourcesAdminister, {
+  payload: Schema.Struct({ command: SharedResourceAdminCommand }),
+  success: SharedResourceCatalog,
+  error: SharedResourceRpcError,
+});
+const WsSharedResourcesEditProjectRpc = Rpc.make(WS_METHODS.sharedResourcesEditProject, {
+  payload: Schema.Struct({ projectId: ProjectId, command: SharedResourceProjectCommand }),
+  success: SharedResourceProject,
+  error: SharedResourceRpcError,
+});
 
 /** Every standalone tracker this server ships, each with its connection probed afresh. */
 const WsIssueTrackersListRpc = Rpc.make(WS_METHODS.issueTrackersList, {
@@ -3026,6 +3073,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesSetStateRpc,
   WsIssuesReactRpc,
   WsIssueTrackersListRpc,
+  WsSharedResourcesCatalogRpc,
+  WsSharedResourcesProjectRpc,
+  WsSharedResourcesAvailableRpc,
+  WsSharedResourcesPreviewRpc,
+  WsSharedResourcesAdministerRpc,
+  WsSharedResourcesEditProjectRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,

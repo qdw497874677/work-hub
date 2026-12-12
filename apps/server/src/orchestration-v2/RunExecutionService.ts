@@ -4,6 +4,7 @@ import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   CommandId,
+  SharedResourceError,
   type EventId,
   type ModelSelection,
   type NodeId,
@@ -44,6 +45,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SharedResourceEffective from "../sharedResources/Effective.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -72,6 +74,41 @@ export interface ProviderEventRoutingState {
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
   readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, OrchestrationV2Run["id"]>;
   readonly rootProviderTurnId: ProviderTurnId | null;
+}
+
+type SharedResource = NonNullable<
+  ProviderAdapter.ProviderAdapterV2TurnInput["sharedResources"]
+>[number];
+
+/** Only standalone composer markers are selections; quoted and fenced text is not. */
+export function resolveSharedTurnResources(
+  text: string,
+  available: ReadonlyArray<SharedResource>,
+): ReadonlyArray<SharedResource> {
+  const selected = new Map<string, SharedResource>();
+  let fence: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const delimiter = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (delimiter !== undefined) {
+      if (fence === undefined) fence = delimiter;
+      else if (delimiter[0] === fence[0] && delimiter.length >= fence.length) fence = undefined;
+      continue;
+    }
+    if (fence !== undefined) continue;
+    if (!line.startsWith("$shared:")) continue;
+    const match = /^\$shared:([A-Za-z0-9][A-Za-z0-9._-]{0,95}):v(0|[1-9][0-9]*)[ \t]*$/.exec(line);
+    if (match === null || !Number.isSafeInteger(Number(match[2]))) {
+      throw new Error("Invalid shared skill reference.");
+    }
+    const resource = available.find(
+      (item) =>
+        item.kind === "skill" && item.assetId === match[1] && item.version === Number(match[2]),
+    );
+    if (resource === undefined)
+      throw new Error("Shared skill is no longer available for this project.");
+    selected.set(`${resource.assetId}:${resource.version}`, resource);
+  }
+  return [...available.filter((item) => item.kind === "instruction"), ...selected.values()];
 }
 
 export interface ProviderEventRouteIdentity {
@@ -684,6 +721,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterV2Error
   >;
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
+  /** Original composer text, excluding handoffs and server-generated additions. */
+  readonly originalUserText?: string;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }
@@ -718,6 +757,7 @@ export const layer: Layer.Layer<
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ServerSettings.ServerSettingsService
   | McpAppModelContext.McpAppModelContext
+  | SharedResourceEffective.SharedResourceEffective
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
@@ -731,6 +771,7 @@ export const layer: Layer.Layer<
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const sharedResourceEffective = yield* SharedResourceEffective.SharedResourceEffective;
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
@@ -2367,23 +2408,57 @@ export const layer: Layer.Layer<
                     }),
                   }),
                 ))
-              : input.session
-                  .startTurn(turnInput)
-                  .pipe(
+              : Effect.gen(function* () {
+                  const resolveTurn = () =>
+                    input.session.driver !== "codex"
+                      ? Effect.succeed(turnInput)
+                      : Effect.succeed({
+                          ...turnInput,
+                          resolveSharedResources: () =>
+                            sharedResourceEffective.forProject(input.appThread.projectId).pipe(
+                              Effect.flatMap((available) =>
+                                Effect.try({
+                                  try: () =>
+                                    resolveSharedTurnResources(
+                                      input.originalUserText ?? "",
+                                      available,
+                                    ),
+                                  catch: () =>
+                                    new SharedResourceError({
+                                      reason: "invalid",
+                                      detail:
+                                        "Shared skill is invalid or no longer available for this project.",
+                                    }),
+                                }),
+                              ),
+                              Effect.mapError(
+                                () =>
+                                  new SharedResourceError({
+                                    reason: "unavailable",
+                                    detail:
+                                      "Shared resources could not be resolved for this project.",
+                                  }),
+                              ),
+                            ),
+                        });
+                  const resolved = yield* resolveTurn();
+                  yield* input.session.startTurn(resolved).pipe(
                     Effect.catch((error) =>
                       input.recoverLostNativeSession === undefined
                         ? Effect.fail(error)
-                        : input
-                            .recoverLostNativeSession(turnInput, error)
-                            .pipe(
-                              Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
-                              ),
+                        : resolveTurn().pipe(
+                            Effect.flatMap((fresh) =>
+                              input.recoverLostNativeSession!(fresh, error),
                             ),
+                            Effect.flatMap((recovered) =>
+                              recovered === undefined
+                                ? Effect.fail(error)
+                                : Ref.set(latestProviderThread, recovered),
+                            ),
+                          ),
                     ),
                   );
+                });
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.

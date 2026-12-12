@@ -19,6 +19,7 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
   | "/settings/projects"
+  | "/settings/shared-resources"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -104,6 +105,7 @@ export interface SettingsSearchAvailability {
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
+  "/settings/shared-resources": msg("Shared resources"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -132,8 +134,12 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
 export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   ...SETTINGS_SECTION_LABELS,
-  "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
-  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
+  "/settings/source-control": msg({
+    context: "settings navigation item",
+  })`Source control & issues`,
+  "/settings/access": msg({
+    context: "settings navigation item",
+  })`Sharing & access`,
 };
 
 type SettingsNavGroup = {
@@ -161,6 +167,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/shared-resources",
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
@@ -240,7 +247,9 @@ export function sourceControlHostSettingsSearchId(kind: string) {
 function sourceControlHostSearchItems(
   definitions: ReadonlyArray<SourceControlDefinition>,
 ): ReadonlyArray<
-  SettingsSearchItem & { readonly id: ReturnType<typeof sourceControlHostSettingsSearchId> }
+  SettingsSearchItem & {
+    readonly id: ReturnType<typeof sourceControlHostSettingsSearchId>;
+  }
 > {
   return definitions.flatMap((definition) => {
     if (!definition.settings) return [];
@@ -274,6 +283,13 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "shared-resources",
+    title: msg("Shared resources"),
+    to: "/settings/shared-resources",
+    scope: "environment",
+    searchTerms: [msg("assets skills instructions shared lists versions")],
+  },
   {
     id: "personal-network",
     title: msg("Personal network"),
@@ -1659,6 +1675,7 @@ export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
+  "/settings/shared-resources": "environment",
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
   "/settings/general": null,

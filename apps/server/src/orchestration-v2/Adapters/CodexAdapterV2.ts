@@ -960,6 +960,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly sharedResources?: ProviderAdapter.ProviderAdapterV2TurnInput["sharedResources"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1007,6 +1008,15 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         { kind: "untrusted" as const, value: entry.text },
       ]),
     );
+    const sharedContext = Object.fromEntries(
+      (input.sharedResources ?? []).map((entry, index) => [
+        `work_hub_shared_resource_${index}`,
+        {
+          kind: "untrusted" as const,
+          value: `Shared ${entry.kind}: ${entry.name} (${entry.assetId}, version ${entry.version})\n\n${entry.body}`,
+        },
+      ]),
+    );
     const t3Context =
       input.hasT3Mcp === true
         ? buildCodexAdditionalContext(
@@ -1031,9 +1041,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
-      Object.keys(appContext).length === 0
+      Object.keys(appContext).length === 0 &&
+      Object.keys(sharedContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...appContext, ...sharedContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -8541,6 +8552,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
+            const sharedResources =
+              turnInput.resolveSharedResources === undefined
+                ? turnInput.sharedResources
+                : yield* turnInput.resolveSharedResources();
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
@@ -8554,6 +8569,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
+              ...(sharedResources === undefined ? {} : { sharedResources }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
@@ -8565,7 +8581,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* Ref.update(additionalContextByThread, (current) => {
               const next = new Map(current);
               if (turnStartParams.additionalContext)
-                next.set(threadId, turnStartParams.additionalContext);
+                next.set(
+                  threadId,
+                  Object.fromEntries(
+                    Object.entries(turnStartParams.additionalContext).filter(
+                      ([key]) => !key.startsWith("work_hub_shared_resource_"),
+                    ),
+                  ),
+                );
               else next.delete(threadId);
               return next;
             });

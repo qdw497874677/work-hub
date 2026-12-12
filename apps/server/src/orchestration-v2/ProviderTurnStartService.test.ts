@@ -2435,6 +2435,27 @@ effectIt.effect("leaves delegated children to their own runs when the parent sta
   }),
 );
 
+effectIt.effect("passes only a person's original message to shared resource selection", () =>
+  Effect.gen(function* () {
+    for (const input of [
+      { text: "$shared:review:v1", expected: "$shared:review:v1" },
+      { text: "$shared:review:v1", createdBy: "agent" as const, expected: undefined },
+      {
+        text: "$shared:review:v1",
+        scheduledTaskId: ScheduledTaskId.make("task"),
+        expected: undefined,
+      },
+    ]) {
+      const harness = makeLocalCommandHarness({
+        ...input,
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      });
+      yield* harness.start;
+      expect(harness.startRootRun.mock.calls[0]?.[0].originalUserText).toBe(input.expected);
+    }
+  }),
+);
+
 effectIt.effect("does not start another turn when abandoned-turn cleanup fails", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({

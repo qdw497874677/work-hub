@@ -55,6 +55,7 @@ import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
+import { ProjectSharedResources } from "./SharedResourcesSettings";
 import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
@@ -322,7 +323,10 @@ function ProjectDetail({
     const title = input.value.trim();
     if (!title) {
       input.value = group.displayName;
-      toastManager.add({ type: "warning", title: gt`Project title cannot be empty` });
+      toastManager.add({
+        type: "warning",
+        title: gt`Project title cannot be empty`,
+      });
       return;
     }
     if (!projectGroupTitleNeedsUpdate(group.memberProjects, title, wasEdited)) return;
@@ -432,7 +436,11 @@ function ProjectDetail({
     if (isWholeGroup && !hasOtherMembers) {
       void navigate({
         to: "/settings/projects",
-        search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
+        search: ({ machine }) => ({
+          project: undefined,
+          machine,
+          checkout: undefined,
+        }),
         replace: true,
       });
     }
@@ -695,6 +703,7 @@ function ProjectDetail({
           ) : null}
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
+        <ProjectSharedResources members={group.memberProjects} />
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
@@ -745,7 +754,9 @@ function ProjectDetail({
         environmentId={filePickerProject.environmentId}
         onOpenChange={setFaviconPickerOpen}
         {...(pickProjectFavicon
-          ? { onPickExternal: () => pickProjectFavicon(filePickerProject.workspaceRoot) }
+          ? {
+              onPickExternal: () => pickProjectFavicon(filePickerProject.workspaceRoot),
+            }
           : {})}
         onSelect={(path) => void setProjectIcon({ faviconPath: path, projectIcon: null })}
         open={faviconPickerOpen && canEditGroup}

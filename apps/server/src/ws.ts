@@ -24,6 +24,9 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PersonalNetwork from "./personalNetwork/runtime.ts";
+import * as SharedResourceManagement from "./sharedResources/Management.ts";
+import * as SharedResourceEffective from "./sharedResources/Effective.ts";
+import * as SharedResourceRegistry from "./sharedResources/Registry.ts";
 import { isMemberRpcAllowed } from "./personalNetwork/memberRpc.ts";
 import { memberRouteSessionState } from "./personalNetwork/memberSession.ts";
 import { MEMBER_ROUTE_SUBJECT_PREFIX } from "./auth/memberRouteSubject.ts";
@@ -2025,6 +2028,11 @@ export const layerWsRpc = (
   Layer.effectContext(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
+      const sharedResources = yield* SharedResourceManagement.make(currentSession).pipe(
+        Effect.provide(
+          SharedResourceEffective.layer.pipe(Layer.provideMerge(SharedResourceRegistry.layer)),
+        ),
+      );
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const botThreadOwnership = yield* BotThreadOwnership.BotThreadOwnership;
@@ -3772,6 +3780,16 @@ export const layerWsRpc = (
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
           peerLinks.list.pipe(Effect.map((links) => ({ links }))),
+        [WS_METHODS.sharedResourcesCatalog]: () => sharedResources.catalog,
+        [WS_METHODS.sharedResourcesProject]: ({ projectId }) => sharedResources.project(projectId),
+        [WS_METHODS.sharedResourcesAvailable]: ({ projectId }) =>
+          sharedResources.available(projectId),
+        [WS_METHODS.sharedResourcesPreview]: ({ assetId, version }) =>
+          sharedResources.preview(assetId, version),
+        [WS_METHODS.sharedResourcesAdminister]: ({ command }) =>
+          sharedResources.administer(command),
+        [WS_METHODS.sharedResourcesEditProject]: ({ projectId, command }) =>
+          sharedResources.editProject(projectId, command),
         [WS_METHODS.personalNetworkStatus]: () => personalNetwork.getStatus,
         [WS_METHODS.personalNetworkRouteSession]: () =>
           serverAuth

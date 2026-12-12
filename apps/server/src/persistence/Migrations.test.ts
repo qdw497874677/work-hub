@@ -100,6 +100,7 @@ describe("runMigrations", () => {
           [141, "WorkflowRunResultPreviews"],
           [142, "DropCommandReceiptSequenceIndex"],
           [143, "StripStoredToolOutputImageBytes"],
+          [144, "SharedResources"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 140 ORDER BY migration_id`,

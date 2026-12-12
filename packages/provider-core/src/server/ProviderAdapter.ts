@@ -612,6 +612,19 @@ export interface ProviderAdapterV2TurnInput {
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
   }>;
+  /** Project-bound resources resolved for this turn, never filesystem paths. */
+  readonly sharedResources?: ReadonlyArray<{
+    readonly assetId: string;
+    readonly name: string;
+    readonly kind: "skill" | "instruction";
+    readonly version: number;
+    readonly body: string;
+  }>;
+  /** Revalidate at each native start, including provider-internal retries. */
+  readonly resolveSharedResources?: () => Effect.Effect<
+    NonNullable<ProviderAdapterV2TurnInput["sharedResources"]>,
+    Error
+  >;
   /** The highest stored turn ordinal of a provider thread in an app thread, or 0. */
   readonly readLatestProviderTurnOrdinal?: (input: {
     readonly threadId: ThreadId;

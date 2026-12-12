@@ -9,14 +9,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
-import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionId, EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import type { NetworkNodeOptions } from "./node.ts";
-import { generateEnrollmentIdentity } from "./enrollmentCrypto.ts";
+import { certificatePin, generateEnrollmentIdentity } from "./enrollmentCrypto.ts";
+import { serveResourcePacket } from "../sharedResources/peer.ts";
+import type { SharedResourceRegistry } from "../sharedResources/Registry.ts";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), prepare: vi.fn(), failWrite: false }));
 vi.mock("./node.ts", () => ({ startNetworkNode: mocked.start }));
@@ -117,6 +119,80 @@ const test = (
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("personal network management", () => {
+  it.effect("does not reuse a cached offline project after an online denial", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => generateEnrollmentIdentity("local"));
+      const gateway = yield* Effect.promise(() => generateEnrollmentIdentity("gateway"));
+      mocked.start.mockReset();
+      mocked.prepare.mockReset();
+      mocked.prepare.mockReturnValue({});
+      let observer: NetworkNodeOptions["onPeerState"];
+      let deny = false;
+      const projectId = ProjectId.make("project");
+      const snapshot = {
+        project: {
+          target: { environmentId: "local", projectId },
+          revision: 1,
+          listId: null,
+          listRevision: 0,
+          pins: [],
+          canEdit: true,
+        },
+        items: [],
+      };
+      const registry = {
+        peerResolve: () => (deny ? Effect.fail({ reason: "forbidden" }) : Effect.succeed(snapshot)),
+      } as unknown as SharedResourceRegistry["Service"];
+      // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Carrier callback requires a Promise outside the test fiber.
+      const run = Effect.runPromiseWith(yield* Effect.context<never>());
+      mocked.start.mockImplementation(async (options: NetworkNodeOptions) => {
+        observer = options.onPeerState;
+        return {
+          close: async () => {},
+          getDirectory: () => [],
+          callApplication: (_id: string, packet: string) =>
+            run(serveResourcePacket(registry, "local", packet)),
+        };
+      });
+      yield* test(
+        () =>
+          Effect.gen(function* () {
+            const service = yield* PersonalNetwork;
+            const peer = service.resourcePeer!;
+            observer?.("gateway", "connected");
+            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+            observer?.("gateway", "disconnected");
+            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
+            observer?.("gateway", "connected");
+            deny = true;
+            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
+            observer?.("gateway", "disconnected");
+            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
+          }),
+        {
+          identity,
+          config: {
+            version: 2,
+            id: "local",
+            cert: identity.cert,
+            role: "member",
+            enabled: true,
+            peers: [
+              {
+                id: "gateway",
+                role: "gateway",
+                cert: gateway.cert,
+                pin: certificatePin(gateway.cert),
+                dial: { host: "localhost", port: 2345 },
+              },
+            ],
+            pending: [],
+            completed: [],
+          },
+        },
+      );
+    }),
+  );
   it.effect(
     "retires every web grant operation and rejects legacy application packets without vault access",
     () =>

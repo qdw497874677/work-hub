@@ -49,11 +49,16 @@ import {
 } from "./enrollmentStore.ts";
 import { startNetworkNode, type NetworkNodeOptions } from "./node.ts";
 import { createJoinWorkflow } from "./joinWorkflow.ts";
+import * as SharedResourceRegistry from "../sharedResources/Registry.ts";
+import * as ResourcePeer from "../sharedResources/peer.ts";
+import * as MemberCache from "../sharedResources/MemberCache.ts";
+import { SharedResourceError } from "@t3tools/contracts";
 
 export class PersonalNetwork extends Context.Service<
   PersonalNetwork,
   {
     readonly getStatus: Effect.Effect<PersonalNetworkStatus>;
+    readonly resourcePeer?: ResourcePeer.ResourcePeer | undefined;
     readonly setEnabled: (enabled: boolean) => Effect.Effect<PersonalNetworkStatus>;
     readonly members: (session: AuthSessionId) => Stream.Stream<PersonalNetworkMembers>;
     readonly consent: (
@@ -176,6 +181,11 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment),
   );
   const auth = Option.getOrUndefined(yield* Effect.serviceOption(EnvironmentAuth));
+  const resourceRegistry = Option.getOrUndefined(
+    yield* Effect.serviceOption(SharedResourceRegistry.SharedResourceRegistry),
+  );
+  const resourceCache = yield* MemberCache.makeMemberCache;
+  const resourceLock = yield* Semaphore.make(1);
   const address = Option.getOrUndefined(
     yield* Effect.serviceOption(HttpServer.HttpServer),
   )?.address;
@@ -244,12 +254,23 @@ const make = Effect.gen(function* () {
         else connected.delete(id);
       },
       roster.version === 2
-        ? (_source, packet, signal) =>
+        ? (source, packet, signal) =>
             packet === descriptorRequest && serverEnvironment
               ? run(serverEnvironment.getDescriptor.pipe(Effect.map((d) => JSON.stringify(d))), {
                   signal,
                 })
-              : Promise.reject(new Error("Unsupported application request"))
+              : ResourcePeer.isResourcePacket(packet) &&
+                  resourceRegistry &&
+                  config?.version === 2 &&
+                  config.enabled &&
+                  config.role === "gateway" &&
+                  config.id === roster.id &&
+                  config.cert === roster.cert &&
+                  config.peers.some((peer) => peer.id === source && peer.role === "member")
+                ? run(ResourcePeer.serveResourcePacket(resourceRegistry, source, packet), {
+                    signal,
+                  })
+                : Promise.reject(new Error("Unsupported application request"))
         : undefined,
       changed,
       (key) =>
@@ -512,7 +533,154 @@ const make = Effect.gen(function* () {
       projects: [],
       nextCursor: null,
     } satisfies PersonalNetworkWebProjectsResult);
+  const resourceUnavailable = () =>
+    new SharedResourceError({ reason: "unavailable", detail: "Shared resources are unavailable." });
+  const authority = () => {
+    const active = config;
+    if (
+      !active ||
+      active.version !== 2 ||
+      !active.enabled ||
+      active.role !== "member" ||
+      active.peers.length !== 1 ||
+      active.peers[0]?.role !== "gateway" ||
+      !allowsRemoteClients(policy)
+    )
+      return null;
+    return { roster: active, gateway: active.peers[0], member: active.id };
+  };
+  const sameAuthority = (a: NonNullable<ReturnType<typeof authority>>) => {
+    const current = authority();
+    return (
+      current !== null &&
+      current.member === a.member &&
+      current.gateway.id === a.gateway.id &&
+      current.gateway.pin === a.gateway.pin &&
+      current.roster.cert === a.roster.cert
+    );
+  };
+  const send = <A>(
+    a: NonNullable<ReturnType<typeof authority>>,
+    request: Parameters<typeof ResourcePeer.resourceRequest<A>>[1],
+    schema: Parameters<typeof ResourcePeer.resourceRequest<A>>[2],
+  ) =>
+    ResourcePeer.resourceRequest(
+      (packet) => {
+        const active = node;
+        if (!active || !sameAuthority(a) || !connected.has(a.gateway.id))
+          return Promise.reject(resourceUnavailable());
+        return active.callApplication(a.gateway.id, packet).then((response) => {
+          if (active !== node || !sameAuthority(a)) throw resourceUnavailable();
+          return response;
+        });
+      },
+      request,
+      schema,
+    );
+  const readPeer = <A>(
+    request: Parameters<typeof ResourcePeer.resourceRequest<A>>[1],
+    schema: Parameters<typeof ResourcePeer.resourceRequest<A>>[2],
+    valid: (value: A, member: string) => boolean = () => true,
+  ) =>
+    resourceLock.withPermits(1)(
+      Effect.suspend(() => {
+        const a = authority();
+        if (!a) return Effect.fail(resourceUnavailable());
+        const online = node !== null && connected.has(a.gateway.id);
+        return send(a, request, schema).pipe(
+          Effect.filterOrFail((value) => valid(value, a.member), resourceUnavailable),
+          Effect.catch((error) =>
+            online
+              ? resourceCache
+                  .invalidateAuthority(stateDir, a.gateway.pin, a.member)
+                  .pipe(Effect.mapError(resourceUnavailable), Effect.andThen(Effect.fail(error)))
+              : Effect.fail(error),
+          ),
+        );
+      }),
+    );
+  const resourcePeer: ResourcePeer.ResourcePeer = {
+    catalog: () => readPeer({ op: "catalog" }, ResourcePeer.catalogSchema),
+    preview: (assetId, version) =>
+      readPeer({ op: "preview", assetId, version }, ResourcePeer.previewSchema),
+    project: (projectId) =>
+      readPeer(
+        { op: "project", projectId },
+        ResourcePeer.projectSchema,
+        (project, member) =>
+          project.target.environmentId === member && project.target.projectId === projectId,
+      ),
+    editProject: (projectId, command) =>
+      resourceLock.withPermits(1)(
+        Effect.gen(function* () {
+          const a = authority();
+          if (!a) return yield* resourceUnavailable();
+          yield* resourceCache
+            .invalidate(stateDir, a.gateway.pin, a.member, projectId)
+            .pipe(Effect.mapError(resourceUnavailable));
+          const ack = yield* send(
+            a,
+            { op: "edit", projectId, command },
+            ResourcePeer.editAckSchema,
+          );
+          const project = yield* send(a, { op: "project", projectId }, ResourcePeer.projectSchema);
+          if (
+            project.target.environmentId !== a.member ||
+            project.target.projectId !== projectId ||
+            project.revision !== ack.revision
+          )
+            return yield* resourceUnavailable();
+          return project;
+        }),
+      ),
+    effective: (projectId) =>
+      resourceLock.withPermits(1)(
+        Effect.gen(function* () {
+          const a = authority();
+          if (!a) return yield* resourceUnavailable();
+          if (!node || !connected.has(a.gateway.id)) {
+            const cached = yield* resourceCache.read(stateDir, a.gateway.pin, a.member, projectId);
+            if (!sameAuthority(a)) return yield* resourceUnavailable();
+            if (cached.status === "cached") return cached.value;
+            if (cached.status === "invalid") return yield* resourceUnavailable();
+            return {
+              project: {
+                target: { environmentId: a.member, projectId },
+                revision: 0,
+                listId: null,
+                listRevision: 0,
+                pins: [],
+                canEdit: false,
+              },
+              items: [],
+            };
+          }
+          yield* resourceCache
+            .invalidate(stateDir, a.gateway.pin, a.member, projectId)
+            .pipe(Effect.mapError(resourceUnavailable));
+          const value = yield* send(
+            a,
+            { op: "effective", projectId },
+            ResourcePeer.EffectiveSnapshot,
+          );
+          if (
+            value.project.target.environmentId !== a.member ||
+            value.project.target.projectId !== projectId ||
+            !sameAuthority(a)
+          )
+            return yield* resourceUnavailable();
+          yield* resourceCache
+            .save(stateDir, a.gateway.pin, a.member, projectId, value)
+            .pipe(Effect.mapError(resourceUnavailable));
+          if (!sameAuthority(a)) return yield* resourceUnavailable();
+          return value;
+        }),
+      ),
+  };
   return PersonalNetwork.of({
+    get resourcePeer() {
+      return authority() ? resourcePeer : undefined;
+    },
     getStatus: Effect.sync(snapshot),
     setEnabled: setEnabledGuarded,
     getIdentity,

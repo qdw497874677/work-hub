@@ -1657,6 +1657,97 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
     });
 
+  it.effect("sends resolved shared resources once in the native turn/start context", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scenario = "codex-shared-resources";
+        const requests = new Map<string, unknown>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: codexReplayPreamble({
+              nativeThreadId: `native-${scenario}`,
+              nativeTurnId: `turn-${scenario}`,
+              prompt: "work",
+            }).map((entry) =>
+              entry.type === "expect_outbound" &&
+              entry.label === "turn/start" &&
+              Predicate.isObject(entry.frame) &&
+              Predicate.isObject(entry.frame.params)
+                ? {
+                    ...entry,
+                    frame: {
+                      ...entry.frame,
+                      params: {
+                        ...entry.frame.params,
+                        additionalContext: {
+                          work_hub_shared_resource_0: {
+                            kind: "untrusted",
+                            value: "Shared instruction: Rules (rules, version 2)\n\nBe careful.",
+                          },
+                          work_hub_shared_resource_1: {
+                            kind: "untrusted",
+                            value: "Shared skill: Review (review, version 3)\n\nReview the change.",
+                          },
+                        },
+                      },
+                    },
+                  }
+                : entry,
+            ),
+          }),
+          undefined,
+          (method, params) => Effect.sync(() => requests.set(method, params)),
+        );
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`${scenario}-attempt`),
+            text: "work",
+          }),
+          sharedResources: [
+            {
+              assetId: "rules",
+              name: "Rules",
+              kind: "instruction",
+              version: 2,
+              body: "Be careful.",
+            },
+            {
+              assetId: "review",
+              name: "Review",
+              kind: "skill",
+              version: 3,
+              body: "Review the change.",
+            },
+          ],
+        });
+        const turnStart = requests.get("turn/start") as {
+          additionalContext?: Record<string, unknown>;
+        };
+        assert.deepEqual(turnStart.additionalContext?.["work_hub_shared_resource_0"], {
+          kind: "untrusted",
+          value: "Shared instruction: Rules (rules, version 2)\n\nBe careful.",
+        });
+        assert.deepEqual(turnStart.additionalContext?.["work_hub_shared_resource_1"], {
+          kind: "untrusted",
+          value: "Shared skill: Review (review, version 3)\n\nReview the change.",
+        });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },
     // A server Work Hub did not register, or a request Work Hub did not make: named as ever.

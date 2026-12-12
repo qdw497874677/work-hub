@@ -86,6 +86,22 @@ supported yet.
 exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
 can still use it.
 
+### Share text skills and instructions across projects
+
+In **Settings → Shared resources**, publish a version of a text skill or instruction. Publishing
+doesn't enable it anywhere. In **Project settings → Shared assets**, select the versions for that
+project, or choose a shared list. Two projects on different machines can follow the same list;
+having the same name or Git repository does not link them. To change just one of them, copy the
+list to that project first.
+
+In a normal **Codex** turn, bound instructions are included automatically. Choose a shared skill
+from the chat composer’s `/` menu to include its selected version in that turn. Publishing a newer
+version does not replace a pinned one. An offline member can use previously cached text; it won't
+learn of a revocation until it reconnects. Never put secrets in these text resources.
+
+Shared resources do not distribute MCP credentials or make an environment's MCP servers available
+on other machines. For MCP servers on the current environment, use **Settings → Tools**.
+
 ## Per project
 
 Ask an agent to add a server for one project only, or to switch one off there. In the file,

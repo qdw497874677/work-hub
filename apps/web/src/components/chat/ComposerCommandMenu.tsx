@@ -73,6 +73,14 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "shared-skill";
+      assetId: string;
+      version: number;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "pull-request";
       pullRequest: PullRequestContextMetadata;
       label: string;

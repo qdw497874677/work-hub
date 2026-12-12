@@ -1361,6 +1361,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
     selectedProvider,
+    sharedSkillProjectId: multipleModelSelections === null ? activeProjectId : null,
     selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
@@ -2330,6 +2331,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (applied) {
         setComposerHighlightedItemId(null);
       }
+      return;
+    }
+    if (item.type === "shared-skill") {
+      const marker = `$shared:${item.assetId}:v${item.version}`;
+      const prefix = `$shared:${item.assetId}:v`;
+      const alreadyPresent = snapshot.value
+        .split(/\r?\n/u)
+        .some((line) => line.startsWith(prefix) && /^\d+$/u.test(line.slice(prefix.length)));
+      const before = snapshot.value.slice(0, trigger.rangeStart);
+      const after = snapshot.value.slice(trigger.rangeEnd);
+      const replacement = alreadyPresent
+        ? ""
+        : `${before && !before.endsWith("\n") ? "\n" : ""}${marker}${after.startsWith("\n") ? "" : "\n"}`;
+      if (
+        applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, replacement, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        })
+      )
+        setComposerHighlightedItemId(null);
       return;
     }
     if (item.type === "skill") {
