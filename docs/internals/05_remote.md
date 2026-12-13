@@ -19,9 +19,13 @@ execution model.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 
-## Personal network
+## My cluster
 
-Personal network membership is independent of peer links and direct pairing. The gateway's roster establishes machine trust; the entry attests a particular live paired browser session, and the target creates and revokes its own restricted RPC session. Keep native conversation data on the target. Member discovery belongs in the connection registry under the original environment ID, not in a second sidebar or a persistent bearer profile. Removing membership must not delete an independently paired route. The entry mount is not an HTTP forwarding service: unsupported resource requests must not resolve against the entry machine's root.
+Cluster membership is independent of peer links and direct pairing. The gateway's roster establishes machine trust; the entry attests a particular live paired browser session, and the target creates and revokes its own restricted RPC session. Keep native conversation data on the target. Member discovery belongs in the connection registry under the original environment ID, not in a second sidebar or a persistent bearer profile. Removing membership must not delete an independently paired route or silently switch credentials. The entry mount is not an HTTP forwarding service: unsupported resource requests must not resolve against the entry machine's root.
+
+A restricted peer link cannot message an existing user-created thread. Do not relax `linkOrigin` or forward a browser credential to make this work. The target's [conversation adapter](../../apps/server/src/personalCluster/conversationMcp.ts) checks a separate opt-in and passes the authenticated sender and mode limits to native thread operations. Keep the grant outside the strictly decoded roster; a legacy pairing is not consent. Keep the original wire names, signing domains and storage paths on upgrade.
+
+After merging upstream MCP or routing changes, check that ordinary peer-link fences still hold, the [three-device test](../../apps/server/src/personalCluster/conversations.integration.test.ts) still refuses revoked access and deduplicates a lost receipt, and the [connection registry](../../packages/client-runtime/src/connection/registry.test.ts) never turns a cluster outage into a change of authority.
 
 ## Peer links
 

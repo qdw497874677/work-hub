@@ -44,9 +44,9 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
-  it("finds the personal network detail page", () => {
-    expect(searchSettings("personal network")).toContainEqual(
-      expect.objectContaining({ id: "personal-network", to: "/settings/labs/personal-network" }),
+  it("finds My cluster in environment settings", () => {
+    expect(searchSettings("my cluster")).toContainEqual(
+      expect.objectContaining({ id: "personal-network", to: "/settings/connections" }),
     );
   });
   it("finds bot conversations and sidebar thread groups as separate settings", () => {

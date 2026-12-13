@@ -125,7 +125,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
-  "/settings/labs/personal-network": msg("Personal network"),
+  "/settings/labs/personal-network": msg("My cluster"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg("Archive"),
@@ -292,8 +292,9 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "personal-network",
-    title: msg("Personal network"),
-    to: "/settings/labs/personal-network",
+    targetId: "personal-cluster",
+    title: msg("My cluster"),
+    to: "/settings/connections",
     searchTerms: [msg("machines members enrollment invite")],
   },
   {

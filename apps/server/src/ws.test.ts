@@ -155,7 +155,7 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
-import * as PersonalNetwork from "./personalNetwork/runtime.ts";
+import * as PersonalCluster from "./personalCluster/runtime.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -1647,7 +1647,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
-  Layer.mock(PersonalNetwork.PersonalNetwork)({
+  Layer.mock(PersonalCluster.PersonalCluster)({
     browserHttpAllowed: () => false,
     isRouteSession: () => false,
   }),
@@ -4932,19 +4932,19 @@ it.effect("routes personal network RPCs through the production handler and autho
           tag,
         ): tag is Exclude<
           keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-          | typeof WS_METHODS.personalNetworkStatus
-          | typeof WS_METHODS.personalNetworkSetEnabled
-          | typeof WS_METHODS.personalNetworkIdentity
-          | typeof WS_METHODS.personalNetworkEnroll
-          | typeof WS_METHODS.personalNetworkWebAccess
-          | typeof WS_METHODS.personalNetworkWebProjects
+          | typeof WS_METHODS.personalClusterStatus
+          | typeof WS_METHODS.personalClusterSetEnabled
+          | typeof WS_METHODS.personalClusterIdentity
+          | typeof WS_METHODS.personalClusterEnroll
+          | typeof WS_METHODS.personalClusterWebAccess
+          | typeof WS_METHODS.personalClusterWebProjects
         > =>
-          tag !== WS_METHODS.personalNetworkStatus &&
-          tag !== WS_METHODS.personalNetworkSetEnabled &&
-          tag !== WS_METHODS.personalNetworkIdentity &&
-          tag !== WS_METHODS.personalNetworkEnroll &&
-          tag !== WS_METHODS.personalNetworkWebAccess &&
-          tag !== WS_METHODS.personalNetworkWebProjects,
+          tag !== WS_METHODS.personalClusterStatus &&
+          tag !== WS_METHODS.personalClusterSetEnabled &&
+          tag !== WS_METHODS.personalClusterIdentity &&
+          tag !== WS_METHODS.personalClusterEnroll &&
+          tag !== WS_METHODS.personalClusterWebAccess &&
+          tag !== WS_METHODS.personalClusterWebProjects,
       ),
     );
     const status = {
@@ -4970,7 +4970,7 @@ it.effect("routes personal network RPCs through the production handler and autho
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-      Layer.mock(PersonalNetwork.PersonalNetwork)({
+      Layer.mock(PersonalCluster.PersonalCluster)({
         browserHttpAllowed: () => false,
         isRouteSession: () => false,
         getStatus: Effect.succeed(status),
@@ -5012,32 +5012,32 @@ it.effect("routes personal network RPCs through the production handler and autho
       );
     const browser = yield* ServerBrowser.ServerBrowser;
     const reader = yield* makeClient([AuthAccessReadScope, AuthAccessWriteScope]);
-    assert.deepEqual(yield* reader[WS_METHODS.personalNetworkStatus]({}), status);
-    assert.equal(yield* reader[WS_METHODS.personalNetworkIdentity]({}), null);
+    assert.deepEqual(yield* reader[WS_METHODS.personalClusterStatus]({}), status);
+    assert.equal(yield* reader[WS_METHODS.personalClusterIdentity]({}), null);
     assert.equal(
-      (yield* reader[WS_METHODS.personalNetworkEnroll]({ type: "remove", peerId: "peer" }).pipe(
+      (yield* reader[WS_METHODS.personalClusterEnroll]({ type: "remove", peerId: "peer" }).pipe(
         Effect.flip,
       ))._tag,
       "EnvironmentAuthorizationError",
     );
     assert.equal(
-      (yield* reader[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip))
+      (yield* reader[WS_METHODS.personalClusterSetEnabled]({ enabled: true }).pipe(Effect.flip))
         ._tag,
       "EnvironmentAuthorizationError",
     );
     assert.deepEqual(calls, []);
     const owner = yield* makeClient(AuthStandardClientScopes);
     assert.equal(
-      (yield* owner[WS_METHODS.personalNetworkEnroll]({ type: "init", role: "member" })).ok,
+      (yield* owner[WS_METHODS.personalClusterEnroll]({ type: "init", role: "member" })).ok,
       true,
     );
     assert.equal(
-      (yield* owner[WS_METHODS.personalNetworkSetEnabled]({ enabled: true })).enabled,
+      (yield* owner[WS_METHODS.personalClusterSetEnabled]({ enabled: true })).enabled,
       true,
     );
     assert.deepEqual(calls, [true]);
-    yield* owner[WS_METHODS.personalNetworkWebAccess]({ type: "list" });
-    yield* owner[WS_METHODS.personalNetworkWebProjects]({
+    yield* owner[WS_METHODS.personalClusterWebAccess]({ type: "list" });
+    yield* owner[WS_METHODS.personalClusterWebProjects]({
       grantId: "g",
       operation: { type: "list", cursor: 0 },
     });

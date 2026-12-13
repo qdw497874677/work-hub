@@ -19,10 +19,10 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import {
-  PersonalNetworkSetEnabledInput,
-  PersonalNetworkWebProjectsInput,
-  personalNetworkOperationScopes,
-} from "./personalNetwork.ts";
+  PersonalClusterSetEnabledInput,
+  PersonalClusterWebProjectsInput,
+  personalClusterOperationScopes,
+} from "./personalCluster.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -130,13 +130,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A guest link hands thread access to someone outside, like a pairing link.
   [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,
-  [WS_METHODS.personalNetworkSetEnabled]: AuthAccessWriteScope,
-  [WS_METHODS.personalNetworkEnroll]: AuthAccessWriteScope,
-  [WS_METHODS.personalNetworkJoin]: AuthAccessWriteScope,
-  [WS_METHODS.personalNetworkConsent]: AuthAccessWriteScope,
-  [WS_METHODS.personalNetworkMembers]: AuthAccessReadScope,
-  [WS_METHODS.personalNetworkWebAccess]: AuthAccessWriteScope,
-  [WS_METHODS.personalNetworkWebProjects]: AuthOrchestrationReadScope,
+  [WS_METHODS.personalClusterSetEnabled]: AuthAccessWriteScope,
+  [WS_METHODS.personalClusterEnroll]: AuthAccessWriteScope,
+  [WS_METHODS.personalClusterJoin]: AuthAccessWriteScope,
+  [WS_METHODS.personalClusterConsent]: AuthAccessWriteScope,
+  [WS_METHODS.personalClusterMembers]: AuthAccessReadScope,
+  [WS_METHODS.personalClusterWebAccess]: AuthAccessWriteScope,
+  [WS_METHODS.personalClusterWebProjects]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
   // A link lets every agent here reach the other environment: Settings' bar.
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
@@ -154,25 +154,25 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
-const decodePersonalNetworkSetEnabled = Schema.decodeUnknownSync(PersonalNetworkSetEnabledInput);
-const decodePersonalNetworkWebProjects = Schema.decodeUnknownSync(PersonalNetworkWebProjectsInput);
+const decodePersonalClusterSetEnabled = Schema.decodeUnknownSync(PersonalClusterSetEnabledInput);
+const decodePersonalClusterWebProjects = Schema.decodeUnknownSync(PersonalClusterWebProjectsInput);
 
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
   if (
-    method === WS_METHODS.personalNetworkJoin ||
-    method === WS_METHODS.personalNetworkEnroll ||
-    method === WS_METHODS.personalNetworkWebAccess
+    method === WS_METHODS.personalClusterJoin ||
+    method === WS_METHODS.personalClusterEnroll ||
+    method === WS_METHODS.personalClusterWebAccess
   )
     return AuthStandardClientScopes;
-  if (method === WS_METHODS.personalNetworkWebProjects && input !== undefined) {
-    return personalNetworkOperationScopes(decodePersonalNetworkWebProjects(input).operation);
+  if (method === WS_METHODS.personalClusterWebProjects && input !== undefined) {
+    return personalClusterOperationScopes(decodePersonalClusterWebProjects(input).operation);
   }
   // Enabling can establish connections with the network's full standard privileges.
-  if (method === WS_METHODS.personalNetworkSetEnabled && input !== undefined) {
-    const { enabled } = decodePersonalNetworkSetEnabled(input);
+  if (method === WS_METHODS.personalClusterSetEnabled && input !== undefined) {
+    const { enabled } = decodePersonalClusterSetEnabled(input);
     return enabled
       ? [
           AuthAccessWriteScope,

@@ -24,7 +24,7 @@ import { tunnelsEnvironmentLoopback } from "./browserTargetResolver";
 const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target;
-    if (target?._tag === "PersonalNetworkConnectionTarget") return false;
+    if (target?._tag === "PersonalClusterConnectionTarget") return false;
     if (!tunnelsEnvironmentLoopback(target)) return true;
     const config = get(environmentServerConfigsAtom).get(environmentId);
     return config !== undefined && allowsPreviewTunnel(config);

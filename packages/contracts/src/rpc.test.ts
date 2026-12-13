@@ -5,21 +5,21 @@ import * as Schema from "effect/Schema";
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import {
-  PersonalNetworkSetEnabledInput,
-  PersonalNetworkEnrollmentAction,
-  PersonalNetworkWebAccessInput,
-  PersonalNetworkWebProjectsInput,
-  PersonalNetworkWebProjectsResult,
-} from "./personalNetwork.ts";
+  PersonalClusterSetEnabledInput,
+  PersonalClusterEnrollmentAction,
+  PersonalClusterWebAccessInput,
+  PersonalClusterWebProjectsInput,
+  PersonalClusterWebProjectsResult,
+} from "./personalCluster.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
-const decodePersonalNetworkSetEnabled = Schema.decodeUnknownExit(PersonalNetworkSetEnabledInput);
+const decodePersonalClusterSetEnabled = Schema.decodeUnknownExit(PersonalClusterSetEnabledInput);
 
 describe("WebSocket RPC contracts", () => {
   it("bounds personal network web inputs and projections", () => {
-    const access = Schema.decodeUnknownExit(PersonalNetworkWebAccessInput);
-    const projects = Schema.decodeUnknownExit(PersonalNetworkWebProjectsInput);
-    const result = Schema.decodeUnknownExit(PersonalNetworkWebProjectsResult);
+    const access = Schema.decodeUnknownExit(PersonalClusterWebAccessInput);
+    const projects = Schema.decodeUnknownExit(PersonalClusterWebProjectsInput);
+    const result = Schema.decodeUnknownExit(PersonalClusterWebProjectsResult);
     expect(Exit.isFailure(access({ type: "approve", request: "x" }))).toBe(true);
     expect(Exit.isFailure(access({ type: "approve", request: "x", expectedEntryId: "" }))).toBe(
       true,
@@ -85,11 +85,11 @@ describe("WebSocket RPC contracts", () => {
         }),
       ),
     ).toBe(true);
-    expect(WsRpcGroup.requests.has(WS_METHODS.personalNetworkWebAccess)).toBe(true);
-    expect(WsRpcGroup.requests.has(WS_METHODS.personalNetworkWebProjects)).toBe(true);
+    expect(WsRpcGroup.requests.has(WS_METHODS.personalClusterWebAccess)).toBe(true);
+    expect(WsRpcGroup.requests.has(WS_METHODS.personalClusterWebProjects)).toBe(true);
   });
   it("serializes personal network status without extra private fields", () => {
-    const rpc = WsRpcGroup.requests.get(WS_METHODS.personalNetworkStatus);
+    const rpc = WsRpcGroup.requests.get(WS_METHODS.personalClusterStatus);
     if (rpc === undefined) throw new Error("personalNetwork.status is not registered");
     const encode = Schema.encodeSync(Schema.toCodecJson(rpc.successSchema));
     const wire = JSON.parse(
@@ -118,10 +118,10 @@ describe("WebSocket RPC contracts", () => {
       peerIds: ["peer"],
       problem: null,
     });
-    expect(Exit.isFailure(decodePersonalNetworkSetEnabled({ enabled: "true" }))).toBe(true);
+    expect(Exit.isFailure(decodePersonalClusterSetEnabled({ enabled: "true" }))).toBe(true);
   });
   it("bounds enrollment inputs and serializes only public identity fields", () => {
-    const decode = Schema.decodeUnknownExit(PersonalNetworkEnrollmentAction);
+    const decode = Schema.decodeUnknownExit(PersonalClusterEnrollmentAction);
     expect(Exit.isSuccess(decode({ type: "finish", bundle: "a".repeat(24 * 1024) }))).toBe(true);
     expect(Exit.isFailure(decode({ type: "finish", bundle: "é".repeat(12 * 1024 + 1) }))).toBe(
       true,
@@ -136,7 +136,7 @@ describe("WebSocket RPC contracts", () => {
         }),
       ),
     ).toBe(true);
-    const rpc = WsRpcGroup.requests.get(WS_METHODS.personalNetworkEnroll);
+    const rpc = WsRpcGroup.requests.get(WS_METHODS.personalClusterEnroll);
     if (rpc === undefined) throw new Error("personalNetwork.enroll is not registered");
     const encode = Schema.encodeSync(Schema.toCodecJson(rpc.successSchema));
     expect(

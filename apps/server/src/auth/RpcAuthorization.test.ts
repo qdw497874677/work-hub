@@ -29,7 +29,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   clientRpcRequiredScopes,
-  personalNetworkOperationScopes,
+  personalClusterOperationScopes,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -52,15 +52,15 @@ it.effect("restricts personal network activation to full standard clients", () =
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          | typeof WS_METHODS.personalNetworkStatus
-          | typeof WS_METHODS.personalNetworkSetEnabled
-          | typeof WS_METHODS.personalNetworkIdentity
-          | typeof WS_METHODS.personalNetworkEnroll
+          | typeof WS_METHODS.personalClusterStatus
+          | typeof WS_METHODS.personalClusterSetEnabled
+          | typeof WS_METHODS.personalClusterIdentity
+          | typeof WS_METHODS.personalClusterEnroll
         > =>
-          tag !== WS_METHODS.personalNetworkStatus &&
-          tag !== WS_METHODS.personalNetworkSetEnabled &&
-          tag !== WS_METHODS.personalNetworkIdentity &&
-          tag !== WS_METHODS.personalNetworkEnroll,
+          tag !== WS_METHODS.personalClusterStatus &&
+          tag !== WS_METHODS.personalClusterSetEnabled &&
+          tag !== WS_METHODS.personalClusterIdentity &&
+          tag !== WS_METHODS.personalClusterEnroll,
       ),
     );
     const status = {
@@ -75,15 +75,15 @@ it.effect("restricts personal network activation to full standard clients", () =
     };
     let mutations = 0;
     const handlers = Layer.mergeAll(
-      group.toLayerHandler(WS_METHODS.personalNetworkStatus, () => Effect.succeed(status)),
-      group.toLayerHandler(WS_METHODS.personalNetworkSetEnabled, ({ enabled }) =>
+      group.toLayerHandler(WS_METHODS.personalClusterStatus, () => Effect.succeed(status)),
+      group.toLayerHandler(WS_METHODS.personalClusterSetEnabled, ({ enabled }) =>
         Effect.sync(() => {
           mutations++;
           return { ...status, enabled };
         }),
       ),
-      group.toLayerHandler(WS_METHODS.personalNetworkIdentity, () => Effect.succeed(null)),
-      group.toLayerHandler(WS_METHODS.personalNetworkEnroll, () =>
+      group.toLayerHandler(WS_METHODS.personalClusterIdentity, () => Effect.succeed(null)),
+      group.toLayerHandler(WS_METHODS.personalClusterEnroll, () =>
         Effect.sync(() => {
           mutations++;
           return { ok: true, message: null, identity: null, bundle: null };
@@ -95,31 +95,31 @@ it.effect("restricts personal network activation to full standard clients", () =
         Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
       );
     const guest = yield* clientWith([]);
-    expect(yield* guest[WS_METHODS.personalNetworkStatus]({}).pipe(Effect.flip)).toMatchObject({
+    expect(yield* guest[WS_METHODS.personalClusterStatus]({}).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthAccessReadScope,
     });
     expect(
-      yield* guest[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip),
+      yield* guest[WS_METHODS.personalClusterSetEnabled]({ enabled: true }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
     const reader = yield* clientWith([AuthAccessReadScope]);
-    expect(yield* reader[WS_METHODS.personalNetworkStatus]({})).toEqual(status);
-    expect(yield* reader[WS_METHODS.personalNetworkIdentity]({})).toBeNull();
-    expect(yield* guest[WS_METHODS.personalNetworkIdentity]({}).pipe(Effect.flip)).toMatchObject({
+    expect(yield* reader[WS_METHODS.personalClusterStatus]({})).toEqual(status);
+    expect(yield* reader[WS_METHODS.personalClusterIdentity]({})).toBeNull();
+    expect(yield* guest[WS_METHODS.personalClusterIdentity]({}).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthAccessReadScope,
     });
     expect(
-      yield* reader[WS_METHODS.personalNetworkSetEnabled]({ enabled: false }).pipe(Effect.flip),
+      yield* reader[WS_METHODS.personalClusterSetEnabled]({ enabled: false }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
     const manager = yield* clientWith([AuthAccessReadScope, AuthAccessWriteScope]);
     expect(
-      yield* manager[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip),
+      yield* manager[WS_METHODS.personalClusterSetEnabled]({ enabled: true }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
     expect(mutations).toBe(0);
-    expect((yield* manager[WS_METHODS.personalNetworkSetEnabled]({ enabled: false })).enabled).toBe(
+    expect((yield* manager[WS_METHODS.personalClusterSetEnabled]({ enabled: false })).enabled).toBe(
       false,
     );
     const full = yield* clientWith(AuthStandardClientScopes);
-    expect((yield* full[WS_METHODS.personalNetworkSetEnabled]({ enabled: true })).enabled).toBe(
+    expect((yield* full[WS_METHODS.personalClusterSetEnabled]({ enabled: true })).enabled).toBe(
       true,
     );
     expect(mutations).toBe(2);
@@ -128,17 +128,17 @@ it.effect("restricts personal network activation to full standard clients", () =
         AuthStandardClientScopes.filter((scope) => scope !== missing),
       );
       expect(
-        yield* narrowed[WS_METHODS.personalNetworkSetEnabled]({ enabled: true }).pipe(Effect.flip),
+        yield* narrowed[WS_METHODS.personalClusterSetEnabled]({ enabled: true }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: missing });
       expect(
-        yield* narrowed[WS_METHODS.personalNetworkEnroll]({ type: "remove", peerId: "peer" }).pipe(
+        yield* narrowed[WS_METHODS.personalClusterEnroll]({ type: "remove", peerId: "peer" }).pipe(
           Effect.flip,
         ),
       ).toMatchObject({ requiredPermission: missing });
     }
     expect(mutations).toBe(2);
     expect(
-      (yield* full[WS_METHODS.personalNetworkEnroll]({ type: "init", role: "member" })).ok,
+      (yield* full[WS_METHODS.personalClusterEnroll]({ type: "init", role: "member" })).ok,
     ).toBe(true);
     expect(mutations).toBe(3);
   }).pipe(Effect.scoped),
@@ -147,8 +147,8 @@ it.effect("restricts personal network activation to full standard clients", () =
 it.effect("authorizes web grant management and project operations before handling", () =>
   Effect.gen(function* () {
     const tags = [
-      WS_METHODS.personalNetworkWebAccess,
-      WS_METHODS.personalNetworkWebProjects,
+      WS_METHODS.personalClusterWebAccess,
+      WS_METHODS.personalClusterWebProjects,
     ] as const;
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
@@ -158,13 +158,13 @@ it.effect("authorizes web grant management and project operations before handlin
     );
     let handled = 0;
     const handlers = Layer.mergeAll(
-      group.toLayerHandler(WS_METHODS.personalNetworkWebAccess, () =>
+      group.toLayerHandler(WS_METHODS.personalClusterWebAccess, () =>
         Effect.sync(() => {
           handled++;
           return { ok: true, error: null, bundle: null, grants: [] };
         }),
       ),
-      group.toLayerHandler(WS_METHODS.personalNetworkWebProjects, () =>
+      group.toLayerHandler(WS_METHODS.personalClusterWebProjects, () =>
         Effect.sync(() => {
           handled++;
           return { ok: true, error: null, projects: [], nextCursor: null };
@@ -184,52 +184,52 @@ it.effect("authorizes web grant management and project operations before handlin
         AuthStandardClientScopes.filter((scope) => scope !== missing),
       );
       expect(
-        yield* narrowed[WS_METHODS.personalNetworkWebAccess]({ type: "list" }).pipe(Effect.flip),
+        yield* narrowed[WS_METHODS.personalClusterWebAccess]({ type: "list" }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: missing });
     }
     const read = yield* clientWith([AuthOrchestrationReadScope]);
-    yield* read[WS_METHODS.personalNetworkWebProjects]({
+    yield* read[WS_METHODS.personalClusterWebProjects]({
       grantId: "g",
       operation: { type: "list", cursor: 0 },
     });
-    yield* read[WS_METHODS.personalNetworkWebProjects]({
+    yield* read[WS_METHODS.personalClusterWebProjects]({
       grantId: "g",
       operation: { type: "read", projectId: "p" },
     });
     expect(
-      yield* read[WS_METHODS.personalNetworkWebProjects](rename).pipe(Effect.flip),
+      yield* read[WS_METHODS.personalClusterWebProjects](rename).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
     const operate = yield* clientWith([AuthOrchestrationOperateScope]);
     expect(
-      yield* operate[WS_METHODS.personalNetworkWebProjects](rename).pipe(Effect.flip),
+      yield* operate[WS_METHODS.personalClusterWebProjects](rename).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
     const both = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
-    yield* both[WS_METHODS.personalNetworkWebProjects](rename);
+    yield* both[WS_METHODS.personalClusterWebProjects](rename);
     for (const [operation, required] of [
       [{ type: "files.read", projectId: "p", relativePath: "a" }, AuthFilesystemReadScope],
       [{ type: "terminals.list", projectId: "p" }, AuthTerminalReadScope],
     ] as const) {
       expect(
-        yield* read[WS_METHODS.personalNetworkWebProjects]({ grantId: "g", operation }).pipe(
+        yield* read[WS_METHODS.personalClusterWebProjects]({ grantId: "g", operation }).pipe(
           Effect.flip,
         ),
       ).toMatchObject({ requiredPermission: required });
       const scoped = yield* clientWith([AuthOrchestrationReadScope, required]);
-      yield* scoped[WS_METHODS.personalNetworkWebProjects]({ grantId: "g", operation });
+      yield* scoped[WS_METHODS.personalClusterWebProjects]({ grantId: "g", operation });
     }
-    yield* read[WS_METHODS.personalNetworkWebProjects]({
+    yield* read[WS_METHODS.personalClusterWebProjects]({
       grantId: "g",
       operation: { type: "sessions.list", projectId: "p" },
     });
     const full = yield* clientWith(AuthStandardClientScopes);
-    yield* full[WS_METHODS.personalNetworkWebAccess]({ type: "list" });
+    yield* full[WS_METHODS.personalClusterWebAccess]({ type: "list" });
     expect(handled).toBe(7);
   }).pipe(Effect.scoped),
 );
 
 describe("RPC authorization scopes", () => {
   it("requires full clients to manage web grants and read plus operate to rename", () => {
-    expect(clientRpcRequiredScopes(WS_METHODS.personalNetworkWebAccess, { type: "list" })).toEqual(
+    expect(clientRpcRequiredScopes(WS_METHODS.personalClusterWebAccess, { type: "list" })).toEqual(
       AuthStandardClientScopes,
     );
     for (const operation of [
@@ -237,11 +237,11 @@ describe("RPC authorization scopes", () => {
       { type: "read", projectId: "p" },
     ]) {
       expect(
-        clientRpcRequiredScopes(WS_METHODS.personalNetworkWebProjects, { grantId: "g", operation }),
+        clientRpcRequiredScopes(WS_METHODS.personalClusterWebProjects, { grantId: "g", operation }),
       ).toEqual([AuthOrchestrationReadScope]);
     }
     expect(
-      clientRpcRequiredScopes(WS_METHODS.personalNetworkWebProjects, {
+      clientRpcRequiredScopes(WS_METHODS.personalClusterWebProjects, {
         grantId: "g",
         operation: { type: "rename", projectId: "p", title: "P", commandId: "c" },
       }),
@@ -257,9 +257,9 @@ describe("RPC authorization scopes", () => {
         [AuthOrchestrationReadScope, AuthTerminalReadScope],
       ],
     ] as const) {
-      expect(personalNetworkOperationScopes(operation)).toEqual(scopes);
+      expect(personalClusterOperationScopes(operation)).toEqual(scopes);
       expect(
-        clientRpcRequiredScopes(WS_METHODS.personalNetworkWebProjects, { grantId: "g", operation }),
+        clientRpcRequiredScopes(WS_METHODS.personalClusterWebProjects, { grantId: "g", operation }),
       ).toEqual(scopes);
       expect(scopes).not.toContain(AuthTerminalOperateScope);
     }

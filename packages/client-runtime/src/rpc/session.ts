@@ -396,8 +396,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
-    const personalNetwork = connection.target._tag === "PersonalNetworkConnectionTarget";
-    let effectiveAckWindow = personalNetwork
+    const personalCluster = connection.target._tag === "PersonalClusterConnectionTarget";
+    let effectiveAckWindow = personalCluster
       ? 1
       : resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
     const byteWindowedRequests = new Set<string>();
@@ -424,7 +424,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     };
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
-    if (personalNetwork) {
+    if (personalCluster) {
       socketUrl.searchParams.delete(SOCKET_ACK_WINDOW_QUERY_PARAM);
     } else {
       socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
@@ -693,7 +693,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           const isInitialConfig =
             event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
           if (isInitialConfig) {
-            effectiveAckWindow = personalNetwork
+            effectiveAckWindow = personalCluster
               ? 1
               : resolveAckWindow(event.config.environment.capabilities.wsAckWindow);
             options.onInitialConfig?.();

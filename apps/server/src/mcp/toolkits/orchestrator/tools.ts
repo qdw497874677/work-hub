@@ -367,7 +367,7 @@ const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksAndClusterOff);
 
 const EnvironmentLinkTool = Tool.make("t3_environment_link", {
   description:

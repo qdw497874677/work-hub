@@ -591,6 +591,79 @@ function awaitConnectionState(
 }
 
 describe("EnvironmentRegistry", () => {
+  it.effect("requires an explicit choice between a saved direct route and a cluster route", () =>
+    Effect.gen(function* () {
+      const id = BEARER_TARGET.environmentId;
+      const harness = yield* makeHarness(
+        [BEARER_TARGET],
+        [BEARER_PROFILE],
+        [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: id, connected: true },
+        ]);
+        expect((yield* SubscriptionRef.get(registry.clusterRouteChoices)).get(id)).toBe("direct");
+        yield* registry.selectClusterRoute(id, "cluster");
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target._tag).toBe(
+          "PersonalClusterConnectionTarget",
+        );
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: id, connected: false },
+        ]);
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target).toMatchObject({
+          _tag: "PersonalClusterConnectionTarget",
+          connected: false,
+        });
+        yield* registry.retryNow(id);
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target._tag).toBe(
+          "PersonalClusterConnectionTarget",
+        );
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: id, connected: true },
+        ]);
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target).toMatchObject({
+          _tag: "PersonalClusterConnectionTarget",
+          connected: true,
+        });
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, []);
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target).toMatchObject({
+          _tag: "PersonalClusterConnectionTarget",
+          connected: false,
+        });
+        expect((yield* SubscriptionRef.get(registry.clusterRouteChoices)).get(id)).toBe("cluster");
+        expect(yield* Ref.get(harness.storedTargets)).toEqual([BEARER_TARGET]);
+        yield* registry.selectClusterRoute(id, "direct");
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target).toEqual(
+          BEARER_TARGET,
+        );
+        expect((yield* SubscriptionRef.get(registry.clusterRouteChoices)).has(id)).toBe(false);
+        expect((yield* Ref.get(harness.storedCredentials)).get(BEARER_TARGET.connectionId)).toEqual(
+          BEARER_CREDENTIAL,
+        );
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+  it.effect("sign-out removes a shadowed relay without switching the selected cluster route", () =>
+    Effect.gen(function* () {
+      const id = RELAY_TARGET.environmentId;
+      const harness = yield* makeHarness([RELAY_TARGET]);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: id, connected: true },
+        ]);
+        yield* registry.selectClusterRoute(id, "cluster");
+        yield* registry.removeRelayEnvironments();
+        expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target._tag).toBe(
+          "PersonalClusterConnectionTarget",
+        );
+        expect((yield* SubscriptionRef.get(registry.clusterRouteChoices)).has(id)).toBe(false);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
   it.effect(
     "permits a direct known-address pairing after a PN-only entry without persisting the PN route",
     () =>
@@ -598,7 +671,7 @@ describe("EnvironmentRegistry", () => {
         const harness = yield* makeHarness([]);
         yield* Effect.gen(function* () {
           const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
             { environmentId: BEARER_TARGET.environmentId, connected: false },
           ]);
           const placeholder = (yield* SubscriptionRef.get(registry.entries)).get(
@@ -621,6 +694,15 @@ describe("EnvironmentRegistry", () => {
             }),
             { knownAddressOnly: true },
           );
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target
+              ._tag,
+          ).toBe("PersonalClusterConnectionTarget");
+          expect(
+            (yield* SubscriptionRef.get(registry.clusterRouteChoices)).get(
+              BEARER_TARGET.environmentId,
+            ),
+          ).toBe("cluster");
           expect(yield* Ref.get(harness.storedTargets)).toEqual([BEARER_TARGET]);
           expect((yield* Ref.get(harness.storedProfiles)).get(BEARER_TARGET.connectionId)).toEqual(
             BEARER_PROFILE,
@@ -628,10 +710,11 @@ describe("EnvironmentRegistry", () => {
           expect(
             (yield* Ref.get(harness.storedCredentials)).get(BEARER_TARGET.connectionId),
           ).toEqual(BEARER_CREDENTIAL);
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
             { environmentId: BEARER_TARGET.environmentId, connected: true },
           ]);
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, []);
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, []);
+          yield* registry.selectClusterRoute(BEARER_TARGET.environmentId, "direct");
           expect(
             (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target,
           ).toEqual(BEARER_TARGET);
@@ -675,11 +758,11 @@ describe("EnvironmentRegistry", () => {
         yield* Effect.gen(function* () {
           const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
           const members = [{ environmentId: BEARER_TARGET.environmentId, connected: true }];
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, members);
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, members);
           expect(
             (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target
               ._tag,
-          ).toBe("PersonalNetworkConnectionTarget");
+          ).toBe("PersonalClusterConnectionTarget");
           expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
           yield* registry.followServerLabel(BEARER_TARGET.environmentId, "Member");
           yield* registry.setPinned(BEARER_TARGET.environmentId, true);
@@ -687,14 +770,14 @@ describe("EnvironmentRegistry", () => {
             (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId),
           ).toMatchObject({ target: { label: "Member" }, pinned: true });
           expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
             { ...members[0]!, connected: false },
           ]);
           expect(
             (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target,
-          ).toMatchObject({ _tag: "PersonalNetworkConnectionTarget", connected: false });
+          ).toMatchObject({ _tag: "PersonalClusterConnectionTarget", connected: false });
           expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, members);
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, members);
           yield* registry.register(
             new BearerConnectionRegistration({
               target: BEARER_TARGET,
@@ -702,33 +785,37 @@ describe("EnvironmentRegistry", () => {
               credential: BEARER_CREDENTIAL,
             }),
           );
+          yield* registry.selectClusterRoute(BEARER_TARGET.environmentId, "direct");
           expect(
             (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target
               ._tag,
           ).toBe("BearerConnectionTarget");
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, members);
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, members);
           expect(
             (yield* Ref.get(harness.storedCredentials)).get(BEARER_TARGET.connectionId),
           ).toEqual(BEARER_CREDENTIAL);
           yield* registry.remove(BEARER_TARGET.environmentId);
           expect(
-            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target
-              ._tag,
-          ).toBe("PersonalNetworkConnectionTarget");
+            (yield* SubscriptionRef.get(registry.entries)).has(BEARER_TARGET.environmentId),
+          ).toBe(false);
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, members);
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).has(BEARER_TARGET.environmentId),
+          ).toBe(false);
           expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
-          yield* registry.reconcilePersonalNetwork(TARGET.environmentId, []);
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, []);
           expect(
             (yield* SubscriptionRef.get(registry.entries)).has(BEARER_TARGET.environmentId),
           ).toBe(false);
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );
-  it.effect("retains member data when a platform registration disappears", () =>
+  it.effect("does not switch to a member route when a platform registration disappears", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([]);
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        yield* registry.reconcilePersonalNetwork(TARGET.environmentId, [
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
           { environmentId: BEARER_TARGET.environmentId, connected: false },
         ]);
         yield* registry.reconcilePlatform([
@@ -738,13 +825,22 @@ describe("EnvironmentRegistry", () => {
             credential: BEARER_CREDENTIAL,
           }),
         ]);
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: BEARER_TARGET.environmentId, connected: true },
+        ]);
+        expect(
+          (yield* SubscriptionRef.get(registry.clusterRouteChoices)).has(
+            BEARER_TARGET.environmentId,
+          ),
+        ).toBe(false);
+        expect(
+          (yield* Effect.flip(registry.selectClusterRoute(BEARER_TARGET.environmentId, "cluster")))
+            ._tag,
+        ).toBe("ConnectionBlockedError");
         yield* registry.reconcilePlatform([]);
         expect(
-          (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.target,
-        ).toMatchObject({
-          _tag: "PersonalNetworkConnectionTarget",
-          connected: false,
-        });
+          (yield* SubscriptionRef.get(registry.entries)).has(BEARER_TARGET.environmentId),
+        ).toBe(false);
         expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
         expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);

@@ -340,7 +340,7 @@ export const make = Effect.gen(function* () {
           return relay(target);
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
-        case "PersonalNetworkConnectionTarget":
+        case "PersonalClusterConnectionTarget":
           return Effect.gen(function* () {
             const origin = globalThis.location?.origin;
             const id = target.environmentId;
@@ -367,7 +367,7 @@ export const make = Effect.gen(function* () {
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
     const descriptor =
       authorizedDescriptor ??
-      (target._tag === "PersonalNetworkConnectionTarget"
+      (target._tag === "PersonalClusterConnectionTarget"
         ? yield* HttpClient.get(`${prepared.httpBaseUrl}/.well-known/t3/environment`).pipe(
             Effect.flatMap(HttpClientResponse.filterStatusOk),
             Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
@@ -399,7 +399,7 @@ export const make = Effect.gen(function* () {
     return {
       prepared,
       descriptor:
-        target._tag === "PersonalNetworkConnectionTarget"
+        target._tag === "PersonalClusterConnectionTarget"
           ? { ...descriptor, capabilities: { ...descriptor.capabilities, wsAckWindow: 1 } }
           : descriptor,
     };

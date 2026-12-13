@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { MEMBER_ROUTE_SUBJECT_PREFIX } from "../auth/memberRouteSubject.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as PersonalNetwork from "../personalNetwork/runtime.ts";
+import * as PersonalCluster from "../personalCluster/runtime.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Registry from "./Registry.ts";
 import * as Effective from "./Effective.ts";
@@ -31,7 +31,7 @@ export const make = Effect.fn("SharedResourceManagement.make")(function* (
   const effective = yield* Effective.SharedResourceEffective;
   const projects = yield* ProjectService.ProjectService;
   const environment = yield* ServerEnvironment.ServerEnvironment;
-  const network = yield* PersonalNetwork.PersonalNetwork;
+  const network = yield* PersonalCluster.PersonalCluster;
   const admin =
     session.subject === EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT ||
     session.subject === "desktop-bootstrap";

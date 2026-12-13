@@ -56,7 +56,7 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     readonly prepared: PreparedConnection;
     readonly hubBasePath: string;
   }): Effect.fn.Return<DeviceHubAccess, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
-    if (input.prepared.target._tag === "PersonalNetworkConnectionTarget")
+    if (input.prepared.target._tag === "PersonalClusterConnectionTarget")
       return yield* new RemoteEnvironmentAuthFetchError({
         message: "Device streaming is unavailable over this connection.",
         cause: input.prepared.target._tag,

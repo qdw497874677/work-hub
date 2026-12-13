@@ -1563,7 +1563,7 @@ const make = Effect.gen(function* () {
     if (scope.thread === undefined) {
       return {
         parent: undefined,
-        limits: clientModeCeiling(scope.client),
+        limits: scope.clusterConversation?.limits ?? clientModeCeiling(scope.client),
       } as const;
     }
     const parent = yield* loadCallerRecords(scope.thread.threadId, fields);
@@ -4026,6 +4026,9 @@ const make = Effect.gen(function* () {
           // A linked environment's agent has no thread here; the link names it.
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
+            : {}),
+          ...(parent === undefined && scope.clusterConversation !== undefined
+            ? { linkedSender: scope.clusterConversation.sender }
             : {}),
           messageId,
           text: input.message,

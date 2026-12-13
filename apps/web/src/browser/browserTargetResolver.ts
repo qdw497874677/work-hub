@@ -66,7 +66,7 @@ const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
 /** Desktop carries every other environment's loopback traffic through the preview tunnel. */
 export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
   isElectron &&
-  target?._tag !== "PersonalNetworkConnectionTarget" &&
+  target?._tag !== "PersonalClusterConnectionTarget" &&
   !(target !== undefined && reachesEnvironmentLoopback(target));
 
 const resolveLoopbackUrl = (
@@ -82,7 +82,7 @@ const resolveLoopbackUrl = (
     if (!isLoopbackHost(parsed.hostname) && !isWildcardHost(parsed.hostname)) return normalizedUrl;
     const connection = readPreparedConnection(environmentId);
     const target = connection?.target;
-    member = target?._tag === "PersonalNetworkConnectionTarget";
+    member = target?._tag === "PersonalClusterConnectionTarget";
     if (member)
       throw new Error("This member's local ports are not reachable through the browser entry.");
     if (tunnelled || (target && reachesEnvironmentLoopback(target))) return normalizedUrl;

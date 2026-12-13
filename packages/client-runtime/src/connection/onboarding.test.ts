@@ -819,6 +819,9 @@ describe("pairing directly over Work Hub Connect", () => {
             Layer.mock(EnvironmentRegistry.EnvironmentRegistry)({
               entries,
               networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+              clusterRouteChoices: yield* SubscriptionRef.make<
+                ReadonlyMap<EnvironmentId, "cluster" | "direct">
+              >(new Map()),
               run: (_environmentId, effect) =>
                 effect.pipe(
                   Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),

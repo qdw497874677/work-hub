@@ -364,9 +364,9 @@
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
     },
-    "./state/personalNetwork": {
-      "types": "./src/state/personalNetwork.ts",
-      "default": "./src/state/personalNetwork.ts"
+    "./state/personalCluster": {
+      "types": "./src/state/personalCluster.ts",
+      "default": "./src/state/personalCluster.ts"
     },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",

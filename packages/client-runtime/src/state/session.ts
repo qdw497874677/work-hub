@@ -29,7 +29,7 @@ import {
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { readPersonalNetworkRouteSession } from "../rpc/client.ts";
+import { readPersonalClusterRouteSession } from "../rpc/client.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -221,8 +221,8 @@ function makeEnvironmentSessionAtoms<R, E>(
           consecutiveFailures = 0;
         }
         return Effect.gen(function* () {
-          if (prepared.target._tag === "PersonalNetworkConnectionTarget") {
-            return yield* readPersonalNetworkRouteSession(connection.value);
+          if (prepared.target._tag === "PersonalClusterConnectionTarget") {
+            return yield* readPersonalClusterRouteSession(connection.value);
           }
           const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
           const remoteAuthorization = yield* Effect.serviceOption(

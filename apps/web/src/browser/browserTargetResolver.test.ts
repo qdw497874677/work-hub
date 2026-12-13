@@ -56,7 +56,7 @@ describe("browser target resolver", () => {
     const member = EnvironmentId.make("member");
     readPreparedConnection.mockReturnValue({
       httpBaseUrl: "http://192.168.1.25:3773/api/personal-network/members/member",
-      target: { _tag: "PersonalNetworkConnectionTarget" },
+      target: { _tag: "PersonalClusterConnectionTarget" },
     });
     try {
       for (const desktop of [false, true]) {

@@ -50,19 +50,19 @@ import {
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
 import {
-  PersonalNetworkSetEnabledInput,
-  PersonalNetworkStatus,
-  PersonalNetworkIdentity,
-  PersonalNetworkJoinAction,
-  PersonalNetworkJoinResult,
-  PersonalNetworkMembers,
-  PersonalNetworkEnrollmentAction,
-  PersonalNetworkEnrollmentResult,
-  PersonalNetworkWebAccessInput,
-  PersonalNetworkWebAccessResult,
-  PersonalNetworkWebProjectsInput,
-  PersonalNetworkWebProjectsResult,
-} from "./personalNetwork.ts";
+  PersonalClusterSetEnabledInput,
+  PersonalClusterStatus,
+  PersonalClusterIdentity,
+  PersonalClusterJoinAction,
+  PersonalClusterJoinResult,
+  PersonalClusterMembers,
+  PersonalClusterEnrollmentAction,
+  PersonalClusterEnrollmentResult,
+  PersonalClusterWebAccessInput,
+  PersonalClusterWebAccessResult,
+  PersonalClusterWebProjectsInput,
+  PersonalClusterWebProjectsResult,
+} from "./personalCluster.ts";
 import {
   ChatGptReconnectProfileInput,
   ChatGptReconnectProfile,
@@ -702,16 +702,16 @@ export const WS_METHODS = {
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
-  personalNetworkStatus: "personalNetwork.status",
-  personalNetworkRouteSession: "personalNetwork.routeSession",
-  personalNetworkJoin: "personalNetwork.join",
-  personalNetworkConsent: "personalNetwork.consent",
-  personalNetworkMembers: "personalNetwork.members",
-  personalNetworkSetEnabled: "personalNetwork.setEnabled",
-  personalNetworkIdentity: "personalNetwork.identity",
-  personalNetworkEnroll: "personalNetwork.enroll",
-  personalNetworkWebAccess: "personalNetwork.webAccess",
-  personalNetworkWebProjects: "personalNetwork.webProjects",
+  personalClusterStatus: "personalNetwork.status",
+  personalClusterRouteSession: "personalNetwork.routeSession",
+  personalClusterJoin: "personalNetwork.join",
+  personalClusterConsent: "personalNetwork.consent",
+  personalClusterMembers: "personalNetwork.members",
+  personalClusterSetEnabled: "personalNetwork.setEnabled",
+  personalClusterIdentity: "personalNetwork.identity",
+  personalClusterEnroll: "personalNetwork.enroll",
+  personalClusterWebAccess: "personalNetwork.webAccess",
+  personalClusterWebProjects: "personalNetwork.webProjects",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
   threadHandoffStart: "threadHandoff.start",
@@ -1200,60 +1200,60 @@ const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 
-const WsPersonalNetworkStatusRpc = Rpc.make(WS_METHODS.personalNetworkStatus, {
+const WsPersonalClusterStatusRpc = Rpc.make(WS_METHODS.personalClusterStatus, {
   payload: Schema.Struct({}),
-  success: PersonalNetworkStatus,
+  success: PersonalClusterStatus,
   error: EnvironmentAuthorizationError,
 });
-const WsPersonalNetworkRouteSessionRpc = Rpc.make(WS_METHODS.personalNetworkRouteSession, {
+const WsPersonalClusterRouteSessionRpc = Rpc.make(WS_METHODS.personalClusterRouteSession, {
   payload: Schema.Struct({}),
   success: AuthSessionState,
   error: EnvironmentAuthorizationError,
 });
-const WsPersonalNetworkMembersRpc = Rpc.make(WS_METHODS.personalNetworkMembers, {
+const WsPersonalClusterMembersRpc = Rpc.make(WS_METHODS.personalClusterMembers, {
   payload: Schema.Struct({}),
-  success: PersonalNetworkMembers,
+  success: PersonalClusterMembers,
   stream: true,
   error: EnvironmentAuthorizationError,
 });
-const WsPersonalNetworkConsentRpc = Rpc.make(WS_METHODS.personalNetworkConsent, {
+const WsPersonalClusterConsentRpc = Rpc.make(WS_METHODS.personalClusterConsent, {
   payload: Schema.Struct({ allow: Schema.Boolean }),
   success: Schema.Struct({ allowed: Schema.Boolean }),
   error: EnvironmentAuthorizationError,
 });
-const WsPersonalNetworkJoinRpc = Rpc.make(WS_METHODS.personalNetworkJoin, {
-  payload: PersonalNetworkJoinAction,
-  success: PersonalNetworkJoinResult,
+const WsPersonalClusterJoinRpc = Rpc.make(WS_METHODS.personalClusterJoin, {
+  payload: PersonalClusterJoinAction,
+  success: PersonalClusterJoinResult,
   error: EnvironmentAuthorizationError,
 });
 
-const WsPersonalNetworkSetEnabledRpc = Rpc.make(WS_METHODS.personalNetworkSetEnabled, {
-  payload: PersonalNetworkSetEnabledInput,
-  success: PersonalNetworkStatus,
+const WsPersonalClusterSetEnabledRpc = Rpc.make(WS_METHODS.personalClusterSetEnabled, {
+  payload: PersonalClusterSetEnabledInput,
+  success: PersonalClusterStatus,
   error: EnvironmentAuthorizationError,
 });
 
-const WsPersonalNetworkIdentityRpc = Rpc.make(WS_METHODS.personalNetworkIdentity, {
+const WsPersonalClusterIdentityRpc = Rpc.make(WS_METHODS.personalClusterIdentity, {
   payload: Schema.Struct({}),
-  success: Schema.NullOr(PersonalNetworkIdentity),
+  success: Schema.NullOr(PersonalClusterIdentity),
   error: EnvironmentAuthorizationError,
 });
 
-const WsPersonalNetworkEnrollRpc = Rpc.make(WS_METHODS.personalNetworkEnroll, {
-  payload: PersonalNetworkEnrollmentAction,
-  success: PersonalNetworkEnrollmentResult,
+const WsPersonalClusterEnrollRpc = Rpc.make(WS_METHODS.personalClusterEnroll, {
+  payload: PersonalClusterEnrollmentAction,
+  success: PersonalClusterEnrollmentResult,
   error: EnvironmentAuthorizationError,
 });
 
-const WsPersonalNetworkWebAccessRpc = Rpc.make(WS_METHODS.personalNetworkWebAccess, {
-  payload: PersonalNetworkWebAccessInput,
-  success: PersonalNetworkWebAccessResult,
+const WsPersonalClusterWebAccessRpc = Rpc.make(WS_METHODS.personalClusterWebAccess, {
+  payload: PersonalClusterWebAccessInput,
+  success: PersonalClusterWebAccessResult,
   error: EnvironmentAuthorizationError,
 });
 
-const WsPersonalNetworkWebProjectsRpc = Rpc.make(WS_METHODS.personalNetworkWebProjects, {
-  payload: PersonalNetworkWebProjectsInput,
-  success: PersonalNetworkWebProjectsResult,
+const WsPersonalClusterWebProjectsRpc = Rpc.make(WS_METHODS.personalClusterWebProjects, {
+  payload: PersonalClusterWebProjectsInput,
+  success: PersonalClusterWebProjectsResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -3132,16 +3132,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
-  WsPersonalNetworkStatusRpc,
-  WsPersonalNetworkRouteSessionRpc,
-  WsPersonalNetworkJoinRpc,
-  WsPersonalNetworkMembersRpc,
-  WsPersonalNetworkConsentRpc,
-  WsPersonalNetworkSetEnabledRpc,
-  WsPersonalNetworkIdentityRpc,
-  WsPersonalNetworkEnrollRpc,
-  WsPersonalNetworkWebAccessRpc,
-  WsPersonalNetworkWebProjectsRpc,
+  WsPersonalClusterStatusRpc,
+  WsPersonalClusterRouteSessionRpc,
+  WsPersonalClusterJoinRpc,
+  WsPersonalClusterMembersRpc,
+  WsPersonalClusterConsentRpc,
+  WsPersonalClusterSetEnabledRpc,
+  WsPersonalClusterIdentityRpc,
+  WsPersonalClusterEnrollRpc,
+  WsPersonalClusterWebAccessRpc,
+  WsPersonalClusterWebProjectsRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,

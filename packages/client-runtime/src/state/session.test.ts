@@ -19,7 +19,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
-  PersonalNetworkConnectionTarget,
+  PersonalClusterConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -116,7 +116,7 @@ const unreachable = () => Promise.reject(new TypeError("Network request failed")
 describe("environment session state", () => {
   it.effect("reads a mounted member session from its verified RPC transport, never HTTP", () =>
     Effect.gen(function* () {
-      const target = new PersonalNetworkConnectionTarget({
+      const target = new PersonalClusterConnectionTarget({
         environmentId: TARGET.environmentId,
         label: "Member C",
         ownerEnvironmentId: EnvironmentId.make("owner-b"),
@@ -126,7 +126,7 @@ describe("environment session state", () => {
       let rpcCalls = 0;
       const transport = {
         client: {
-          [WS_METHODS.personalNetworkRouteSession]: () =>
+          [WS_METHODS.personalClusterRouteSession]: () =>
             Effect.sync(() => {
               rpcCalls += 1;
               return member;

@@ -271,7 +271,7 @@ export function createAssetEnvironmentAtoms<R, E>(
       : null;
     if (
       !local ||
-      supervisor.target._tag === "PersonalNetworkConnectionTarget" ||
+      supervisor.target._tag === "PersonalClusterConnectionTarget" ||
       local.environmentId === supervisor.target.environmentId ||
       !(
         error._tag === "AssetWorkspaceAssetNotFoundError" ||

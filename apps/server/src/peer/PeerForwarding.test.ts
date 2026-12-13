@@ -46,6 +46,10 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
+import * as PersonalCluster from "../personalCluster/runtime.ts";
+import { ConversationTransportFailure } from "../personalCluster/conversations.ts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
@@ -393,16 +397,16 @@ const makeLaptop = Effect.gen(function* () {
     name: string,
     args: Record<string, unknown>,
     capabilities?: ReadonlySet<McpInvocationContext.McpCapability>,
+    linkedEnvironments?: boolean,
   ) =>
-    server
-      .callTool({ name, arguments: args })
-      .pipe(
-        Effect.provideService(
-          McpInvocationContext.McpInvocationContext,
-          scopeOf(caller, capabilities),
-        ),
-        Effect.provideService(McpSchema.McpServerClient, mcpClient),
-      );
+    server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...scopeOf(caller, capabilities),
+        ...(linkedEnvironments === undefined ? {} : { linkedEnvironments }),
+        clusterConversations: true,
+      }),
+      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+    );
   const callAsClient = (name: string, args: Record<string, unknown>) =>
     server.callTool({ name, arguments: args }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
@@ -413,8 +417,132 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    settings: Context.get(linking, ServerSettings.ServerSettingsService),
+    call,
+    callAsClient,
+  };
 });
+
+it.effect("cluster routes only live native callers and leaves ordinary links alone", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen: Array<unknown> = [];
+      let failure: OrchestratorMcpFailure | undefined;
+      const conversations = {
+        members: () => [
+          {
+            id: box.environmentId,
+            label: "Box",
+            connected: true,
+            conversationState: "allowed" as const,
+          },
+        ],
+        call: (_target: string, request: unknown) =>
+          Effect.suspend(() => {
+            seen.push(request);
+            return failure === undefined
+              ? Effect.succeed({
+                  threadId: usersThread,
+                  messageId: "message:1",
+                  runId: boxRun,
+                  status: "running",
+                  delivery: "started",
+                })
+              : Effect.fail(failure);
+          }),
+        register: () => Effect.void,
+      };
+      const a = yield* makeLaptop.pipe(
+        Effect.provideService(PersonalCluster.PersonalCluster, { conversations } as never),
+        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(laptop.environmentId),
+        }),
+      );
+      yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+      const listed = yield* a.call(
+        "thread:laptop-full",
+        "t3_environment_links",
+        {},
+        undefined,
+        false,
+      );
+      expect(listed.structuredContent).toMatchObject({
+        clusterMembers: [{ environmentId: box.environmentId, conversationState: "allowed" }],
+        links: [],
+      });
+      const noKey = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: usersThread,
+        message: "hello",
+      });
+      expect(noKey.isError).toBe(true);
+      const sent = yield* a.call(
+        "thread:laptop-full",
+        "t3_thread_send",
+        {
+          environmentId: box.environmentId,
+          threadId: usersThread,
+          message: "hello",
+          clientRequestId: "one",
+        },
+        undefined,
+        false,
+      );
+      expect(sent.isError).toBe(false);
+      expect(seen).toMatchObject([
+        { sender: { threadId: "thread:laptop-full" }, arguments: { clientRequestId: "one" } },
+      ]);
+      failure = new ConversationTransportFailure({
+        code: "orchestration_error",
+        message: "connection lost",
+      });
+      const lost = yield* a.call(
+        "thread:laptop-full",
+        "t3_thread_send",
+        {
+          environmentId: box.environmentId,
+          threadId: usersThread,
+          message: "hello",
+          clientRequestId: "two",
+        },
+        undefined,
+        false,
+      );
+      expect(JSON.stringify(lost)).toContain("Delivery is unknown");
+      failure = new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "target error",
+      });
+      const targetError = yield* a.call(
+        "thread:laptop-full",
+        "t3_thread_send",
+        {
+          environmentId: box.environmentId,
+          threadId: usersThread,
+          message: "hello",
+          clientRequestId: "three",
+        },
+        undefined,
+        false,
+      );
+      expect(JSON.stringify(targetError)).toContain("target error");
+      expect(JSON.stringify(targetError)).not.toContain("Delivery is unknown");
+      const outside = yield* a.callAsClient("t3_thread_read", {
+        environmentId: box.environmentId,
+        threadId: usersThread,
+      });
+      expect(outside.isError).toBe(true);
+      const linked = yield* a.call("thread:laptop-from-desk", "t3_thread_read", {
+        environmentId: box.environmentId,
+        threadId: usersThread,
+      });
+      expect(linked.isError).toBe(true);
+      expect(seen).toHaveLength(3);
+    }),
+  ),
+);
 
 const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];

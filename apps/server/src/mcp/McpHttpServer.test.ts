@@ -59,6 +59,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import * as PersonalCluster from "../personalCluster/runtime.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpClientInput from "./McpClientInput.ts";
@@ -1679,6 +1680,124 @@ it.effect("gives outside clients an upload URL on the origin their request reach
 
       const proxied = yield* prepareUpload({ "x-forwarded-proto": "https" });
       expect(new URL(proxied.uploadUrl).protocol).toBe("https:");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("exposes cluster discovery only to live local MCP threads with Labs off", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const scope: McpInvocationContext.McpThreadInvocationScope = {
+        environmentId,
+        requestNamespace: "cluster-token",
+        thread: {
+          threadId: ThreadId.make("thread-cluster"),
+          providerSessionId: "cluster-token",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const toolkit = Toolkit.make(
+        Tool.make("cluster-list", {
+          description: "Cluster discovery",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+        }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksAndClusterOff),
+        Tool.make("peer-only", {
+          description: "Peer discovery",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+        }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff),
+      );
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          toolkit,
+          McpToolAccess.toLayer(toolkit, {
+            "cluster-list": McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+            "peer-only": McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === ThreadId.make("stale")
+                  ? McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null })
+                  : id === ThreadId.make("linked")
+                    ? {
+                        ...McpToolAccessTestkit.liveThreadShell(id),
+                        linkOrigin: { sessionId: "remote", label: "Remote", access: "full-access" },
+                      }
+                    : McpToolAccessTestkit.liveThreadShell(id),
+              ),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(PersonalCluster.PersonalCluster)({
+            browserHttpAllowed: () => false,
+            isRouteSession: () => false,
+            conversations: {
+              members: () => [{ id: "environment-member", label: "Member", connected: true }],
+              call: () => Effect.die("unused"),
+              register: () => Effect.void,
+            },
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: (token) =>
+              Effect.succeed(
+                token === "cluster-token"
+                  ? scope
+                  : token === "stale" || token === "linked"
+                    ? { ...scope, thread: { ...scope.thread, threadId: ThreadId.make(token) } }
+                    : undefined,
+              ),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const http = yield* HttpClient.HttpClient;
+      const list = (token: string) =>
+        Effect.gen(function* () {
+          const headers = {
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${token}`,
+          };
+          const init = yield* http.post("/mcp", {
+            headers,
+            body: HttpBody.text(
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}',
+              "application/json",
+            ),
+          });
+          const response = yield* http.post("/mcp", {
+            headers: {
+              ...headers,
+              "mcp-session-id": init.headers["mcp-session-id"]!,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.text(
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}',
+              "application/json",
+            ),
+          });
+          const body = (yield* response.json) as {
+            result: { tools: ReadonlyArray<{ name: string }> };
+          };
+          return body.result.tools.map((tool) => tool.name);
+        });
+      expect(yield* list("cluster-token")).toEqual(["cluster-list"]);
+      expect(yield* list("stale")).toEqual([]);
+      expect(yield* list("linked")).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -42,7 +42,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   ConnectionBlockedError,
   ConnectionTransientError,
-  PersonalNetworkConnectionTarget,
+  PersonalClusterConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   type PreparedConnection,
@@ -1264,7 +1264,7 @@ describe("RpcSessionFactory", () => {
           capabilities: { ...ENCODED_SERVER_CONFIG.environment.capabilities, wsAckWindow: 4 },
         },
       };
-      const target = new PersonalNetworkConnectionTarget({
+      const target = new PersonalClusterConnectionTarget({
         environmentId: TARGET.environmentId,
         ownerEnvironmentId: EnvironmentId.make("owner"),
         label: TARGET.label,

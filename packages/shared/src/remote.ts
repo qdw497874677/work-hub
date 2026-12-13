@@ -202,6 +202,12 @@ export const readPairingAppLink = (value: string): string | null => {
   return url.searchParams.get(PAIRING_APP_LINK_PARAM)?.trim() || null;
 };
 
+export function readClusterInvitationLink(value: string): string | null {
+  return (
+    /^work-hub(?:-[a-z]+)?:\/\/cluster\/join#([A-Za-z0-9_-]{1,16384})$/.exec(value)?.[1] ?? null
+  );
+}
+
 export const resolveRemotePairingTarget = (input: {
   readonly pairingUrl?: string;
   readonly host?: string;

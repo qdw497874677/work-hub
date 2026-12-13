@@ -23,12 +23,12 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
-import * as PersonalNetwork from "./personalNetwork/runtime.ts";
+import * as PersonalCluster from "./personalCluster/runtime.ts";
 import * as SharedResourceManagement from "./sharedResources/Management.ts";
 import * as SharedResourceEffective from "./sharedResources/Effective.ts";
 import * as SharedResourceRegistry from "./sharedResources/Registry.ts";
-import { isMemberRpcAllowed } from "./personalNetwork/memberRpc.ts";
-import { memberRouteSessionState } from "./personalNetwork/memberSession.ts";
+import { isMemberRpcAllowed } from "./personalCluster/memberRpc.ts";
+import { memberRouteSessionState } from "./personalCluster/memberSession.ts";
 import { MEMBER_ROUTE_SUBJECT_PREFIX } from "./auth/memberRouteSubject.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
@@ -2168,7 +2168,7 @@ export const layerWsRpc = (
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
-      const personalNetwork = yield* PersonalNetwork.PersonalNetwork;
+      const personalCluster = yield* PersonalCluster.PersonalCluster;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -3790,27 +3790,27 @@ export const layerWsRpc = (
           sharedResources.administer(expectedAuthority, command),
         [WS_METHODS.sharedResourcesEditProject]: ({ projectId, expectedAuthority, command }) =>
           sharedResources.editProject(projectId, expectedAuthority, command),
-        [WS_METHODS.personalNetworkStatus]: () => personalNetwork.getStatus,
-        [WS_METHODS.personalNetworkRouteSession]: () =>
+        [WS_METHODS.personalClusterStatus]: () => personalCluster.getStatus,
+        [WS_METHODS.personalClusterRouteSession]: () =>
           serverAuth
             .getDescriptor()
             .pipe(
               Effect.flatMap((descriptor) =>
-                memberRouteSessionState(currentSession, descriptor, personalNetwork.isRouteSession),
+                memberRouteSessionState(currentSession, descriptor, personalCluster.isRouteSession),
               ),
             ),
-        [WS_METHODS.personalNetworkMembers]: () => personalNetwork.members(currentSessionId),
-        [WS_METHODS.personalNetworkConsent]: ({ allow }) =>
-          personalNetwork.consent(currentSession, allow),
-        [WS_METHODS.personalNetworkJoin]: (input) => personalNetwork.join(input),
-        [WS_METHODS.personalNetworkSetEnabled]: ({ enabled }) =>
-          personalNetwork.setEnabled(enabled),
-        [WS_METHODS.personalNetworkIdentity]: () => personalNetwork.getIdentity,
-        [WS_METHODS.personalNetworkEnroll]: (action) => personalNetwork.enroll(action),
-        [WS_METHODS.personalNetworkWebAccess]: (input) =>
-          personalNetwork.webAccess(currentSessionId, input),
-        [WS_METHODS.personalNetworkWebProjects]: (input) =>
-          personalNetwork.webProjects(currentSessionId, input),
+        [WS_METHODS.personalClusterMembers]: () => personalCluster.members(currentSessionId),
+        [WS_METHODS.personalClusterConsent]: ({ allow }) =>
+          personalCluster.consent(currentSession, allow),
+        [WS_METHODS.personalClusterJoin]: (input) => personalCluster.join(input),
+        [WS_METHODS.personalClusterSetEnabled]: ({ enabled }) =>
+          personalCluster.setEnabled(enabled),
+        [WS_METHODS.personalClusterIdentity]: () => personalCluster.getIdentity,
+        [WS_METHODS.personalClusterEnroll]: (action) => personalCluster.enroll(action),
+        [WS_METHODS.personalClusterWebAccess]: (input) =>
+          personalCluster.webAccess(currentSessionId, input),
+        [WS_METHODS.personalClusterWebProjects]: (input) =>
+          personalCluster.webProjects(currentSessionId, input),
         [WS_METHODS.peerLinksNames]: (_input) =>
           peerLinks.names.pipe(Effect.map((links) => ({ links }))),
         [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
@@ -4955,7 +4955,7 @@ export const layer = Layer.unwrap(
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
-    const personalNetwork = yield* PersonalNetwork.PersonalNetwork;
+    const personalCluster = yield* PersonalCluster.PersonalCluster;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -5029,7 +5029,7 @@ export const layer = Layer.unwrap(
                   },
                   session.subject.startsWith(MEMBER_ROUTE_SUBJECT_PREFIX)
                     ? (method, payload) =>
-                        personalNetwork.isRouteSession(session.sessionId) &&
+                        personalCluster.isRouteSession(session.sessionId) &&
                         isMemberRpcAllowed(method, payload)
                     : undefined,
                 ),
@@ -5077,7 +5077,7 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
-              Layer.provide(Layer.succeed(PersonalNetwork.PersonalNetwork, personalNetwork)),
+              Layer.provide(Layer.succeed(PersonalCluster.PersonalCluster, personalCluster)),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),

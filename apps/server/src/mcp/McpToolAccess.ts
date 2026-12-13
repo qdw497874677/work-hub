@@ -489,9 +489,20 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        if (Option.isNone(forwarding))
+          return yield* scope.linkedEnvironments === false
+            ? PeerForwarding.linkedEnvironmentsOff
+            : linksUnavailable;
+        const cluster = yield* forwarding.value.clusterCall(scope, tool, target, {
+          ...params,
+          environmentId,
+        });
+        if (cluster.handled)
+          return forwarded === undefined || name === "t3_thread_send"
+            ? cluster.result
+            : yield* forwarded(params, target, cluster.result);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
-        if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
           environmentId,

@@ -115,8 +115,8 @@ import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
-import * as PersonalNetwork from "./personalNetwork/runtime.ts";
-import * as PersonalNetworkMemberRoutes from "./personalNetwork/memberRoutes.ts";
+import * as PersonalCluster from "./personalCluster/runtime.ts";
+import * as PersonalClusterMemberRoutes from "./personalCluster/memberRoutes.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
@@ -821,7 +821,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),
     Layer.provideMerge(SharedResourceEffective.layer),
-    Layer.provideMerge(PersonalNetwork.layer),
+    Layer.provideMerge(PersonalCluster.layer),
     Layer.provideMerge(SharedResourceRegistry.layer),
   )
   .pipe(
@@ -960,7 +960,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
-    PersonalNetworkMemberRoutes.layer,
+    PersonalClusterMemberRoutes.layer,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

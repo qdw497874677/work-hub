@@ -67,7 +67,7 @@ export function removeCatalogValue<A>(
 function connectionIdOf(target: ConnectionTarget): string | null {
   switch (target._tag) {
     case "PrimaryConnectionTarget":
-    case "PersonalNetworkConnectionTarget":
+    case "PersonalClusterConnectionTarget":
     case "RelayConnectionTarget":
       return null;
     case "BearerConnectionTarget":

@@ -96,7 +96,7 @@ import * as AssetSigner from "../src/assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
-import * as PersonalNetwork from "../src/personalNetwork/runtime.ts";
+import * as PersonalCluster from "../src/personalCluster/runtime.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
@@ -1534,7 +1534,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           markDisconnected: () => Effect.void,
           awaitInvalidation: () => Effect.never,
         }),
-        Layer.mock(PersonalNetwork.PersonalNetwork)({
+        Layer.mock(PersonalCluster.PersonalCluster)({
           isRouteSession: () => false,
           browserHttpAllowed: () => false,
         }),

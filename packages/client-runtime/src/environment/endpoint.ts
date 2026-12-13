@@ -1,6 +1,6 @@
 export * from "@t3tools/shared/advertisedEndpoint";
 
-export const personalNetworkMountPath = (url: URL): string => {
+export const personalClusterMountPath = (url: URL): string => {
   const match = /^\/api\/personal-network\/members\/([^/]+)\/?$/.exec(url.pathname);
   if (!match) return "";
   try {
@@ -15,7 +15,7 @@ export const personalNetworkMountPath = (url: URL): string => {
 
 export const environmentEndpointUrl = (httpBaseUrl: string, pathname: string): string => {
   const url = new URL(httpBaseUrl);
-  url.pathname = `${personalNetworkMountPath(url)}${pathname}`;
+  url.pathname = `${personalClusterMountPath(url)}${pathname}`;
   url.search = "";
   url.hash = "";
   return url.toString();

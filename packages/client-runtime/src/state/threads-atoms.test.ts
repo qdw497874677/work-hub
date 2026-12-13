@@ -131,12 +131,16 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
       new Map(),
     ),
     networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+    clusterRouteChoices: yield* SubscriptionRef.make<
+      ReadonlyMap<EnvironmentId, "cluster" | "direct">
+    >(new Map()),
+    selectClusterRoute: () => Effect.die("Unexpected cluster route selection"),
     start: Effect.void,
     register: () => Effect.die("Unexpected environment registration"),
     relayGeneration: Effect.succeed(0),
     assertKnownAddress: () => Effect.die("Unexpected address check"),
     reconcilePlatform: () => Effect.die("Unexpected environment reconciliation"),
-    reconcilePersonalNetwork: () => Effect.die("Unexpected personal network reconciliation"),
+    reconcilePersonalCluster: () => Effect.die("Unexpected personal network reconciliation"),
     remove: () => Effect.die("Unexpected environment removal"),
     removeRoute: () => Effect.die("Unexpected route removal"),
     reorderRoutes: () => Effect.die("Unexpected route reorder"),

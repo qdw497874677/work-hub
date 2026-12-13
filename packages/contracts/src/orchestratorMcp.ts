@@ -819,6 +819,16 @@ export type OrchestratorMcpEnvironmentLink = typeof OrchestratorMcpEnvironmentLi
 export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
   environmentId: EnvironmentId,
   links: Schema.Array(OrchestratorMcpEnvironmentLink),
+  clusterMembers: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        label: Schema.String,
+        connected: Schema.Boolean,
+        conversationState: Schema.optional(Schema.Literals(["allowed", "denied", "unsupported"])),
+      }),
+    ),
+  ),
   /** What to do when the machine the user means is not among `links`. */
   notListed: Schema.String,
 });

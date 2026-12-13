@@ -82,7 +82,7 @@ const previewWebviewConfigAtom = Atom.family((key: string) => {
   // The catalog knows the target before the environment connects, and a change re-routes the partition.
   return Atom.make((get) => {
     const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target;
-    if (target?._tag === "PersonalNetworkConnectionTarget")
+    if (target?._tag === "PersonalClusterConnectionTarget")
       return Effect.fail(new PreviewWebviewBridgeUnavailableError({ environmentId }));
     return loadPreviewWebviewConfig(environmentId, profileId, tunnelsEnvironmentLoopback(target));
   }).pipe(

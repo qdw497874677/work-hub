@@ -38,19 +38,6 @@ export function LabsSettingsPanel() {
   const gt = useGT();
   return (
     <SettingsPageContainer>
-      <SettingsSection title={gt`Personal network`}>
-        <SettingsRow
-          title={gt`Personal network`}
-          description={gt`Manage the machines in your personal network.`}
-          control={
-            <Button
-              render={<Link to="/settings/labs/personal-network" />}
-              size="sm"
-              variant="outline"
-            >{gt`Open`}</Button>
-          }
-        />
-      </SettingsSection>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
         <ThreadGroupsRow />

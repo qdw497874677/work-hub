@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { PersonalNetworkPage } from "../components/settings/PersonalNetworkSettings";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/settings/labs_/personal-network")({
-  component: PersonalNetworkPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/connections", hash: "personal-cluster" });
+  },
 });

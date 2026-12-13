@@ -36,7 +36,7 @@ import type {
   PersistedConnectionTarget,
   SupervisorConnectionState,
 } from "./model.ts";
-import { ConnectionBlockedError, PersonalNetworkConnectionTarget } from "./model.ts";
+import { ConnectionBlockedError, PersonalClusterConnectionTarget } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -111,6 +111,13 @@ export class EnvironmentRegistry extends Context.Service<
       ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
     >;
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
+    readonly clusterRouteChoices: SubscriptionRef.SubscriptionRef<
+      ReadonlyMap<EnvironmentId, "cluster" | "direct">
+    >;
+    readonly selectClusterRoute: (
+      environmentId: EnvironmentId,
+      route: "cluster" | "direct",
+    ) => Effect.Effect<void, EnvironmentNotRegisteredError | ConnectionBlockedError>;
     readonly start: Effect.Effect<void>;
     /**
      * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
@@ -135,7 +142,7 @@ export class EnvironmentRegistry extends Context.Service<
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
     /** Replaces the owner's transient, already-authorized member snapshot. */
-    readonly reconcilePersonalNetwork: (
+    readonly reconcilePersonalCluster: (
       ownerEnvironmentId: EnvironmentId,
       members: ReadonlyArray<{
         readonly environmentId: EnvironmentId;
@@ -310,11 +317,18 @@ export const make = Effect.gen(function* () {
   const entries =
     yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
+  const clusterRouteChoices = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, "cluster" | "direct">
+  >(new Map());
+  const independentEntries = yield* Ref.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+    new Map(),
+  );
+  const removedIndependentRoutes = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
   >(new Map());
   const platformEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
-  const personalNetworkMembers = yield* Ref.make<
+  const personalClusterMembers = yield* Ref.make<
     ReadonlyMap<
       EnvironmentId,
       {
@@ -562,17 +576,70 @@ export const make = Effect.gen(function* () {
     yield* createServiceScope(entry);
   });
 
-  const personalNetworkEntry = (
+  const personalClusterEntry = (
     environmentId: EnvironmentId,
     member: { readonly ownerEnvironmentId: EnvironmentId; readonly connected: boolean },
   ): ConnectionCatalogEntry => ({
-    target: new PersonalNetworkConnectionTarget({ environmentId, ...member, label: environmentId }),
+    target: new PersonalClusterConnectionTarget({ environmentId, ...member, label: environmentId }),
     profile: Option.none(),
     enabled: member.connected,
   });
 
-  const reconcilePersonalNetworkLock = yield* Semaphore.make(1);
-  const reconcilePersonalNetwork = Effect.fn("EnvironmentRegistry.reconcilePersonalNetwork")(
+  const updateClusterChoice = (id: EnvironmentId, route: "cluster" | "direct" | null) =>
+    SubscriptionRef.update(clusterRouteChoices, (current) => {
+      if ((current.get(id) ?? null) === route) return current;
+      const next = new Map(current);
+      if (route === null) next.delete(id);
+      else next.set(id, route);
+      return next;
+    });
+
+  const selectClusterRoute = Effect.fn("EnvironmentRegistry.selectClusterRoute")(function* (
+    id: EnvironmentId,
+    route: "cluster" | "direct",
+  ) {
+    yield* withLeaseLock(
+      id,
+      Effect.gen(function* () {
+        const entry = yield* getEntry(id);
+        const member = (yield* Ref.get(personalClusterMembers)).get(id);
+        const saved = (yield* Ref.get(independentEntries)).get(id);
+        if (route === "cluster") {
+          if (entry.target._tag === "PersonalClusterConnectionTarget") return;
+          if ((yield* Ref.get(platformEnvironmentIds)).has(id))
+            return yield* new ConnectionBlockedError({
+              reason: "configuration",
+              detail: "Platform-managed routes cannot be switched.",
+            });
+          if (member === undefined)
+            return yield* new ConnectionBlockedError({
+              reason: "configuration",
+              detail: "Cluster route is unavailable.",
+            });
+          yield* Ref.update(independentEntries, (current) => new Map(current).set(id, entry));
+          yield* installEntryLocked(personalClusterEntry(id, member));
+          yield* updateClusterChoice(id, "cluster");
+        } else {
+          if (entry.target._tag !== "PersonalClusterConnectionTarget") return;
+          if (saved === undefined)
+            return yield* new ConnectionBlockedError({
+              reason: "configuration",
+              detail: "Independent route is unavailable.",
+            });
+          yield* installEntryLocked(saved);
+          yield* Ref.update(independentEntries, (current) => {
+            const next = new Map(current);
+            next.delete(id);
+            return next;
+          });
+          yield* updateClusterChoice(id, member === undefined ? null : "direct");
+        }
+      }),
+    );
+  });
+
+  const reconcilePersonalClusterLock = yield* Semaphore.make(1);
+  const reconcilePersonalCluster = Effect.fn("EnvironmentRegistry.reconcilePersonalCluster")(
     function* (
       ownerEnvironmentId: EnvironmentId,
       members: ReadonlyArray<{
@@ -580,7 +647,7 @@ export const make = Effect.gen(function* () {
         readonly connected: boolean;
       }>,
     ) {
-      const previous = yield* Ref.get(personalNetworkMembers);
+      const previous = yield* Ref.get(personalClusterMembers);
       const next = new Map(previous);
       for (const [id, member] of next)
         if (member.ownerEnvironmentId === ownerEnvironmentId) next.delete(id);
@@ -588,7 +655,7 @@ export const make = Effect.gen(function* () {
         if (member.environmentId !== ownerEnvironmentId)
           next.set(member.environmentId, { ownerEnvironmentId, connected: member.connected });
       }
-      yield* Ref.set(personalNetworkMembers, next);
+      yield* Ref.set(personalClusterMembers, next);
       const affected = new Set([...previous.keys(), ...next.keys()]);
       yield* Effect.forEach(
         affected,
@@ -598,23 +665,29 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const entry = (yield* SubscriptionRef.get(entries)).get(id);
               const member = next.get(id);
+              if ((yield* Ref.get(platformEnvironmentIds)).has(id)) {
+                yield* updateClusterChoice(id, null);
+                return;
+              }
               if (member !== undefined) {
-                if (
-                  entry === undefined ||
-                  (entry.target._tag === "PersonalNetworkConnectionTarget" &&
+                if (entry === undefined && (yield* Ref.get(removedIndependentRoutes)).has(id))
+                  return;
+                if (entry === undefined) {
+                  yield* installEntryLocked(personalClusterEntry(id, member));
+                } else if (
+                  entry.target._tag === "PersonalClusterConnectionTarget" &&
+                  (entry.target.connected !== member.connected ||
                     entry.target.ownerEnvironmentId !== member.ownerEnvironmentId)
                 ) {
-                  yield* installEntryLocked(personalNetworkEntry(id, member));
-                } else if (
-                  entry.target._tag === "PersonalNetworkConnectionTarget" &&
-                  entry.target.connected !== member.connected
-                ) {
+                  const connected =
+                    entry.target.ownerEnvironmentId === member.ownerEnvironmentId &&
+                    member.connected;
                   const updated = {
                     ...entry,
-                    enabled: member.connected,
-                    target: new PersonalNetworkConnectionTarget({
+                    enabled: connected,
+                    target: new PersonalClusterConnectionTarget({
                       ...entry.target,
-                      connected: member.connected,
+                      connected,
                     }),
                   };
                   yield* SubscriptionRef.update(entries, (current) =>
@@ -628,12 +701,44 @@ export const make = Effect.gen(function* () {
                   });
                   const lease = (yield* SubscriptionRef.get(serviceScopes)).get(id);
                   if (lease !== undefined) {
-                    yield* member.connected
-                      ? lease.supervisor.connect
-                      : lease.supervisor.disconnect;
+                    yield* connected ? lease.supervisor.connect : lease.supervisor.disconnect;
                   }
                 }
-              } else if (entry?.target._tag === "PersonalNetworkConnectionTarget") {
+                const selected = (yield* SubscriptionRef.get(entries)).get(id);
+                if (
+                  selected !== undefined &&
+                  selected.target._tag !== "PersonalClusterConnectionTarget" &&
+                  !(yield* Ref.get(platformEnvironmentIds)).has(id)
+                ) {
+                  yield* updateClusterChoice(id, "direct");
+                } else if ((yield* Ref.get(independentEntries)).has(id)) {
+                  yield* updateClusterChoice(id, "cluster");
+                }
+              } else if (entry?.target._tag === "PersonalClusterConnectionTarget") {
+                if ((yield* Ref.get(independentEntries)).has(id)) {
+                  if (entry.target.connected) {
+                    const updated = {
+                      ...entry,
+                      enabled: false,
+                      target: new PersonalClusterConnectionTarget({
+                        ...entry.target,
+                        connected: false,
+                      }),
+                    };
+                    yield* SubscriptionRef.update(entries, (current) =>
+                      new Map(current).set(id, updated),
+                    );
+                    const lease = (yield* SubscriptionRef.get(serviceScopes)).get(id);
+                    if (lease !== undefined) {
+                      yield* SubscriptionRef.update(serviceScopes, (current) =>
+                        new Map(current).set(id, { ...lease, entry: updated }),
+                      );
+                      yield* lease.supervisor.disconnect;
+                    }
+                  }
+                  yield* updateClusterChoice(id, "cluster");
+                  return;
+                }
                 yield* closeServiceScope(id);
                 yield* SubscriptionRef.update(entries, (current) => {
                   const updated = new Map(current);
@@ -643,12 +748,13 @@ export const make = Effect.gen(function* () {
                 yield* cache.clear(id).pipe(Effect.ignore);
                 yield* ownedDataCleanup.clear(id);
               }
+              if (member === undefined) yield* updateClusterChoice(id, null);
             }),
           ),
         { discard: true },
       );
     },
-    reconcilePersonalNetworkLock.withPermits(1),
+    reconcilePersonalClusterLock.withPermits(1),
   );
 
   const forgetRoutingTrust = (
@@ -686,9 +792,13 @@ export const make = Effect.gen(function* () {
   ) {
     const environmentId = route.target.environmentId;
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
-    const saved = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    const current = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    const saved =
+      current?.target._tag === "PersonalClusterConnectionTarget"
+        ? ((yield* Ref.get(independentEntries)).get(environmentId) ?? current)
+        : current;
     if (
-      saved?.target._tag === "PersonalNetworkConnectionTarget" &&
+      saved?.target._tag === "PersonalClusterConnectionTarget" &&
       route.target._tag === "BearerConnectionTarget"
     )
       return;
@@ -729,7 +839,9 @@ export const make = Effect.gen(function* () {
         }
         const current = (yield* SubscriptionRef.get(entries)).get(environmentId);
         const previous =
-          current?.target._tag === "PersonalNetworkConnectionTarget" ? undefined : current;
+          current?.target._tag === "PersonalClusterConnectionTarget"
+            ? (yield* Ref.get(independentEntries)).get(environmentId)
+            : current;
         if (
           options?.adopt !== undefined &&
           (options.adopt !== (yield* Ref.get(relayGeneration)) ||
@@ -776,7 +888,19 @@ export const make = Effect.gen(function* () {
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
         );
-        yield* installEntryLocked(entry);
+        yield* Ref.update(removedIndependentRoutes, (current) => {
+          const next = new Set(current);
+          next.delete(environmentId);
+          return next;
+        });
+        if (current?.target._tag === "PersonalClusterConnectionTarget") {
+          yield* Ref.update(independentEntries, (current) =>
+            new Map(current).set(environmentId, entry),
+          );
+          yield* updateClusterChoice(environmentId, "cluster");
+        } else {
+          yield* installEntryLocked(entry);
+        }
         return true;
       }),
     );
@@ -805,7 +929,7 @@ export const make = Effect.gen(function* () {
       return yield* new PlatformEnvironmentRemovalError({ environmentId });
     }
     const entry = yield* getEntry(environmentId);
-    if (entry.target._tag === "PersonalNetworkConnectionTarget") {
+    if (entry.target._tag === "PersonalClusterConnectionTarget") {
       return yield* new PlatformEnvironmentRemovalError({ environmentId });
     }
     return entry;
@@ -860,6 +984,12 @@ export const make = Effect.gen(function* () {
             next.add(target.environmentId);
             return next;
           });
+          yield* Ref.update(independentEntries, (current) => {
+            const next = new Map(current);
+            next.delete(target.environmentId);
+            return next;
+          });
+          yield* updateClusterChoice(target.environmentId, null);
 
           // Secondary desktop-local backends (e.g. a parallel WSL backend) live
           // on their own loopback origin, so they authenticate with a bearer
@@ -1002,7 +1132,7 @@ export const make = Effect.gen(function* () {
               ),
             );
           }
-          const memberOwner = (yield* Ref.get(personalNetworkMembers)).get(environmentId);
+          const memberOwner = (yield* Ref.get(personalClusterMembers)).get(environmentId);
           if (memberOwner === undefined)
             yield* Effect.all(
               [
@@ -1018,8 +1148,12 @@ export const make = Effect.gen(function* () {
               ],
               { concurrency: "unbounded", discard: true },
             );
-          if (memberOwner !== undefined)
-            yield* installEntryLocked(personalNetworkEntry(environmentId, memberOwner));
+          if (memberOwner !== undefined) {
+            yield* Ref.update(removedIndependentRoutes, (current) =>
+              new Set(current).add(environmentId),
+            );
+            yield* updateClusterChoice(environmentId, null);
+          }
           return true;
         }),
       );
@@ -1067,7 +1201,7 @@ export const make = Effect.gen(function* () {
       });
     }
     const entry = yield* getEntry(environmentId);
-    if (entry.target._tag === "PersonalNetworkConnectionTarget") {
+    if (entry.target._tag === "PersonalClusterConnectionTarget") {
       return yield* new PlatformEnvironmentRemovalError({ environmentId });
     }
 
@@ -1090,9 +1224,11 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
-    const memberOwner = (yield* Ref.get(personalNetworkMembers)).get(environmentId);
-    if (memberOwner !== undefined)
-      yield* installEntryLocked(personalNetworkEntry(environmentId, memberOwner));
+    const memberOwner = (yield* Ref.get(personalClusterMembers)).get(environmentId);
+    if (memberOwner !== undefined) {
+      yield* Ref.update(removedIndependentRoutes, (current) => new Set(current).add(environmentId));
+      yield* updateClusterChoice(environmentId, null);
+    }
     if (memberOwner === undefined)
       yield* Effect.all(
         [
@@ -1155,7 +1291,7 @@ export const make = Effect.gen(function* () {
         }
         const entry = (yield* SubscriptionRef.get(entries)).get(input.environmentId);
         if (entry === undefined) return Option.none<ConnectionCatalogEntry>();
-        if (entry.target._tag === "PersonalNetworkConnectionTarget")
+        if (entry.target._tag === "PersonalClusterConnectionTarget")
           return Option.none<ConnectionCatalogEntry>();
         const routes = mergeLearnedRoutes({
           entry,
@@ -1263,7 +1399,7 @@ export const make = Effect.gen(function* () {
         if (routes === null) return Option.none<ConnectionCatalogEntry>();
         const next = entryWithRoutes(entry, routes);
         if (
-          entry.target._tag !== "PersonalNetworkConnectionTarget" &&
+          entry.target._tag !== "PersonalClusterConnectionTarget" &&
           !(yield* Ref.get(platformEnvironmentIds)).has(environmentId)
         ) {
           yield* registrations.setRoutes(environmentId, persistedRoutes(next));
@@ -1286,7 +1422,9 @@ export const make = Effect.gen(function* () {
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
-      const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
+      const activeEntries = yield* SubscriptionRef.get(entries);
+      const hiddenEntries = yield* Ref.get(independentEntries);
+      const relayEnvironmentIds = [...new Map([...activeEntries, ...hiddenEntries]).values()]
         .filter((entry) => {
           const routes = connectionRoutes(entry);
           return routesAfterSignOut(routes).length !== routes.length;
@@ -1299,6 +1437,34 @@ export const make = Effect.gen(function* () {
           withLeaseLock(
             environmentId,
             Effect.gen(function* () {
+              const hidden = (yield* Ref.get(independentEntries)).get(environmentId);
+              if (hidden !== undefined) {
+                const remaining = routesAfterSignOut(connectionRoutes(hidden));
+                if (remaining.length === 0) {
+                  yield* pullRequestRoutingPermissions.forget(environmentId);
+                  yield* registrations.remove(environmentId, { preservePin: true });
+                  yield* Ref.update(persistedEnvironmentIds, (current) => {
+                    const next = new Set(current);
+                    next.delete(environmentId);
+                    return next;
+                  });
+                  yield* Ref.update(independentEntries, (current) => {
+                    const next = new Map(current);
+                    next.delete(environmentId);
+                    return next;
+                  });
+                  yield* updateClusterChoice(environmentId, null);
+                } else if (remaining.length !== connectionRoutes(hidden).length) {
+                  const next = withRoutes(hidden, remaining);
+                  if (next.addressesChanged)
+                    yield* forgetRoutingTrust(environmentId, "set-connection-routes");
+                  yield* registrations.setRoutes(environmentId, persistedRoutes(next.entry));
+                  yield* Ref.update(independentEntries, (current) =>
+                    new Map(current).set(environmentId, next.entry),
+                  );
+                }
+                return;
+              }
               const entry = yield* userEntry(environmentId);
               const remaining = routesAfterSignOut(connectionRoutes(entry));
               if (remaining.length === 0) return yield* removeLocked(environmentId);
@@ -1330,7 +1496,7 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         const entry = yield* getEntry(environmentId);
-        if (entry.target._tag === "PersonalNetworkConnectionTarget") {
+        if (entry.target._tag === "PersonalClusterConnectionTarget") {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
             detail: "Personal network routes are managed by the owner.",
@@ -1397,7 +1563,7 @@ export const make = Effect.gen(function* () {
         if ((entry.pinned === true) === pinned) {
           return;
         }
-        if (entry.target._tag !== "PersonalNetworkConnectionTarget") {
+        if (entry.target._tag !== "PersonalClusterConnectionTarget") {
           yield* registrations.setPinned(environmentId, pinned);
           yield* Ref.update(pinnedEnvironmentIds, (current) => {
             const next = new Set(current);
@@ -1505,12 +1671,14 @@ export const make = Effect.gen(function* () {
   return EnvironmentRegistry.of({
     entries,
     networkStatus,
+    clusterRouteChoices,
+    selectClusterRoute,
     start,
     register,
     relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,
-    reconcilePersonalNetwork,
+    reconcilePersonalCluster,
     remove,
     removeRoute,
     reorderRoutes,

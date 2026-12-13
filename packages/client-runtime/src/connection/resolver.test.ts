@@ -24,7 +24,7 @@ import * as ConnectionCredentialStore from "./credentialStore.ts";
 import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
-  PersonalNetworkConnectionTarget,
+  PersonalClusterConnectionTarget,
   BearerConnectionTarget,
   SshConnectionTarget,
   type ConnectionTarget,
@@ -239,7 +239,7 @@ describe("ConnectionResolver", () => {
         const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
           Effect.provide(layerBroker),
         );
-        const target = new PersonalNetworkConnectionTarget({
+        const target = new PersonalClusterConnectionTarget({
           environmentId: ENVIRONMENT_ID,
           ownerEnvironmentId: EnvironmentId.make("owner"),
           label: "peer",

@@ -21,6 +21,7 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  isManagedSettingPath,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -78,6 +79,10 @@ import {
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as ConversationMcp from "../personalCluster/conversationMcp.ts";
+import * as PersonalCluster from "../personalCluster/runtime.ts";
+import { callerLinkOrigin } from "./linkOrigin.ts";
+import { assertLiveCaller, readCaller } from "./threadAccess.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -356,6 +361,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const cluster = yield* Effect.serviceOption(PersonalCluster.PersonalCluster);
+  const threadManagement = yield* Effect.serviceOption(
+    ThreadManagementService.ThreadManagementService,
+  );
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const settingsFlags = serverSettings.getSettings.pipe(
     Effect.map((settings) => ({
@@ -452,6 +461,32 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const { linkedEnvironments, agentFeedback, workflows, botsEnabled, threadGroups } =
       yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
+    const managedLinkBlock =
+      !linkedEnvironments &&
+      serverSettings.managedPolicy !== undefined &&
+      isManagedSettingPath(serverSettings.managedPolicy, "linkedEnvironmentsEnabled");
+    const conversations = Option.isSome(cluster) ? cluster.value.conversations : undefined;
+    const clusterConversations =
+      !managedLinkBlock &&
+      limited.thread !== undefined &&
+      limited.client === undefined &&
+      conversations !== undefined &&
+      conversations.members().length > 0 &&
+      Option.isSome(threadManagement)
+        ? yield* readCaller().pipe(
+            Effect.flatMap((caller) =>
+              caller.caller !== undefined && callerLinkOrigin(caller) === undefined
+                ? assertLiveCaller(caller).pipe(Effect.as(true))
+                : Effect.succeed(false),
+            ),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, limited),
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement.value,
+            ),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
@@ -468,6 +503,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return {
       ...limited,
       linkedEnvironments,
+      clusterConversations,
       agentFeedback,
       workflows,
       botsEnabled,
@@ -1645,9 +1681,9 @@ export const layerPreviewToolkit = Layer.mergeAll(
   layerPreviewSnapshotRegistration,
 );
 
-export const layerOrchestratorToolkit = toolkitRegistration(
-  OrchestratorToolkit,
-  OrchestratorHandlers.layer,
+export const layerOrchestratorToolkit = Layer.merge(
+  toolkitRegistration(OrchestratorToolkit, OrchestratorHandlers.layer),
+  ConversationMcp.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
