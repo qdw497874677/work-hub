@@ -50,6 +50,7 @@ describe("SSH route onboarding", () => {
         FetchHttpClient.layer,
         Layer.mock(Persistence.ConnectionTargetStore)({
           list: Effect.succeed([saved]),
+          listClusterRoutes: Effect.succeed([]),
           listDisabled: Effect.succeed([]),
           listPinned: Effect.succeed([]),
         }),

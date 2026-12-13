@@ -851,7 +851,7 @@ export function PersonalClusterMembers({
   );
 }
 
-export function ClusterRouteChoice({ environmentId }: { environmentId: EnvironmentId }) {
+function ClusterRouteChoice({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
   const choice = useClusterRouteChoice(environmentId);
   const [error, setError] = useState(false);

@@ -183,6 +183,7 @@ function layerPairingOnboarding(
     layerPairingHttp(calls, options),
     Layer.mock(Persistence.ConnectionTargetStore)({
       list: Effect.succeed([]),
+      listClusterRoutes: Effect.succeed([]),
       listDisabled: Effect.succeed([]),
       listPinned: Effect.succeed([]),
     }),
