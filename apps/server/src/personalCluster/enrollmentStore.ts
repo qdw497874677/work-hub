@@ -12,17 +12,18 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { allowsRemoteClients } from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { parseNetworkConfig } from "./config.ts";
-import { applyEnrollment, type EnrollmentAction, EnrollmentRoster } from "./enrollment.ts";
+import {
+  applyEnrollment,
+  type EnrollmentAction,
+  EnrollmentRoster,
+  isEnrollmentError,
+  NetworkEnrollmentError,
+} from "./enrollment.ts";
 import {
   certificatePin,
   structuralCertificatePin,
   generateEnrollmentIdentity,
 } from "./enrollmentCrypto.ts";
-
-export class NetworkEnrollmentError extends Schema.TaggedError<NetworkEnrollmentError>()(
-  "NetworkEnrollmentError",
-  { message: Schema.String },
-) {}
 
 const refused = (message: string) => new NetworkEnrollmentError({ message });
 const SECRET = "personal-network-enrollment-identity-v2";
@@ -167,11 +168,11 @@ export const changeEnrollment = Effect.fn("PersonalCluster.changeEnrollment")(fu
   const result = yield* Effect.try({
     try: () => applyEnrollment(previous, local, action, now),
     catch: (e) =>
-      refused(
-        e instanceof Error && /^Enrollment: [a-z ]{1,120}$/i.test(e.message)
-          ? e.message
-          : "Invalid or untrusted enrollment data. Check the public bundle, fingerprint, and expiry.",
-      ),
+      isEnrollmentError(e)
+        ? e
+        : refused(
+            "Invalid or untrusted enrollment data. Check the public bundle, fingerprint, and expiry.",
+          ),
   });
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Validate network address literals without resolving them.
 import * as NodeNet from "node:net";
 import * as NodeCrypto from "node:crypto";
+import { PersonalClusterJoinFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -120,10 +121,17 @@ const decodeId = Schema.decodeSync(Id);
 const decodeCert = Schema.decodeSync(Cert);
 const decodeTime = Schema.decodeSync(Time);
 const TTL = 10 * 60 * 1000;
+const MAX_CLOCK_SKEW_MS = 30_000;
 const MAX_ROSTER_BYTES = 512 * 1024;
 
+export class NetworkEnrollmentError extends Schema.TaggedError<NetworkEnrollmentError>()(
+  "NetworkEnrollmentError",
+  { message: Schema.String, reason: Schema.optionalKey(PersonalClusterJoinFailure) },
+) {}
+export const isEnrollmentError = Schema.is(NetworkEnrollmentError);
+
 function invalid(message: string): never {
-  throw new Error(`Enrollment: ${message}`);
+  throw new NetworkEnrollmentError({ message: `Enrollment: ${message}` });
 }
 function validateEndpoint(endpoint: typeof Endpoint.Type) {
   const host = endpoint.host;
@@ -161,15 +169,26 @@ export function decodeEnrollmentRoster(raw: string): EnrollmentRoster {
   if (Buffer.byteLength(raw) > MAX_ROSTER_BYTES) invalid("roster too large");
   return validateRoster(decodeRoster(JSON.parse(raw), strict));
 }
+export function checkInvitationTime(
+  { issuedAt, expiresAt }: { issuedAt: number; expiresAt: number },
+  now: number,
+) {
+  if (expiresAt <= issuedAt || expiresAt - issuedAt > TTL) invalid("invalid invitation duration");
+  // The center also issues a fresh signed bundle at redemption. Only its start can be ahead.
+  if (issuedAt - now > MAX_CLOCK_SKEW_MS)
+    throw new NetworkEnrollmentError({
+      message: "Enrollment: check device clocks",
+      reason: "clock-skew",
+    });
+  if (now >= expiresAt)
+    throw new NetworkEnrollmentError({
+      message: "Enrollment: invitation expired",
+      reason: "expired",
+    });
+}
 function checkedTime(payload: typeof Invitation.Type, now: number) {
   validateEndpoint(payload.endpoint);
-  if (
-    payload.expiresAt <= payload.issuedAt ||
-    payload.expiresAt - payload.issuedAt > TTL ||
-    now < payload.issuedAt ||
-    now >= payload.expiresAt
-  )
-    invalid("invitation expired or invalid");
+  checkInvitationTime(payload, now);
   if (payload.gatewayId === payload.memberId) invalid("duplicate identity");
 }
 function sign(
@@ -204,7 +223,19 @@ export function applyEnrollment(
       ? structuralCertificatePin(local.cert)
       : certificatePin(local.cert);
   if (action.type === "init") {
-    if (input !== null) invalid("roster already exists");
+    if (input !== null) {
+      const previous = validateRoster(decodeRoster(input, strict));
+      if (
+        action.role !== "gateway" ||
+        previous.role !== "member" ||
+        previous.enabled ||
+        previous.peers.length ||
+        previous.pending.some((item) => item.expiresAt > now) ||
+        previous.id !== local.id ||
+        previous.cert !== local.cert
+      )
+        invalid("roster already exists");
+    }
     return output(
       {
         version: 2,

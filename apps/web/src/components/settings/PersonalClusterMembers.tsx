@@ -5,6 +5,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   type PersonalClusterJoinAction,
+  type PersonalClusterJoinResult,
   type PersonalClusterStatus,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -78,8 +79,11 @@ export function PersonalClusterMembers({
   const [confirmedNetwork, setConfirmedNetwork] = useState(false);
   const environments = useEnvironments();
   const choices = useClusterRouteChoices();
-  const canAcceptInvitation =
-    !status.configured || (status.role === "member" && status.peerIds.length === 0);
+  const snapshot = members.data;
+  const joined =
+    status.configured &&
+    !(status.role === "member" && !status.enabled && status.peerIds.length === 0);
+  const canAcceptInvitation = !joined || (status.role === "member" && status.peerIds.length === 0);
   const pendingInvitation = usePendingClusterInvitation(canAcceptInvitation);
   const [port, setPort] = useState("43173");
   const [repairOpen, setRepairOpen] = useState(false);
@@ -97,9 +101,9 @@ export function PersonalClusterMembers({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [joinFailed, setJoinFailed] = useState(false);
   const [removeId, setRemoveId] = useState<string | null>(null);
   const allowed = fullAccess && canJoin && status.problem !== "policy" && !!members.data;
-  const snapshot = members.data;
   const suggestedHost = snapshot?.suggestedHost ?? "";
   const listenerHost = snapshot?.listen?.host ?? "";
   const host =
@@ -151,6 +155,24 @@ export function PersonalClusterMembers({
   function clearFeedback() {
     setError(null);
     setMessage(null);
+    setJoinFailed(false);
+  }
+
+  function invitationError(reason: PersonalClusterJoinResult["reason"]) {
+    switch (reason) {
+      case "network":
+        return gt`Could not reach the center device. Check the connection and try again.`;
+      case "clock-skew":
+        return gt`The devices' clocks differ too much. Check the date and time on both devices, then try again.`;
+      case "expired":
+        return gt`This invitation has expired. Ask the center device for a new one.`;
+      case "rejected":
+        return gt`The center device declined this request. Ask for a new invitation to try again.`;
+      case "invalid":
+        return gt`This invitation is invalid. Ask the center device for a new one.`;
+      default:
+        return gt`The request failed. Please check the invitation and try again.`;
+    }
   }
 
   function closeFlow() {
@@ -181,13 +203,24 @@ export function PersonalClusterMembers({
     setBusy(true);
     setError(null);
     setMessage(null);
+    if (action.type !== "cancel") setJoinFailed(false);
     const result = await join({ environmentId, input: action });
     if (AsyncResult.isFailure(result)) {
       setError(gt`The request failed. Please try again.`);
+      if (action.type === "join") {
+        setJoinFailed(true);
+        members.refresh();
+      }
     } else if (AsyncResult.isSuccess(result)) {
-      if (!result.value.ok)
-        setError(gt`The request failed. Please check the invitation and try again.`);
-      else {
+      if (!result.value.ok) {
+        setError(
+          action.type === "join" || action.type === "inspect"
+            ? invitationError(result.value.reason)
+            : gt`The request failed. Please try again.`,
+        );
+        if (action.type === "join") setJoinFailed(true);
+        members.refresh();
+      } else {
         setMessage(null);
         members.refresh();
         if (action.type === "inspect") {
@@ -206,7 +239,7 @@ export function PersonalClusterMembers({
           setMode("waiting");
         }
         if (action.type === "cancel") {
-          setMode(null);
+          closeFlow();
           if (result.value.message) {
             setMessage(
               gt`Withdrawn on this device. The center did not confirm. Check the request there.`,
@@ -221,9 +254,8 @@ export function PersonalClusterMembers({
   }
 
   async function create() {
-    if (!validHost || (!status.configured && (!confirmedNetwork || !validListener(bindHost, port))))
-      return;
-    if (!status.configured) {
+    if (!validHost || (!joined && (!confirmedNetwork || !validListener(bindHost, port)))) return;
+    if (!joined) {
       setBusy(true);
       clearFeedback();
       const initialized = await enroll({
@@ -342,15 +374,15 @@ export function PersonalClusterMembers({
                   <span className="font-normal text-muted-foreground">· {gt`This machine`}</span>
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {status.role === "gateway"
+                  {joined && status.role === "gateway"
                     ? gt`Center device`
-                    : status.role === "member"
+                    : joined && status.role === "member"
                       ? gt`Cluster device`
                       : null}
                 </p>
               </div>
               <span className="shrink-0 text-xs text-muted-foreground">
-                {status.configured ? (snapshot.running ? gt`Online` : gt`Offline`) : null}
+                {joined ? (snapshot.running ? gt`Online` : gt`Offline`) : null}
               </span>
             </div>
             {[...choices]
@@ -447,7 +479,7 @@ export function PersonalClusterMembers({
           </div>
         ) : null}
       </SettingsRow>
-      {snapshot?.joining ? (
+      {snapshot?.joining && !joinFailed ? (
         <SettingsRow
           title={gt`This machine's fingerprint`}
           description={
@@ -471,7 +503,7 @@ export function PersonalClusterMembers({
           </div>
         </SettingsRow>
       ) : null}
-      {snapshot?.joining ? (
+      {snapshot?.joining && !joinFailed ? (
         <SettingsRow
           title={
             snapshot.joining.state === "waiting"
@@ -480,8 +512,10 @@ export function PersonalClusterMembers({
           }
           description={
             snapshot.joining.state === "waiting"
-              ? gt`Ask the center device owner to compare your fingerprint and approve your request.`
-              : gt`Please check the invitation and try again.`
+              ? snapshot.joining.reason === "network"
+                ? gt`The center device cannot be reached right now. Approval status will be checked again.`
+                : gt`Ask the center device owner to compare your fingerprint and approve your request.`
+              : invitationError(snapshot.joining.reason)
           }
         >
           <div className="mt-2">
@@ -490,13 +524,15 @@ export function PersonalClusterMembers({
               variant="outline"
               disabled={busy || !allowed}
               onClick={() => void run({ type: "cancel" })}
-            >{gt`Withdraw request`}</Button>
+            >
+              {snapshot.joining.state === "waiting" ? gt`Withdraw request` : gt`Dismiss`}
+            </Button>
           </div>
         </SettingsRow>
       ) : null}
       {(!activeMode || (activeMode === "waiting" && !snapshot?.joining)) &&
       !snapshot?.joining &&
-      (!status.configured ||
+      (!joined ||
         status.role === "gateway" ||
         (status.role === "member" && status.peerIds.length === 0)) ? (
         <SettingsRow
@@ -504,10 +540,10 @@ export function PersonalClusterMembers({
           description={gt`Connect your trusted devices to work across their conversations.`}
         >
           <div className="mt-3 flex flex-wrap gap-2">
-            {status.role !== "member" ? (
+            {!joined || status.role !== "member" ? (
               <Button
                 size="xs"
-                disabled={!allowed || busy || (!status.configured && (!canEnroll || !canEnable))}
+                disabled={!allowed || busy || (!joined && (!canEnroll || !canEnable))}
                 onClick={() => {
                   closeFlow();
                   setMode("create");
@@ -516,7 +552,7 @@ export function PersonalClusterMembers({
                 {gt`Add device`}
               </Button>
             ) : null}
-            {!status.configured || status.role === "member" ? (
+            {!joined || status.role === "member" ? (
               <Button
                 size="xs"
                 variant="outline"
@@ -537,7 +573,7 @@ export function PersonalClusterMembers({
         >
           <div className="mt-3 space-y-3">
             <p className="text-sm text-muted-foreground">{gt`The invitation is private, expires and can only be used once. Share it privately with the other device.`}</p>
-            {!status.configured && snapshot?.conversationAccess !== undefined ? (
+            {!joined && snapshot?.conversationAccess !== undefined ? (
               <PersonalClusterConversationAccess
                 checked={allowConversations}
                 onChange={(value) => {
@@ -547,10 +583,10 @@ export function PersonalClusterMembers({
                 disabled={busy}
               />
             ) : null}
-            {!status.configured && snapshot?.conversationAccess === undefined ? (
+            {!joined && snapshot?.conversationAccess === undefined ? (
               <p className="text-sm text-muted-foreground">{gt`Conversation access is not supported by this version.`}</p>
             ) : null}
-            {!validHost || (!status.configured && !validListener(bindHost, port)) ? (
+            {!validHost || (!joined && !validListener(bindHost, port)) ? (
               <p className="text-sm text-muted-foreground">{gt`No suitable network address was found. Choose an address in advanced settings that the other device can reach.`}</p>
             ) : null}
             <details>
@@ -568,7 +604,7 @@ export function PersonalClusterMembers({
                 />
                 <span className="block text-xs text-muted-foreground">{gt`Use a non-loopback address reachable by the other machine.`}</span>
               </label>
-              {!status.configured ? (
+              {!joined ? (
                 <PersonalClusterListener
                   host={bindHost}
                   port={port}
@@ -585,7 +621,7 @@ export function PersonalClusterMembers({
                 />
               ) : null}
             </details>
-            {!status.configured ? (
+            {!joined ? (
               <label className="flex items-start gap-2 text-sm">
                 <Checkbox
                   checked={confirmedNetwork}
@@ -609,7 +645,7 @@ export function PersonalClusterMembers({
                   !allowed ||
                   busy ||
                   !validHost ||
-                  (!status.configured && (!confirmedNetwork || !validListener(bindHost, port)))
+                  (!joined && (!confirmedNetwork || !validListener(bindHost, port)))
                 }
                 onClick={() => void create()}
               >
@@ -662,7 +698,7 @@ export function PersonalClusterMembers({
           </div>
         </SettingsRow>
       ) : null}
-      {activeMode === "join" ? (
+      {activeMode === "join" && !joinFailed ? (
         <SettingsRow
           title={gt`Join cluster`}
           description={gt`Paste the invitation from the center device.`}
@@ -755,7 +791,22 @@ export function PersonalClusterMembers({
           </div>
         </SettingsRow>
       ) : null}
-      {error && !showingPendingInvitation ? (
+      {joinFailed && error ? (
+        <SettingsRow
+          title={gt`Join request failed`}
+          description={<span role="alert">{error}</span>}
+        >
+          <div className="mt-2">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run({ type: "cancel" })}
+            >{gt`Dismiss`}</Button>
+          </div>
+        </SettingsRow>
+      ) : null}
+      {error && !joinFailed && !showingPendingInvitation ? (
         <SettingsRow
           title={gt`Cluster request failed`}
           description={<span role="alert">{error}</span>}
@@ -764,7 +815,7 @@ export function PersonalClusterMembers({
       {message && !showingPendingInvitation ? (
         <SettingsRow title={gt`My cluster`} description={<span role="status">{message}</span>} />
       ) : null}
-      {status.configured ? (
+      {joined ? (
         <SettingsRow
           title={gt`Conversation access`}
           description={
@@ -786,7 +837,7 @@ export function PersonalClusterMembers({
       ) : null}
       <details className="px-3 py-3 sm:px-4">
         <summary className="cursor-pointer text-sm text-muted-foreground">{gt`Advanced`}</summary>
-        {advanced}
+        {joined ? advanced : null}
         {status.configured && status.role === "gateway" ? (
           <div className="mt-2 space-y-3">
             {!repairOpen ? (

@@ -54,9 +54,17 @@ export const PersonalClusterJoinAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("cancel") }),
 ]);
 export type PersonalClusterJoinAction = typeof PersonalClusterJoinAction.Type;
+export const PersonalClusterJoinFailure = Schema.Literals([
+  "network",
+  "clock-skew",
+  "expired",
+  "rejected",
+  "invalid",
+]);
 export const PersonalClusterJoinResult = Schema.Struct({
   ok: Schema.Boolean,
   message: Schema.NullOr(Schema.String),
+  reason: Schema.optionalKey(PersonalClusterJoinFailure),
   capsule: Schema.NullOr(JoinCapsule),
   gateway: Schema.NullOr(
     Schema.Struct({ id: Id, pin: Pin, host: Endpoint.fields.host, label: Schema.optionalKey(Id) }),
@@ -94,6 +102,7 @@ export const PersonalClusterMembers = Schema.Struct({
       memberPin: Pin,
       state: Schema.Literals(["waiting", "failed"]),
       message: Schema.NullOr(Schema.String),
+      reason: Schema.optionalKey(PersonalClusterJoinFailure),
     }),
   ),
   running: Schema.Boolean,
@@ -123,6 +132,7 @@ export type PersonalClusterEnrollmentAction = typeof PersonalClusterEnrollmentAc
 export const PersonalClusterEnrollmentResult = Schema.Struct({
   ok: Schema.Boolean,
   message: Schema.NullOr(Schema.String),
+  reason: Schema.optionalKey(PersonalClusterJoinFailure),
   identity: Schema.NullOr(PersonalClusterIdentity),
   bundle: Schema.NullOr(Bundle),
 });

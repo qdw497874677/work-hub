@@ -191,6 +191,7 @@ function layerPairingOnboarding(
       register: () => Effect.void,
       setEnabled: () => Effect.void,
       setPinned: () => Effect.void,
+      setClusterRoute: () => Effect.void,
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
     Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
@@ -253,6 +254,54 @@ const registerSwitchedOffEnvironment = Effect.gen(function* () {
 });
 
 describe("connection onboarding", () => {
+  it.effect("saves a direct pairing without switching away from an active cluster route", () =>
+    Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      yield* registry.reconcilePersonalCluster(EnvironmentId.make("cluster-owner"), [
+        { environmentId: PAIRED_ENVIRONMENT_ID, connected: true },
+      ]);
+      expect(yield* onboarding.registerPairing(PAIRING_INPUT)).toBe(PAIRED_ENVIRONMENT_ID);
+      expect(
+        (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID)?.target._tag,
+      ).toBe("PersonalClusterConnectionTarget");
+      expect(
+        (yield* SubscriptionRef.get(registry.clusterRouteChoices)).get(PAIRED_ENVIRONMENT_ID),
+      ).toBe("cluster");
+      yield* registry.selectClusterRoute(PAIRED_ENVIRONMENT_ID, "direct");
+      expect(
+        (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID)?.target._tag,
+      ).toBe("BearerConnectionTarget");
+    }).pipe(Effect.provide(layerPairingOnboarding())),
+  );
+  it.effect(
+    "re-enables a previously disabled independent route without switching from cluster",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        yield* registerSwitchedOffEnvironment;
+        yield* registry.reconcilePersonalCluster(EnvironmentId.make("cluster-owner"), [
+          { environmentId: PAIRED_ENVIRONMENT_ID, connected: true },
+        ]);
+        yield* registry.selectClusterRoute(PAIRED_ENVIRONMENT_ID, "cluster");
+        yield* onboarding.registerPairing(PAIRING_INPUT);
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID)?.target._tag,
+        ).toBe("PersonalClusterConnectionTarget");
+        yield* registry.selectClusterRoute(PAIRED_ENVIRONMENT_ID, "direct");
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID),
+        ).toMatchObject({
+          target: { _tag: "BearerConnectionTarget" },
+          enabled: true,
+        });
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID)
+            ?.unsupportedReason,
+        ).toBeUndefined();
+      }).pipe(Effect.provide(layerPairingOnboarding())),
+  );
   it.effect("prepares a persisted bearer registration from pairing details", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];

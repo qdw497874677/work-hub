@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Rendezvous credentials require cryptographic randomness.
 import * as NodeCrypto from "node:crypto";
 
+import { checkInvitationTime, NetworkEnrollmentError } from "./enrollment.ts";
 import { bundleDigest, structuralCertificatePin, verifyBundle } from "./enrollmentCrypto.ts";
 
 const TTL = 600_000;
@@ -22,7 +23,10 @@ type JoinCapsule = {
 };
 
 function invalid(): never {
-  throw new Error("Invalid or expired join invitation");
+  throw new NetworkEnrollmentError({
+    message: "Invalid or expired join invitation",
+    reason: "invalid",
+  });
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -119,8 +123,8 @@ export function decodeJoinCapsule(encoded: string, now: number): JoinCapsule {
     return invalid();
   }
   const capsule = validateCapsule(parsed);
-  if (!Number.isSafeInteger(now) || now < capsule.issuedAt || now >= capsule.expiresAt)
-    return invalid();
+  if (!Number.isSafeInteger(now) || now < 0) return invalid();
+  checkInvitationTime(capsule, now);
   return capsule;
 }
 

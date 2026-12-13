@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import type * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
+import { NetworkEnrollmentError } from "./enrollment.ts";
 import { certificatePin } from "./enrollmentCrypto.ts";
 
 export type JoinWireRequest =
@@ -255,7 +256,7 @@ export function exchangeJoin(options: {
     const fail = () => {
       if (!settled) {
         settled = true;
-        reject(new Error("Join exchange failed"));
+        reject(new NetworkEnrollmentError({ message: "Join exchange failed", reason: "network" }));
       }
       socket.destroy();
     };

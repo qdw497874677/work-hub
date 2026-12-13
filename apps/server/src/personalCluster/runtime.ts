@@ -47,14 +47,13 @@ import {
   changeEnrollment,
   conversationAuthority,
   saveConversationAccess,
-  NetworkEnrollmentError,
   publicEnrollment,
   readNetworkConfig,
   tlsForEnrollment,
 } from "./enrollmentStore.ts";
 import { startNetworkNode, type NetworkNodeOptions } from "./node.ts";
 import { createJoinWorkflow } from "./joinWorkflow.ts";
-import type { EnrollmentAction } from "./enrollment.ts";
+import { type EnrollmentAction, isEnrollmentError } from "./enrollment.ts";
 import * as SharedResourceRegistry from "../sharedResources/Registry.ts";
 import * as ResourcePeer from "../sharedResources/peer.ts";
 import * as MemberCache from "../sharedResources/MemberCache.ts";
@@ -104,7 +103,6 @@ type Config = ReturnType<typeof parseNetworkConfig>;
 type Roster = Extract<Config, { role: unknown }>;
 type Node = Awaited<ReturnType<typeof startNetworkNode>>;
 type Problem = "not-configured" | "policy" | "invalid-config" | "startup-failed" | "persist-failed";
-const isEnrollmentError = Schema.is(NetworkEnrollmentError);
 const descriptorRequest = "work-hub.environment-descriptor.v1";
 const decodeDescriptor = Schema.decodeUnknownSync(
   Schema.fromJsonString(ExecutionEnvironmentDescriptor),
@@ -531,6 +529,8 @@ const make = Effect.gen(function* () {
         }
         return {
           ok: false,
+          ...(isEnrollmentError(changed.failure) &&
+            changed.failure.reason && { reason: changed.failure.reason }),
           message: isEnrollmentError(changed.failure)
             ? changed.failure.message
             : "Could not persist enrollment. Check the local state and retry.",

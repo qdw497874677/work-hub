@@ -128,6 +128,15 @@ describe("join workflow", () => {
       expect(gatewayRoster?.pending).toEqual([]);
       expect((memberRoster as EnrollmentRoster | null)?.pending).toEqual([]);
       expect(
+        await client.handle({ type: "join", capsule, expectedGatewayPin: certificatePin(g.cert) }),
+      ).toMatchObject({
+        ok: false,
+        reason: "rejected",
+      });
+      expect(client.joining()).toMatchObject({ state: "failed", reason: "rejected" });
+      expect((await client.handle({ type: "cancel" })).ok).toBe(true);
+      expect(client.joining()).toBeNull();
+      expect(
         (
           await server.handle({
             type: "approve",

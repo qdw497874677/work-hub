@@ -117,6 +117,7 @@ export const clientSessionLabel = (client: AuthClientMetadata | undefined): stri
 
 export interface AuthenticatedSession {
   readonly sessionId: AuthSessionId;
+  readonly issuedWithScopedPermissions?: true;
   readonly subject: string;
   readonly method: ServerAuthSessionMethod;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -901,6 +902,9 @@ export const make = Effect.gen(function* () {
         subject: session.subject,
         method: session.method,
         scopes: session.scopes,
+        ...(session.issuedWithScopedPermissions
+          ? { issuedWithScopedPermissions: true as const }
+          : {}),
         ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
         ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
       })),
@@ -989,6 +993,7 @@ export const make = Effect.gen(function* () {
             authenticated: true,
             auth: descriptor,
             ...authScopeResponse(session.scopes),
+            ...(session.issuedWithScopedPermissions ? { issuedWithScopedPermissions: true } : {}),
             sessionMethod: session.method,
             sessionId: session.sessionId,
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),

@@ -125,6 +125,7 @@ export function authScopeRequiredResponse(requiredPermission: AuthEnvironmentSco
 
 export interface SessionGrantInput {
   readonly authenticated: boolean;
+  readonly issuedWithScopedPermissions?: true | undefined;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope> | undefined;
   readonly permissions?: ReadonlyArray<AuthEnvironmentScope> | undefined;
   readonly auth?: { readonly serverUpdateScope?: string | undefined } | undefined;
@@ -146,6 +147,7 @@ export function sessionHasLegacyPermissions(session: SessionGrantInput): boolean
   const permissions = session.permissions;
   return (
     session.authenticated &&
+    !session.issuedWithScopedPermissions &&
     permissions !== undefined &&
     permissions.every((scope) => legacyScopes.has(scope)) &&
     Object.values(legacyParents).some((parent) => permissions.includes(parent))
@@ -540,6 +542,8 @@ export const AuthSessionState = Schema.Struct({
   auth: ServerAuthDescriptor,
   scopes: Schema.optionalKey(AuthEnvironmentScopes),
   permissions: authScopeResponseFields.permissions,
+  /** A deliberately narrow grant can look identical to a pre-split one. For notices only. */
+  issuedWithScopedPermissions: Schema.optionalKey(Schema.Literal(true)),
   sessionMethod: Schema.optionalKey(ServerAuthSessionMethod),
   /** This client's own session, so it can tell what it did from what another client did. */
   sessionId: Schema.optionalKey(AuthSessionId),

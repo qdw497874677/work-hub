@@ -24,6 +24,7 @@ import { cn } from "../../lib/utils";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useEnvironmentQuery } from "../../state/query";
+import { useClusterThreadRoute } from "./useClusterThreadRoute";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -74,6 +75,15 @@ function taskScheduleLine(
 }
 
 export function ThreadAutomationsPanel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const clusterRoute = useClusterThreadRoute(props.environmentId);
+  if (clusterRoute) return null;
+  return <AvailableThreadAutomationsPanel {...props} />;
+}
+
+function AvailableThreadAutomationsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {

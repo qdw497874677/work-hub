@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AuthSessionId, AuthStandardClientScopes } from "@t3tools/contracts";
+import {
+  AuthSessionId,
+  AuthStandardClientScopes,
+  sessionHasLegacyPermissions,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { memberRouteSessionState } from "./memberSession.ts";
@@ -22,6 +26,7 @@ describe("member route session", () => {
   it.effect("returns the actual C session with only supported coarse permissions", () =>
     Effect.gen(function* () {
       const state = yield* memberRouteSessionState(session, descriptor, () => true);
+      expect(sessionHasLegacyPermissions(state)).toBe(false);
       expect(state).toMatchObject({
         authenticated: true,
         auth: descriptor,

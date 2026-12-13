@@ -7,13 +7,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import type { EnrollmentAction } from "./enrollment.ts";
-import {
-  changeEnrollment,
-  NetworkEnrollmentError,
-  publicEnrollment,
-  readNetworkConfig,
-} from "./enrollmentStore.ts";
+import { type EnrollmentAction, NetworkEnrollmentError } from "./enrollment.ts";
+import { changeEnrollment, publicEnrollment, readNetworkConfig } from "./enrollmentStore.ts";
 
 export const runEnrollmentAction = Effect.fn("PersonalCluster.runEnrollmentAction")(function* (
   config: ServerConfig.ServerConfig["Service"],

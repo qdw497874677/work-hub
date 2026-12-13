@@ -139,8 +139,20 @@ describe("offline personal network enrollment", () => {
       expect(() =>
         applyEnrollment(m, member, { type: "finish", bundle: approval }, now + 600_000),
       ).toThrow();
+      const startCenter = { type: "init", role: "gateway", listen: gatewayEndpoint } as const;
+      expect(() => applyEnrollment(m, member, startCenter, now + 5)).toThrow();
       g = applyEnrollment(g, gateway, { type: "remove", peerId: member.id }, now + 5).state;
       m = applyEnrollment(m, member, { type: "remove", peerId: gateway.id }, now + 5).state;
+      expect(applyEnrollment(m, member, startCenter, now + 6).state).toMatchObject({
+        id: member.id,
+        cert: member.cert,
+        role: "gateway",
+        listen: gatewayEndpoint,
+        enabled: false,
+        peers: [],
+        pending: [],
+        completed: [],
+      });
       expect(m.enabled).toBe(false);
       expect(() =>
         applyEnrollment(

@@ -205,6 +205,7 @@ export class EnvironmentRegistry extends Context.Service<
     readonly setEnabled: (
       environmentId: EnvironmentId,
       enabled: boolean,
+      options?: { readonly independentOnly?: boolean },
     ) => Effect.Effect<
       void,
       | EnvironmentNotRegisteredError
@@ -221,6 +222,7 @@ export class EnvironmentRegistry extends Context.Service<
     readonly setCompatibility: (
       environmentId: EnvironmentId,
       error: ConnectionBlockedError | null,
+      options?: { readonly independentOnly?: boolean },
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
     readonly state: (
       environmentId: EnvironmentId,
@@ -1626,12 +1628,23 @@ export const make = Effect.gen(function* () {
   const setEnabled = Effect.fn("EnvironmentRegistry.setEnabled")(function* (
     environmentId: EnvironmentId,
     enabled: boolean,
+    options?: { readonly independentOnly?: boolean },
   ) {
     yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         const entry = yield* getEntry(environmentId);
         if (entry.target._tag === "PersonalClusterConnectionTarget") {
+          if (options?.independentOnly === true) {
+            const independent = (yield* Ref.get(independentEntries)).get(environmentId);
+            if (independent !== undefined && independent.enabled !== enabled) {
+              yield* registrations.setEnabled(environmentId, enabled);
+              yield* Ref.update(independentEntries, (current) =>
+                new Map(current).set(environmentId, { ...independent, enabled }),
+              );
+            }
+            return;
+          }
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
             detail: "Personal network routes are managed by the owner.",
@@ -1763,11 +1776,18 @@ export const make = Effect.gen(function* () {
   const setCompatibility = Effect.fn("EnvironmentRegistry.setCompatibility")(function* (
     environmentId: EnvironmentId,
     error: ConnectionBlockedError | null,
+    options?: { readonly independentOnly?: boolean },
   ) {
     yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
-        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        const active = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        const hiddenIndependent =
+          active?.target._tag === "PersonalClusterConnectionTarget" &&
+          options?.independentOnly === true;
+        const entry = hiddenIndependent
+          ? (yield* Ref.get(independentEntries)).get(environmentId)
+          : active;
         if (
           entry === undefined ||
           (entry.unsupportedReason === (error?.message ?? undefined) &&
@@ -1788,6 +1808,12 @@ export const make = Effect.gen(function* () {
                 unsupportedReason: error.message,
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
               };
+        if (hiddenIndependent) {
+          yield* Ref.update(independentEntries, (current) =>
+            new Map(current).set(environmentId, next),
+          );
+          return;
+        }
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) =>

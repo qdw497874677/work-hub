@@ -63,12 +63,12 @@ async function setup(beforeApproval?: () => Promise<void>) {
       return result.bundle!;
     },
   });
-  function request(invite: string) {
+  function request(invite: string, memberTime = now) {
     const result = applyEnrollment(
       memberRoster,
       member,
       { type: "request", bundle: invite, expectedPeerPin: gatewayPin },
-      now,
+      memberTime,
     );
     memberRoster = result.state;
     return result.bundle!;
@@ -82,8 +82,13 @@ async function setup(beforeApproval?: () => Promise<void>) {
     member,
     getRoster: () => roster,
     getMemberRoster: () => memberRoster,
-    finish: (bundle: string) => {
-      memberRoster = applyEnrollment(memberRoster, member, { type: "finish", bundle }, now).state;
+    finish: (bundle: string, memberTime = now) => {
+      memberRoster = applyEnrollment(
+        memberRoster,
+        member,
+        { type: "finish", bundle },
+        memberTime,
+      ).state;
     },
     remove: () => {
       roster = applyEnrollment(roster, gateway, { type: "remove", peerId: member.id }, now).state;
@@ -95,6 +100,23 @@ async function setup(beforeApproval?: () => Promise<void>) {
 }
 
 describe("one-time join invitations", () => {
+  it("allows a slightly slow member clock without extending the signed invitation deadline", async () => {
+    const s = await setup();
+    const encoded = s.coordinator.create();
+    const capsule = decodeJoinCapsule(encoded, 1_000_000 - 26);
+    expect(() => decodeJoinCapsule(encoded, 1_000_000 - 60_000)).toThrow();
+    const invite = await s.coordinator.redeem(capsule.token, "member", s.memberPin);
+    expect(() => s.request(invite, 1_000_000 - 60_000)).toThrow();
+    expect(() => s.request(invite, capsule.expiresAt)).toThrow();
+    await s.coordinator.submit(capsule.token, s.memberPin, s.request(invite, 1_000_000 - 26));
+    const approval = await s.coordinator.approve(
+      s.coordinator.pending()[0]!.requestDigest,
+      s.memberPin,
+    );
+    s.finish(approval, 1_000_000 - 1);
+    expect(s.getMemberRoster().peers[0]?.id).toBe("gateway");
+  });
+
   it("uses signed enrollment, an independent approval pin and exact claimant-only replay", async () => {
     const s = await setup();
     const capsule = decodeJoinCapsule(s.coordinator.create(), 1_000_000);

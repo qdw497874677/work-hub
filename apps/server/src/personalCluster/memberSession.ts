@@ -35,6 +35,7 @@ export function memberRouteSessionState(
     authenticated: true,
     auth: descriptor,
     ...authScopeResponse([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+    issuedWithScopedPermissions: true,
     sessionMethod: session.method,
     sessionId: session.sessionId,
     expiresAt: DateTime.toUtc(session.expiresAt),

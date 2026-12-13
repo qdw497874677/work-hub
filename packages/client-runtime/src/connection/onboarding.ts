@@ -244,9 +244,11 @@ const registerPairingConnection = Effect.fn(
   if (!(yield* registry.register(registration, { knownAddressOnly }))) {
     return registration.target.environmentId;
   }
-  yield* registry.setCompatibility(registration.target.environmentId, null);
+  yield* registry.setCompatibility(registration.target.environmentId, null, {
+    independentOnly: true,
+  });
   yield* registry
-    .setEnabled(registration.target.environmentId, true)
+    .setEnabled(registration.target.environmentId, true, { independentOnly: true })
     .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
   return registration.target.environmentId;
 });
@@ -537,9 +539,9 @@ const registerSshConnection = Effect.fn(
         ),
       );
       if (registered) {
-        yield* registry.setCompatibility(environmentId, null);
+        yield* registry.setCompatibility(environmentId, null, { independentOnly: true });
         yield* registry
-          .setEnabled(environmentId, true)
+          .setEnabled(environmentId, true, { independentOnly: true })
           .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
       }
       return environmentId;

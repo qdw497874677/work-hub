@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
+import { environmentCatalog } from "../connection/catalog";
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
@@ -20,8 +21,13 @@ interface LegacyPermissionEnvironment {
 const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   get(environmentSummaries.identitiesAtom).filter(({ environmentId }) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
+    const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target._tag;
     return (
-      session._tag === "Success" && !session.waiting && sessionHasLegacyPermissions(session.value)
+      session._tag === "Success" &&
+      !session.waiting &&
+      target !== undefined &&
+      target !== "PersonalClusterConnectionTarget" &&
+      sessionHasLegacyPermissions(session.value)
     );
   }),
 ).pipe(Atom.withLabel("web-legacy-permission-environments"));
@@ -30,6 +36,8 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
 const unscopedEnvironmentIdsAtom = Atom.make((get) =>
   get(environmentSummaries.environmentIdsAtom).filter((environmentId) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
+    const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target._tag;
+    if (target === undefined || target === "PersonalClusterConnectionTarget") return false;
     return (
       session._tag !== "Success" || session.waiting || sessionHasLegacyPermissions(session.value)
     );

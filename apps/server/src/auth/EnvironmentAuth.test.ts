@@ -1,6 +1,11 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t3tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  connectDeviceVerificationCode,
+  sessionGrantsScope,
+  sessionHasLegacyPermissions,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -515,6 +520,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
         expect(token.scope).toBe("orchestration:read");
         expect(session.scopes).toEqual(["orchestration:read"]);
+        const state = yield* serverAuth.getSessionState(makeBearerRequest(token.access_token));
+        expect(sessionHasLegacyPermissions(state)).toBe(false);
+        expect(
+          sessionHasLegacyPermissions({ authenticated: true, permissions: state.permissions }),
+        ).toBe(true);
+        expect(sessionGrantsScope(state, "orchestration:operate")).toBe(false);
+        expect(sessionGrantsScope(state, "filesystem:read")).toBe(false);
         expect((yield* serverAuth.listPairingLinks()).map((link) => link.id)).not.toContain(
           pairingCredential.id,
         );

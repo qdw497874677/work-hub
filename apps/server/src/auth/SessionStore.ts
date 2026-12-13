@@ -55,6 +55,7 @@ export interface IssuedSession {
 
 export interface VerifiedSession {
   readonly sessionId: AuthSessionId;
+  readonly issuedWithScopedPermissions?: true;
   readonly token: string;
   readonly method: ServerAuthSessionMethod;
   readonly client: AuthClientMetadata;
@@ -505,6 +506,8 @@ const SessionClaims = Schema.Struct({
   plk: Schema.optionalKey(Schema.Literal(1)),
   /** Signed, so only sessions issued as renewable can renew. */
   rnw: Schema.optionalKey(Schema.Literal(1)),
+  /** Renewal preserves the original grant's generation, including absence on old tokens. */
+  scoped: Schema.optionalKey(Schema.Literal(true)),
   iat: Schema.Number,
   exp: Schema.Number,
 });
@@ -744,6 +747,7 @@ const make = Effect.gen(function* () {
         sid: sessionId,
         sub: input?.subject ?? "browser",
         scopes: input?.scopes ?? AuthStandardClientScopes,
+        scoped: true,
         method: input?.method ?? "browser-session-cookie",
         ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
@@ -925,6 +929,7 @@ const make = Effect.gen(function* () {
         expiresAt: rowHoldsDeadline ? row.value.expiresAt : expiresAt.value,
         subject: claims.sub,
         scopes: row.value.scopes,
+        ...(claims.scoped ? { issuedWithScopedPermissions: true as const } : {}),
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),

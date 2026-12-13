@@ -7,7 +7,12 @@ import type {
   PersonalClusterMembers,
 } from "@t3tools/contracts";
 
-import type { EnrollmentAction, EnrollmentRoster } from "./enrollment.ts";
+import {
+  type EnrollmentAction,
+  type EnrollmentRoster,
+  isEnrollmentError,
+  NetworkEnrollmentError,
+} from "./enrollment.ts";
 import { certificatePin } from "./enrollmentCrypto.ts";
 import { createJoinInviteCoordinator, decodeJoinCapsule } from "./joinInvites.ts";
 import { exchangeJoin, listenForJoin } from "./joinTransport.ts";
@@ -19,6 +24,12 @@ const INTERVAL = 2_000;
 
 function result(ok: boolean, message: string | null = null): PersonalClusterJoinResult {
   return { ok, message, capsule: null, gateway: null };
+}
+
+function failure(error: unknown) {
+  return isEnrollmentError(error)
+    ? { message: error.message, ...(error.reason && { reason: error.reason }) }
+    : { message: "Join failed" };
 }
 
 function shareHost(host: string): string {
@@ -95,7 +106,11 @@ export function createJoinWorkflow(options: {
     return options
       .enroll(action, () => guard() && options.allowed() && !closed)
       .then((output) => {
-        if (!output.ok) throw new Error("Enrollment failed");
+        if (!output.ok)
+          throw new NetworkEnrollmentError({
+            message: "Enrollment failed",
+            ...(output.reason && { reason: output.reason }),
+          });
         return output;
       });
   }
@@ -263,9 +278,14 @@ export function createJoinWorkflow(options: {
   async function startJoin(encoded: string, expectedPin: string, version: number, allow: boolean) {
     if (joining || background || starting) throw new Error("A join is already active");
     starting = true;
+    let applicant: { gatewayId: string; memberPin: string } | undefined;
     try {
       const capsule = decodeJoinCapsule(encoded, Date.now());
-      if (capsule.gatewayPin !== expectedPin) throw new Error("Gateway pin does not match");
+      if (capsule.gatewayPin !== expectedPin)
+        throw new NetworkEnrollmentError({
+          message: "Gateway pin does not match",
+          reason: "invalid",
+        });
       const controller = new AbortController();
       abort = controller;
       const guard = () =>
@@ -289,13 +309,18 @@ export function createJoinWorkflow(options: {
         local,
         signal: controller.signal,
       };
-      joining = {
+      const identity = {
         gatewayId: capsule.gatewayId,
         memberPin: certificatePin(local.cert),
-        state: "waiting",
-        message: null,
       };
-      options.changed();
+      applicant = identity;
+      function checkReply(accepted: boolean): asserts accepted {
+        if (Date.now() >= capsule.expiresAt)
+          throw new NetworkEnrollmentError({ message: "Invitation expired", reason: "expired" });
+        if (!guard()) throw new Error("Join cancelled");
+        if (!accepted)
+          throw new NetworkEnrollmentError({ message: "Invitation rejected", reason: "rejected" });
+      }
       const memberLabel = capsule.gatewayLabel ? await options.label?.() : undefined;
       if (!guard()) throw new Error("Join cancelled");
       const invitation = await exchangeJoin({
@@ -307,7 +332,7 @@ export function createJoinWorkflow(options: {
           ...(memberLabel && { memberLabel }),
         },
       });
-      if (!guard() || invitation.status !== "invite") throw new Error("Invitation rejected");
+      checkReply(invitation.status === "invite");
       withdraw = async () => {
         const response = await exchangeJoin({
           host: connection.host,
@@ -328,7 +353,10 @@ export function createJoinWorkflow(options: {
         ...connection,
         request: { type: "submit", token: capsule.token, request: request.bundle },
       });
-      if (!guard() || submitted.status !== "pending") throw new Error("Join rejected");
+      checkReply(submitted.status === "pending");
+      const waiting = { ...identity, state: "waiting" as const, message: null };
+      joining = waiting;
+      options.changed();
       const run = async () => {
         try {
           while (guard()) {
@@ -340,15 +368,27 @@ export function createJoinWorkflow(options: {
                 ...connection,
                 request: { type: "result", token: capsule.token },
               });
-            } catch {
+            } catch (error) {
+              if (!guard()) break;
+              if (!isEnrollmentError(error) || error.reason !== "network") throw error;
+              if (joining?.reason !== "network") {
+                joining = { ...waiting, reason: "network" };
+                options.changed();
+              }
               continue;
             }
             if (!guard()) break;
             if (status.status === "refused") {
               withdraw = null;
-              throw new Error("Join rejected or expired");
+              throw new NetworkEnrollmentError({ message: "Join rejected", reason: "rejected" });
             }
-            if (status.status === "pending") continue;
+            if (status.status === "pending") {
+              if (joining !== waiting) {
+                joining = waiting;
+                options.changed();
+              }
+              continue;
+            }
             if (status.status !== "approved") throw new Error("Invalid gateway response");
             await enroll({ type: "finish", bundle: status.bundle }, guard);
             withdraw = null;
@@ -360,15 +400,11 @@ export function createJoinWorkflow(options: {
             options.changed();
             return;
           }
-          if (active(version) && !controller.signal.aborted) throw new Error("Invitation expired");
+          if (active(version) && !controller.signal.aborted)
+            throw new NetworkEnrollmentError({ message: "Invitation expired", reason: "expired" });
         } catch (error) {
           if (active(version) && !controller.signal.aborted) {
-            joining = {
-              gatewayId: capsule.gatewayId,
-              memberPin: certificatePin(local.cert),
-              state: "failed",
-              message: error instanceof Error ? error.message : "Join failed",
-            };
+            joining = { ...identity, state: "failed", ...failure(error) };
             options.changed();
           }
         }
@@ -377,6 +413,16 @@ export function createJoinWorkflow(options: {
         if (background === task) background = null;
       });
       background = task;
+    } catch (error) {
+      if (active(version)) {
+        abort?.abort();
+        abort = null;
+        if (applicant) {
+          joining = { ...applicant, state: "failed", ...failure(error) };
+          options.changed();
+        }
+      }
+      throw error;
     } finally {
       starting = false;
     }
@@ -422,15 +468,7 @@ export function createJoinWorkflow(options: {
         options.changed();
         return result(true);
       } catch (error) {
-        if (input.type === "join" && active(version) && !background && !starting) {
-          abort?.abort();
-          abort = null;
-          if (joining && joining.state === "waiting") {
-            joining = { ...joining, state: "failed", message: "Unable to join gateway" };
-            options.changed();
-          }
-        }
-        return result(false, error instanceof Error ? error.message : "Join failed");
+        return { ...result(false), ...failure(error) };
       }
     },
     pending: () => coordinator?.pending() ?? [],

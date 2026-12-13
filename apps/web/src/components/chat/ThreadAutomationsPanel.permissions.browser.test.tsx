@@ -1,7 +1,14 @@
 import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({
+  allowed: true,
+  cluster: false,
+  query: vi.fn(),
+  toggle: vi.fn(),
+  run: vi.fn(),
+}));
+vi.mock(import("./useClusterThreadRoute"), () => ({ useClusterThreadRoute: () => state.cluster }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -25,7 +32,10 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
 });
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
+  useEnvironmentQuery: (() => {
+    state.query();
+    return { data: { tasks: [task] }, error: null };
+  }) as never,
 }));
 
 import { act, render as renderUi } from "../../../test/render";
@@ -43,6 +53,8 @@ const task = {
 
 async function setup() {
   state.allowed = true;
+  state.cluster = false;
+  state.query.mockReset();
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
 
@@ -62,8 +74,24 @@ async function setup() {
     container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
 
   const environment = stack.move();
-  return { renderPanel, byLabel, [Symbol.asyncDispose]: () => environment.disposeAsync() };
+  return {
+    renderPanel,
+    byLabel,
+    container,
+    [Symbol.asyncDispose]: () => environment.disposeAsync(),
+  };
 }
+it("does not fetch or show automations over a cluster route and restores them on direct", async () => {
+  await using fixture = await setup();
+  state.cluster = true;
+  await fixture.renderPanel();
+  expect(state.query).not.toHaveBeenCalled();
+  expect(fixture.container.querySelector("[data-thread-automations-panel]")).toBeNull();
+  state.cluster = false;
+  await fixture.renderPanel();
+  expect(state.query).toHaveBeenCalled();
+  expect(fixture.container.querySelector("[data-thread-automations-panel]")).not.toBeNull();
+});
 it.each([true, false])("runs scheduled work only with task permission (%s)", async (allowed) => {
   await using fixture = await setup();
   const { renderPanel, byLabel } = fixture;

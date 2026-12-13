@@ -349,13 +349,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         const payload = base64UrlEncode(claims);
         return signer.sign(payload).pipe(Effect.map((signature) => `${payload}.${signature}`));
       };
-      const legacyToken = yield* resign(currentClaims.replace('"v":1', '"v":2'));
+      const legacyToken = yield* resign(
+        currentClaims.replace('"v":1', '"v":2').replace(',"scoped":true', ""),
+      );
       const editedToken = yield* resign(
         currentClaims.replace(/"scopes":\[[^\]]*\]/, '"scopes":["access:write"]'),
       );
 
-      expect((yield* sessions.verify(issued.token)).scopes).toEqual(legacyScopes);
-      expect((yield* sessions.verify(legacyToken)).scopes).toEqual(legacyScopes);
+      const fresh = yield* sessions.verify(issued.token);
+      const legacy = yield* sessions.verify(legacyToken);
+      expect(fresh.scopes).toEqual(legacyScopes);
+      expect(legacy.scopes).toEqual(legacyScopes);
+      expect(fresh.issuedWithScopedPermissions).toBe(true);
+      expect(legacy.issuedWithScopedPermissions).toBeUndefined();
       expect((yield* sessions.verify(editedToken)).scopes).toEqual(legacyScopes);
     }).pipe(
       Effect.provide(
