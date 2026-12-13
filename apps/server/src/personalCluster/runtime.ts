@@ -42,7 +42,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { allowsRemoteClients } from "../policy/managedLimits.ts";
-import { parseNetworkConfig, prepareNetworkNode } from "./config.ts";
+import { networkCertificatePin, parseNetworkConfig, prepareNetworkNode } from "./config.ts";
 import {
   changeEnrollment,
   conversationAuthority,
@@ -54,6 +54,7 @@ import {
 } from "./enrollmentStore.ts";
 import { startNetworkNode, type NetworkNodeOptions } from "./node.ts";
 import { createJoinWorkflow } from "./joinWorkflow.ts";
+import type { EnrollmentAction } from "./enrollment.ts";
 import * as SharedResourceRegistry from "../sharedResources/Registry.ts";
 import * as ResourcePeer from "../sharedResources/peer.ts";
 import * as MemberCache from "../sharedResources/MemberCache.ts";
@@ -170,7 +171,7 @@ const openNode = Effect.fn("PersonalCluster.openNode")(function* (
       }),
     catch: (): Problem => "startup-failed",
   });
-  return { node, id, connector };
+  return { node, id, connector, pin: options.identity?.pin };
 });
 
 const make = Effect.gen(function* () {
@@ -214,11 +215,12 @@ const make = Effect.gen(function* () {
       ? (await run(serverEnvironment.getDescriptor)).label.slice(0, 256)
       : (environmentId ?? "");
   let access: string | null = null;
-  const hasAccess = () =>
-    access !== null && config?.version === 2 && conversationAuthority(config) === access;
+  let legacyPin: string | null = null;
+  const currentAuthority = () =>
+    config && "role" in config ? conversationAuthority(config, environmentId, legacyPin) : null;
+  const hasAccess = () => access !== null && currentAuthority() === access;
   const conversations = makeConversations({
-    current: () =>
-      config?.version === 2 && config.enabled && allowsRemoteClients(policy) ? node : null,
+    current: () => (config?.enabled && allowsRemoteClients(policy) ? node : null),
     local: () => environmentId,
     allowed: hasAccess,
     label,
@@ -245,7 +247,7 @@ const make = Effect.gen(function* () {
   });
   const membersSnapshot = (): PersonalClusterMembers => ({
     running: node !== null && config?.enabled === true,
-    ...(config === null || config.version === 2 ? { conversationAccess: hasAccess() } : {}),
+    conversationAccess: hasAccess(),
     ...(host && { suggestedHost: host }),
     ...(config?.version === 2 && config.listen && { listen: config.listen }),
     members:
@@ -310,28 +312,26 @@ const make = Effect.gen(function* () {
           resourceConnectionGeneration++;
         } else connected.delete(id);
       },
-      roster.version === 2
-        ? (source, packet, signal) =>
-            conversations.control(source, packet) ??
-            (packet === descriptorRequest && serverEnvironment
-              ? run(serverEnvironment.getDescriptor.pipe(Effect.map((d) => JSON.stringify(d))), {
+      (source, packet, signal) =>
+        conversations.control(source, packet) ??
+        (roster.version === 2 && packet === descriptorRequest && serverEnvironment
+          ? run(serverEnvironment.getDescriptor.pipe(Effect.map((d) => JSON.stringify(d))), {
+              signal,
+            })
+          : ResourcePeer.isResourcePacket(packet) && resourceRegistry && admitted(source)
+            ? run(
+                ResourcePeer.serveResourcePacket(
+                  resourceRegistry,
+                  source,
+                  packet,
+                  newPacketCache,
+                  () => packetCache === newPacketCache && admitted(source),
+                ),
+                {
                   signal,
-                })
-              : ResourcePeer.isResourcePacket(packet) && resourceRegistry && admitted(source)
-                ? run(
-                    ResourcePeer.serveResourcePacket(
-                      resourceRegistry,
-                      source,
-                      packet,
-                      newPacketCache,
-                      () => packetCache === newPacketCache && admitted(source),
-                    ),
-                    {
-                      signal,
-                    },
-                  )
-                : Promise.reject(new Error("Unsupported application request")))
-        : undefined,
+                },
+              )
+            : Promise.reject(new Error("Unsupported application request"))),
       () => {
         conversations.refresh();
         changed();
@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
                   node.getDirectory().some((m) => m.id === id && m.connected)),
             })
           : undefined,
-      roster.version === 2 ? conversations.accept : undefined,
+      conversations.accept,
     ).pipe(Effect.provide(dependencies), Effect.result);
     if (result._tag === "Failure") {
       problem = result.failure;
@@ -365,6 +365,7 @@ const make = Effect.gen(function* () {
     node = result.success.node;
     connector = result.success.connector;
     environmentId = result.success.id;
+    if (roster.version === 1) legacyPin = result.success.pin ?? null;
     conversations.refresh();
     problem = null;
   });
@@ -420,15 +421,25 @@ const make = Effect.gen(function* () {
     if (!config || !("role" in config)) problem = "not-configured";
     else {
       environmentId = yield* identity.getEnvironmentId;
-      if (config.version === 2) {
-        const fs = yield* FileSystem.FileSystem;
-        const stored = yield* fs
-          .readFileString(path.join(stateDir, "personal-network", "conversation-access.json"))
-          .pipe(Effect.orElseSucceed(() => ""));
-        const authority = conversationAuthority(config);
-        if (authority && config.id === environmentId && stored === `${authority}\n`)
-          access = authority;
+      const fs = yield* FileSystem.FileSystem;
+      if (config.version === 1) {
+        legacyPin = yield* fs
+          .readFileString(path.join(stateDir, "personal-network", "node.pem"))
+          .pipe(
+            Effect.flatMap((cert) =>
+              Effect.try({
+                try: () => networkCertificatePin(cert),
+                catch: (): Problem => "invalid-config",
+              }),
+            ),
+            Effect.orElseSucceed(() => null),
+          );
       }
+      const stored = yield* fs
+        .readFileString(path.join(stateDir, "personal-network", "conversation-access.json"))
+        .pipe(Effect.orElseSucceed(() => ""));
+      const authority = currentAuthority();
+      if (authority && stored === `${authority}\n`) access = authority;
       if (config.enabled) yield* Effect.uninterruptible(launch(config));
     }
   }
@@ -485,7 +496,7 @@ const make = Effect.gen(function* () {
   );
 
   const enrollGuarded = Effect.fn("PersonalCluster.enroll")(
-    function* (action: PersonalClusterEnrollmentAction, guard: () => boolean = () => true) {
+    function* (action: EnrollmentAction, guard: () => boolean = () => true) {
       if (!guard())
         return {
           ok: false,
@@ -547,9 +558,9 @@ const make = Effect.gen(function* () {
   );
   const setAccess = Effect.fn("PersonalCluster.setConversationAccess")(
     function* (allow: boolean, guard: () => boolean = () => true) {
-      if (!guard() || config?.version !== 2 || (allow && !allowsRemoteClients(policy)))
+      if (!guard() || !config || !("role" in config) || (allow && !allowsRemoteClients(policy)))
         return false;
-      const authority = allow ? conversationAuthority(config) : null;
+      const authority = allow ? currentAuthority() : null;
       if (allow && !authority) return false;
       if (!allow) {
         access = null;
@@ -590,9 +601,13 @@ const make = Effect.gen(function* () {
           gateway: null,
         })),
       );
-    const handle = Effect.promise(() => activeWorkflow.handle(action));
-    // Cancellation must serialize with the commit that consumes the invitation, not its network round trips.
-    return action.type === "cancel" ? lock.withPermits(1)(handle) : handle;
+    if (action.type === "cancel")
+      return Effect.sync(activeWorkflow.prepareCancellation).pipe(
+        lock.withPermits(1),
+        Effect.flatMap((finish) => Effect.promise(finish)),
+        Effect.uninterruptible,
+      );
+    return Effect.promise(() => activeWorkflow.handle(action));
   };
   const openMember = (
     id: string,

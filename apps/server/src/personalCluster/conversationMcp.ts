@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   isManagedSettingPath,
+  OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListInput,
   OrchestratorMcpThreadReadInput,
@@ -24,34 +25,67 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import { unavailable } from "../mcp/threadAccess.ts";
+import { assertLiveCaller, readCaller, unavailable } from "../mcp/threadAccess.ts";
+import { callerLinkOrigin } from "../mcp/linkOrigin.ts";
 import * as PersonalCluster from "./runtime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 
-const tools = {
-  t3_thread_list: OrchestratorMcpThreadListInput,
-  t3_thread_search: ThreadToolkit.tools.t3_thread_search.parametersSchema,
-  t3_thread_read: OrchestratorMcpThreadReadInput,
-  t3_thread_send: OrchestratorMcpThreadSendInput,
-  t3_thread_wait: OrchestratorMcpThreadWaitInput,
-} as const;
+export const readConversationCaller = Effect.fn("conversationMcp.readCaller")(function* () {
+  const context = yield* readCaller();
+  if (
+    context.scope.client !== undefined ||
+    context.caller === undefined ||
+    callerLinkOrigin(context) !== undefined
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Only a live local thread can use personal-cluster conversations.",
+    });
+  }
+  yield* assertLiveCaller(context);
+  return { caller: context.caller, limits: context.limits };
+});
 
-const envelope = Schema.Struct({
-  tool: Schema.Literals(Object.keys(tools) as Array<keyof typeof tools>),
+const envelope = {
   sender: Schema.Struct({ threadId: ThreadId, title: Schema.String }),
   limits: Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
-  arguments: Schema.Unknown,
-});
-const decodeEnvelope = Schema.decodeUnknownEffect(envelope);
-const decodeSource = Schema.decodeEffect(EnvironmentId);
-const decoders = {
-  t3_thread_list: Schema.decodeUnknownEffect(tools.t3_thread_list),
-  t3_thread_search: Schema.decodeUnknownEffect(tools.t3_thread_search),
-  t3_thread_read: Schema.decodeUnknownEffect(tools.t3_thread_read),
-  t3_thread_send: Schema.decodeUnknownEffect(tools.t3_thread_send),
-  t3_thread_wait: Schema.decodeUnknownEffect(tools.t3_thread_wait),
 };
+const decodeEnvelope = Schema.decodeUnknownEffect(
+  Schema.Union([
+    Schema.Struct({
+      ...envelope,
+      tool: Schema.Literal("t3_thread_list"),
+      arguments: OrchestratorMcpThreadListInput,
+    }),
+    Schema.Struct({
+      ...envelope,
+      tool: Schema.Literal("t3_thread_search"),
+      arguments: ThreadToolkit.tools.t3_thread_search.parametersSchema,
+    }),
+    Schema.Struct({
+      ...envelope,
+      tool: Schema.Literal("t3_thread_read"),
+      arguments: OrchestratorMcpThreadReadInput,
+    }),
+    Schema.Struct({
+      ...envelope,
+      tool: Schema.Literal("t3_thread_send"),
+      arguments: Schema.Struct({
+        threadId: ThreadId,
+        message: OrchestratorMcpThreadSendInput.fields.message,
+        mode: Schema.optional(Schema.Literals(["auto", "queue", "steer"])),
+        clientRequestId: OrchestratorMcpClientRequestId,
+      }),
+    }),
+    Schema.Struct({
+      ...envelope,
+      tool: Schema.Literal("t3_thread_wait"),
+      arguments: OrchestratorMcpThreadWaitInput,
+    }),
+  ]),
+);
+const decodeSource = Schema.decodeEffect(EnvironmentId);
 
 const invalid = () =>
   new OrchestratorMcpFailure({
@@ -65,55 +99,9 @@ export const decodeConversationRequest = Effect.fn("conversationMcp.decodeReques
   const decoded = yield* decodeEnvelope(input, {
     onExcessProperty: "error",
   }).pipe(Effect.mapError(invalid));
-  if (
-    typeof decoded.arguments !== "object" ||
-    decoded.arguments === null ||
-    Array.isArray(decoded.arguments)
-  )
+  if ("environmentId" in decoded.arguments || "viaCluster" in decoded.arguments)
     return yield* invalid();
-  const args = decoded.arguments as Record<string, unknown>;
-  if (
-    "environmentId" in args ||
-    (decoded.tool === "t3_thread_send" &&
-      (args.mode === "restart" ||
-        "freshContext" in args ||
-        "outputSchema" in args ||
-        typeof args.clientRequestId !== "string"))
-  )
-    return yield* invalid();
-  const options = { onExcessProperty: "error" } as const;
-  switch (decoded.tool) {
-    case "t3_thread_list":
-      return {
-        ...decoded,
-        tool: decoded.tool,
-        arguments: yield* decoders.t3_thread_list(args, options).pipe(Effect.mapError(invalid)),
-      };
-    case "t3_thread_search":
-      return {
-        ...decoded,
-        tool: decoded.tool,
-        arguments: yield* decoders.t3_thread_search(args, options).pipe(Effect.mapError(invalid)),
-      };
-    case "t3_thread_read":
-      return {
-        ...decoded,
-        tool: decoded.tool,
-        arguments: yield* decoders.t3_thread_read(args, options).pipe(Effect.mapError(invalid)),
-      };
-    case "t3_thread_send":
-      return {
-        ...decoded,
-        tool: decoded.tool,
-        arguments: yield* decoders.t3_thread_send(args, options).pipe(Effect.mapError(invalid)),
-      };
-    case "t3_thread_wait":
-      return {
-        ...decoded,
-        tool: decoded.tool,
-        arguments: yield* decoders.t3_thread_wait(args, options).pipe(Effect.mapError(invalid)),
-      };
-  }
+  return decoded;
 });
 
 export const layer = Layer.effectDiscard(

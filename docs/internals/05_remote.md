@@ -25,7 +25,9 @@ Cluster membership is independent of peer links and direct pairing. The gateway'
 
 A restricted peer link cannot message an existing user-created thread. Do not relax `linkOrigin` or forward a browser credential to make this work. The target's [conversation adapter](../../apps/server/src/personalCluster/conversationMcp.ts) checks a separate opt-in and passes the authenticated sender and mode limits to native thread operations. Keep the grant outside the strictly decoded roster; a legacy pairing is not consent. Keep the original wire names, signing domains and storage paths on upgrade.
 
-After merging upstream MCP or routing changes, check that ordinary peer-link fences still hold, the [three-device test](../../apps/server/src/personalCluster/conversations.integration.test.ts) still refuses revoked access and deduplicates a lost receipt, and the [connection registry](../../packages/client-runtime/src/connection/registry.test.ts) never turns a cluster outage into a change of authority.
+Never infer the MCP route from which connections exist. Cluster calls require `viaCluster: true`; omitting it keeps ordinary link semantics. The routes use separate request namespaces, so switching after a lost receipt could execute the same send twice.
+
+After merging upstream MCP or routing changes, check that [peer forwarding](../../apps/server/src/peer/PeerForwarding.test.ts) preserves the caller's route and link restrictions, the [three-device test](../../apps/server/src/personalCluster/conversations.integration.test.ts) still refuses revoked access and deduplicates a lost receipt, and the [connection registry](../../packages/client-runtime/src/connection/registry.test.ts) never turns a cluster outage into a change of authority.
 
 ## Peer links
 

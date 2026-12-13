@@ -104,6 +104,7 @@ export const EnrollmentAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("request"), bundle: Bundle, expectedPeerPin: Pin }),
   Schema.Struct({ type: Schema.Literal("approve"), bundle: Bundle, expectedPeerPin: Pin }),
   Schema.Struct({ type: Schema.Literal("finish"), bundle: Bundle }),
+  Schema.Struct({ type: Schema.Literal("discard"), inviteDigest: Digest }),
   Schema.Struct({ type: Schema.Literal("remove"), peerId: Id }),
 ]);
 export type EnrollmentAction = typeof EnrollmentAction.Type;
@@ -199,7 +200,9 @@ export function applyEnrollment(
   decodeCert(local.cert);
   decodeTime(now);
   const localPin =
-    action.type === "remove" ? structuralCertificatePin(local.cert) : certificatePin(local.cert);
+    action.type === "remove" || action.type === "discard"
+      ? structuralCertificatePin(local.cert)
+      : certificatePin(local.cert);
   if (action.type === "init") {
     if (input !== null) invalid("roster already exists");
     return output(
@@ -222,6 +225,20 @@ export function applyEnrollment(
   if (state.id !== local.id || state.cert !== local.cert) invalid("local identity mismatch");
   const pending = state.pending.filter((item) => item.expiresAt > now);
   const completed = state.completed.filter((item) => item.expiresAt > now);
+  if (action.type === "discard") {
+    return output(
+      {
+        ...state,
+        pending: pending.filter(
+          (item) =>
+            (item.kind === "invite" ? bundleDigest(item.bundle) : item.inviteDigest) !==
+            action.inviteDigest,
+        ),
+        completed,
+      },
+      false,
+    );
+  }
   if (action.type === "listen") {
     if (state.role !== "gateway") invalid("only gateway can change listener");
     validateEndpoint(action.listen);

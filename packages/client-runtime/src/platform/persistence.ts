@@ -59,6 +59,14 @@ export class ConnectionTargetStore extends Context.Service<
     /** Environments removed on this device and not registered again since. */
     readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    readonly listClusterRoutes?: Effect.Effect<
+      ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly ownerEnvironmentId: EnvironmentId;
+        readonly disconnected?: boolean;
+      }>,
+      ConnectionPersistenceError
+    >;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionTargetStore") {}
 
@@ -72,6 +80,7 @@ export class ConnectionRegistrationStore extends Context.Service<
       registration: ConnectionRegistration,
       routes: ReadonlyArray<PersistedConnectionTarget>,
       sshTunnelClaim?: string,
+      options?: { readonly selectDirect?: boolean; readonly clusterOwner?: EnvironmentId },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * `routes` must not be empty.
@@ -82,7 +91,10 @@ export class ConnectionRegistrationStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly remove: (
       environmentId: EnvironmentId,
-      options?: { readonly preservePin?: boolean },
+      options?: {
+        readonly preservePin?: boolean;
+        readonly disconnectedClusterOwner?: EnvironmentId;
+      },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,
@@ -92,6 +104,10 @@ export class ConnectionRegistrationStore extends Context.Service<
     readonly setPinned: (
       environmentId: EnvironmentId,
       pinned: boolean,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    readonly setClusterRoute?: (
+      environmentId: EnvironmentId,
+      ownerEnvironmentId: EnvironmentId | null,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionRegistrationStore") {}

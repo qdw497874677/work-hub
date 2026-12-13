@@ -132,7 +132,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     ),
     networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
     clusterRouteChoices: yield* SubscriptionRef.make<
-      ReadonlyMap<EnvironmentId, "cluster" | "direct">
+      ReadonlyMap<EnvironmentId, "cluster" | "direct" | "disconnected">
     >(new Map()),
     selectClusterRoute: () => Effect.die("Unexpected cluster route selection"),
     start: Effect.void,

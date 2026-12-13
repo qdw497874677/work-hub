@@ -56,6 +56,7 @@ export function createJoinWorkflow(options: {
   let listenerTimer: ReturnType<typeof setTimeout> | null = null;
   let background: Promise<void> | null = null;
   let abort: AbortController | null = null;
+  let withdraw: (() => Promise<boolean>) | null = null;
   let joining: PersonalClusterMembers["joining"] = null;
   let opening = false;
   let starting = false;
@@ -82,6 +83,7 @@ export function createJoinWorkflow(options: {
     generation++;
     abort?.abort();
     abort = null;
+    withdraw = null;
     coordinator?.reset();
     coordinator = null;
     advertised = null;
@@ -96,6 +98,36 @@ export function createJoinWorkflow(options: {
         if (!output.ok) throw new Error("Enrollment failed");
         return output;
       });
+  }
+  // Fence finish under the membership lock, then release it before any disk or TLS work.
+  function prepareCancellation() {
+    const roster = options.getRoster();
+    if (joining?.state === "waiting" && roster?.peers.length)
+      return async () => result(false, "Membership already approved.");
+    const pending = roster?.pending.find((item) => item.kind === "request");
+    const notify = withdraw;
+    const previous = joining;
+    reset();
+    const version = generation;
+    return async () => {
+      if (pending) {
+        try {
+          await enroll({ type: "discard", inviteDigest: pending.inviteDigest }, () =>
+            active(version),
+          );
+        } catch {
+          if (active(version)) {
+            joining = previous && { ...previous, state: "failed" };
+            withdraw = notify;
+            options.changed();
+          }
+          return result(false, "Could not discard the pending request.");
+        }
+      }
+      if (notify && !(await notify().catch(() => false)))
+        return result(true, "Withdrawal not confirmed by the center.");
+      return result(true);
+    };
   }
   function wait(signal: AbortSignal) {
     return new Promise<void>((resolve) => {
@@ -157,6 +189,11 @@ export function createJoinWorkflow(options: {
               options.changed();
               return { status: "pending" };
             }
+            if (request.type === "withdraw") {
+              await gateway.withdraw(request.token, pin);
+              options.changed();
+              return { status: "withdrawn" };
+            }
             const approval = await gateway.result(request.token, pin);
             return approval ? { status: "approved", bundle: approval } : { status: "pending" };
           } catch {
@@ -187,6 +224,9 @@ export function createJoinWorkflow(options: {
           );
           if (!output.bundle) throw new Error("Missing invitation");
           return output.bundle;
+        },
+        discard: async (inviteDigest, guard) => {
+          await enroll({ type: "discard", inviteDigest }, () => active(version) && guard());
         },
         approve: async (bundle, pin, guard) => {
           const output = await enroll(
@@ -268,6 +308,17 @@ export function createJoinWorkflow(options: {
         },
       });
       if (!guard() || invitation.status !== "invite") throw new Error("Invitation rejected");
+      withdraw = async () => {
+        const response = await exchangeJoin({
+          host: connection.host,
+          port,
+          gatewayCert: capsule.gatewayCert,
+          gatewayPin: capsule.gatewayPin,
+          local,
+          request: { type: "withdraw", token: capsule.token },
+        });
+        return response.status === "withdrawn";
+      };
       const request = await enroll(
         { type: "request", bundle: invitation.bundle, expectedPeerPin: expectedPin },
         guard,
@@ -293,10 +344,14 @@ export function createJoinWorkflow(options: {
               continue;
             }
             if (!guard()) break;
-            if (status.status === "refused") throw new Error("Join rejected or expired");
+            if (status.status === "refused") {
+              withdraw = null;
+              throw new Error("Join rejected or expired");
+            }
             if (status.status === "pending") continue;
             if (status.status !== "approved") throw new Error("Invalid gateway response");
             await enroll({ type: "finish", bundle: status.bundle }, guard);
+            withdraw = null;
             if (allow && !(await options.allowConversations?.(guard)))
               throw new Error("Could not save conversation access");
             if (!guard() || !(await options.enable(guard)) || !guard())
@@ -327,14 +382,12 @@ export function createJoinWorkflow(options: {
     }
   }
   return {
+    prepareCancellation,
     async handle(input: PersonalClusterJoinAction): Promise<PersonalClusterJoinResult> {
       const version = generation;
       try {
         if (!active(version)) throw new Error("Personal network is unavailable");
-        if (input.type === "cancel") {
-          reset();
-          return result(true);
-        }
+        if (input.type === "cancel") return await prepareCancellation()();
         if (input.type === "inspect") {
           const capsule = decodeJoinCapsule(input.capsule, Date.now());
           return {

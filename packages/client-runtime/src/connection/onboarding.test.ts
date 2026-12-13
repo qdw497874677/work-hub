@@ -820,7 +820,7 @@ describe("pairing directly over Work Hub Connect", () => {
               entries,
               networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
               clusterRouteChoices: yield* SubscriptionRef.make<
-                ReadonlyMap<EnvironmentId, "cluster" | "direct">
+                ReadonlyMap<EnvironmentId, "cluster" | "direct" | "disconnected">
               >(new Map()),
               run: (_environmentId, effect) =>
                 effect.pipe(

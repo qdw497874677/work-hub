@@ -1,5 +1,6 @@
 import {
   OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpViaCluster,
   ScheduledTaskId,
   ScheduledTask,
   OrchestrationSearchThreadsInput,
@@ -217,6 +218,7 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
     "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    viaCluster: OrchestratorMcpViaCluster,
     ...OrchestrationSearchThreadsInput.fields,
     projectId: Schema.optional(ProjectId),
   }),

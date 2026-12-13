@@ -31,6 +31,15 @@ export const ConnectionCatalogDocument = Schema.Struct({
   ),
   // Environments removed on this device. Work Hub Connect does not add these back by itself.
   removedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  clusterRoutes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        ownerEnvironmentId: EnvironmentId,
+        disconnected: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  ),
   pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
@@ -135,16 +144,33 @@ export function registerConnectionInCatalog(
   document: ConnectionCatalogDocument,
   registration: ConnectionRegistration,
   routes: ReadonlyArray<PersistedConnectionTarget> = [registration.target],
+  options?: { readonly selectDirect?: boolean; readonly clusterOwner?: EnvironmentId },
 ): ConnectionCatalogDocument {
   const environmentId = registration.target.environmentId;
   const routed = setRoutesInCatalog(document, environmentId, routes);
-  const next =
-    routed.removedEnvironmentIds?.includes(environmentId) === true
+  const selected =
+    options?.selectDirect === true || options?.clusterOwner !== undefined
       ? {
           ...routed,
-          removedEnvironmentIds: routed.removedEnvironmentIds.filter((id) => id !== environmentId),
+          clusterRoutes: [
+            ...(routed.clusterRoutes ?? []).filter(
+              (route) => route.environmentId !== environmentId,
+            ),
+            ...(options.clusterOwner === undefined
+              ? []
+              : [{ environmentId, ownerEnvironmentId: options.clusterOwner }]),
+          ],
         }
       : routed;
+  const next =
+    selected.removedEnvironmentIds?.includes(environmentId) === true
+      ? {
+          ...selected,
+          removedEnvironmentIds: selected.removedEnvironmentIds!.filter(
+            (id) => id !== environmentId,
+          ),
+        }
+      : selected;
 
   switch (registration._tag) {
     case "RelayConnectionRegistration":
@@ -170,11 +196,27 @@ export function registerConnectionInCatalog(
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean },
+  options?: { readonly preservePin?: boolean; readonly disconnectedClusterOwner?: EnvironmentId },
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
   return {
     ...next,
+    ...(next.clusterRoutes === undefined && options?.disconnectedClusterOwner === undefined
+      ? {}
+      : {
+          clusterRoutes: [
+            ...(next.clusterRoutes?.filter((route) => route.environmentId !== environmentId) ?? []),
+            ...(options?.disconnectedClusterOwner === undefined
+              ? []
+              : [
+                  {
+                    environmentId,
+                    ownerEnvironmentId: options.disconnectedClusterOwner,
+                    disconnected: true,
+                  },
+                ]),
+          ],
+        }),
     removedEnvironmentIds: [
       ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
       environmentId,

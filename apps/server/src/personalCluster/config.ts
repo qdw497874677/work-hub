@@ -48,6 +48,14 @@ export function parseNetworkConfig(raw: string) {
   return decode(raw, { onExcessProperty: "error" });
 }
 
+export function networkCertificatePin(cert: string) {
+  const spki = new NodeCrypto.X509Certificate(cert).publicKey.export({
+    type: "spki",
+    format: "der",
+  });
+  return NodeCrypto.createHash("sha256").update(spki).digest("base64url");
+}
+
 export function prepareNetworkNode(
   config: typeof Roster.Type | EnrollmentRoster,
   environmentId: string,
@@ -55,11 +63,7 @@ export function prepareNetworkNode(
 ): NetworkNodeOptions {
   // Validate local key/certificate even if this node only dials and never creates a listener.
   NodeTls.createSecureContext(tls);
-  const spki = new NodeCrypto.X509Certificate(tls.cert).publicKey.export({
-    type: "spki",
-    format: "der",
-  });
-  const pin = NodeCrypto.createHash("sha256").update(spki).digest("base64url");
+  const pin = networkCertificatePin(tls.cert);
   const peers = config.peers.map(({ id, role, pin: peerPin, dial }) => {
     if (!dial && !config.listen) throw new Error("Peer requires a listener or a dial address");
     return { identity: { id, role, pin: peerPin }, ...(dial && { dial }) };

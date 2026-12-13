@@ -76,7 +76,10 @@ const test = (
       yield* fs.makeDirectory(path.dirname(configPath));
       yield* fs.writeFileString(configPath, JSON.stringify(options.config));
       yield* fs.writeFileString(path.join(path.dirname(configPath), "ca.pem"), "ca");
-      yield* fs.writeFileString(path.join(path.dirname(configPath), "node.pem"), "cert");
+      yield* fs.writeFileString(
+        path.join(path.dirname(configPath), "node.pem"),
+        options.identity?.cert ?? "cert",
+      );
     }
     const keyReads: string[] = [];
     const dependencies = Layer.mergeAll(
@@ -129,9 +132,9 @@ const test = (
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("personal network management", () => {
-  it.effect(
-    "upgrades a roster without granting conversation access and persists opt-in and revocation separately",
-    () =>
+  it.effect.each([1, 2])(
+    "keeps conversation access opt-in and persists revocation separately for a v%i roster",
+    (version) =>
       Effect.gen(function* () {
         const identity = yield* Effect.promise(() => generateEnrollmentIdentity("local"));
         const gateway = yield* Effect.promise(() => generateEnrollmentIdentity("gateway"));
@@ -153,6 +156,13 @@ describe("personal network management", () => {
           pending: [],
           completed: [],
         };
+        const legacy = {
+          version: 1,
+          role: "member",
+          enabled: false,
+          peers: config.peers.map(({ cert: _cert, ...peer }) => peer),
+        };
+        const original = version === 1 ? legacy : config;
         let first = true;
         yield* test(
           ({ configPath }) =>
@@ -165,10 +175,10 @@ describe("personal network management", () => {
               expect((yield* read).conversationAccess).toBe(!first);
               expect((yield* service.join({ type: "conversations", allow: first })).ok).toBe(true);
               expect((yield* read).conversationAccess).toBe(first);
-              expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual(config);
+              expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual(original);
               first = false;
             }),
-          { config, identity, reuse: true },
+          { config: original, identity, reuse: true },
         );
       }),
   );
@@ -416,6 +426,7 @@ describe("personal network management", () => {
         observer = options.onPeerState;
         return {
           port: 1,
+          getDirectory: () => [],
           status: vi.fn(),
           close: () => {
             closing();
@@ -475,7 +486,7 @@ describe("personal network management", () => {
       mocked.prepare.mockReset();
       mocked.prepare.mockReturnValue({});
       const close = vi.fn(async () => {});
-      mocked.start.mockResolvedValue({ port: 1, status: vi.fn(), close });
+      mocked.start.mockResolvedValue({ port: 1, getDirectory: () => [], status: vi.fn(), close });
       try {
         yield* test(
           ({ configPath }) =>
@@ -515,7 +526,7 @@ describe("personal network management", () => {
       mocked.prepare.mockReset();
       mocked.prepare.mockReturnValue({});
       const close = vi.fn(async () => {});
-      mocked.start.mockResolvedValue({ port: 1, status: vi.fn(), close });
+      mocked.start.mockResolvedValue({ port: 1, getDirectory: () => [], status: vi.fn(), close });
       yield* test(
         () =>
           Effect.gen(function* () {
@@ -586,7 +597,12 @@ describe("personal network management", () => {
                 running: false,
                 problem: "startup-failed",
               });
-              mocked.start.mockResolvedValue({ port: 1, status: vi.fn(), close: async () => {} });
+              mocked.start.mockResolvedValue({
+                port: 1,
+                getDirectory: () => [],
+                status: vi.fn(),
+                close: async () => {},
+              });
               expect(yield* service.setEnabled(true)).toMatchObject({
                 enabled: true,
                 running: true,

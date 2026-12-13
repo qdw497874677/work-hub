@@ -168,6 +168,11 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     ) => Effect.Effect<ConnectionBlockedError | undefined>;
     readonly initialDisabled?: ReadonlyArray<EnvironmentId>;
     readonly initialPinned?: ReadonlyArray<EnvironmentId>;
+    readonly initialClusterRoutes?: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly ownerEnvironmentId: EnvironmentId;
+      readonly disconnected?: boolean;
+    }>;
     readonly directEndpoints?: ServerConfig["directEndpoints"];
     readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
     readonly beforeProfilePut?: Effect.Effect<void, ConnectionTransientError>;
@@ -175,6 +180,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
+  const storedClusterRoutes = yield* Ref.make(options?.initialClusterRoutes ?? []);
   const shellCache = yield* Ref.make(new Map([[TARGET.environmentId, CACHED_SNAPSHOT]]));
   const cacheClears = yield* Ref.make<ReadonlyArray<EnvironmentId>>([]);
   const ownedDataClears = yield* Ref.make<ReadonlyArray<EnvironmentId>>([]);
@@ -218,10 +224,27 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     listDisabled: Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids])),
     listRemoved: Ref.get(storedRemoved).pipe(Effect.map((ids) => [...ids])),
     listPinned: Ref.get(storedPinned).pipe(Effect.map((ids) => [...ids])),
+    listClusterRoutes: Ref.get(storedClusterRoutes),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
-    register: (registration, routes) =>
+    setClusterRoute: (environmentId, ownerEnvironmentId) =>
+      Ref.update(storedClusterRoutes, (current) => [
+        ...current.filter((route) => route.environmentId !== environmentId),
+        ...(ownerEnvironmentId === null ? [] : [{ environmentId, ownerEnvironmentId }]),
+      ]),
+    register: (registration, routes, _sshTunnelClaim, registrationOptions) =>
       Effect.gen(function* () {
+        if (registrationOptions?.selectDirect === true) {
+          yield* Ref.update(storedClusterRoutes, (current) =>
+            current.filter((route) => route.environmentId !== registration.target.environmentId),
+          );
+        } else if (registrationOptions?.clusterOwner !== undefined) {
+          const ownerEnvironmentId = registrationOptions.clusterOwner;
+          yield* Ref.update(storedClusterRoutes, (current) => [
+            ...current.filter((route) => route.environmentId !== registration.target.environmentId),
+            { environmentId: registration.target.environmentId, ownerEnvironmentId },
+          ]);
+        }
         yield* options?.beforeRegistrationRegister?.(registration) ?? Effect.void;
         yield* Ref.update(storedRemoved, (current) => {
           const next = new Set(current);
@@ -258,6 +281,18 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     remove: (environmentId, removeOptions) =>
       Effect.gen(function* () {
         yield* options?.beforeRegistrationRemove?.(environmentId) ?? Effect.void;
+        yield* Ref.update(storedClusterRoutes, (current) => [
+          ...current.filter((route) => route.environmentId !== environmentId),
+          ...(removeOptions?.disconnectedClusterOwner === undefined
+            ? []
+            : [
+                {
+                  environmentId,
+                  ownerEnvironmentId: removeOptions.disconnectedClusterOwner,
+                  disconnected: true,
+                },
+              ]),
+        ]);
         yield* Ref.update(storedRemoved, (current) => new Set(current).add(environmentId));
         const removed = (yield* Ref.get(storedTargets)).filter(
           (target) => target.environmentId === environmentId,
@@ -523,6 +558,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   return {
     layer,
     storedTargets,
+    storedClusterRoutes,
     shellCache,
     cacheClears,
     ownedDataClears,
@@ -591,6 +627,112 @@ function awaitConnectionState(
 }
 
 describe("EnvironmentRegistry", () => {
+  it.effect("restores the selected cluster route without ever connecting directly on restart", () =>
+    Effect.gen(function* () {
+      const id = BEARER_TARGET.environmentId;
+      const harness = yield* makeHarness(
+        [BEARER_TARGET],
+        [BEARER_PROFILE],
+        [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: id, connected: true },
+        ]);
+        yield* registry.selectClusterRoute(id, "cluster");
+        expect(yield* Ref.get(harness.storedClusterRoutes)).toEqual([
+          { environmentId: id, ownerEnvironmentId: TARGET.environmentId },
+        ]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target).toMatchObject({
+          _tag: "PersonalClusterConnectionTarget",
+          connected: false,
+        });
+        expect(yield* Ref.get(harness.connectedRoutes)).toEqual([]);
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: id, connected: false },
+        ]);
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target._tag).toBe(
+          "PersonalClusterConnectionTarget",
+        );
+        yield* registry.selectClusterRoute(id, "direct");
+        expect(yield* Ref.get(harness.storedClusterRoutes)).toEqual([]);
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target).toEqual(
+          BEARER_TARGET,
+        );
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+  it.effect(
+    "restores an unselected cluster placeholder without connecting after removing direct",
+    () =>
+      Effect.gen(function* () {
+        const id = BEARER_TARGET.environmentId;
+        const harness = yield* makeHarness(
+          [BEARER_TARGET],
+          [BEARER_PROFILE],
+          [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+            { environmentId: id, connected: true },
+          ]);
+          yield* registry.remove(id);
+          expect(yield* Ref.get(harness.storedClusterRoutes)).toEqual([
+            { environmentId: id, ownerEnvironmentId: TARGET.environmentId, disconnected: true },
+          ]);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.start;
+          yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+            { environmentId: id, connected: true },
+          ]);
+          yield* registry.retryNow(id);
+          expect((yield* SubscriptionRef.get(registry.clusterRouteChoices)).get(id)).toBe(
+            "disconnected",
+          );
+          expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.enabled).toBe(false);
+          expect(yield* Ref.get(harness.connectedRoutes)).toEqual([]);
+          yield* registry.selectClusterRoute(id, "cluster");
+          expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.enabled).toBe(true);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+  it.effect("explicitly pairing a direct route after removal selects it", () =>
+    Effect.gen(function* () {
+      const id = BEARER_TARGET.environmentId;
+      const harness = yield* makeHarness(
+        [BEARER_TARGET],
+        [BEARER_PROFILE],
+        [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.reconcilePersonalCluster(TARGET.environmentId, [
+          { environmentId: id, connected: true },
+        ]);
+        yield* registry.remove(id);
+        yield* registry.register(
+          new BearerConnectionRegistration({
+            target: BEARER_TARGET,
+            profile: BEARER_PROFILE,
+            credential: BEARER_CREDENTIAL,
+          }),
+        );
+        expect((yield* SubscriptionRef.get(registry.entries)).get(id)?.target).toEqual(
+          BEARER_TARGET,
+        );
+        expect((yield* SubscriptionRef.get(registry.clusterRouteChoices)).get(id)).toBe("direct");
+        expect(yield* Ref.get(harness.storedClusterRoutes)).toEqual([]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
   it.effect("requires an explicit choice between a saved direct route and a cluster route", () =>
     Effect.gen(function* () {
       const id = BEARER_TARGET.environmentId;
@@ -796,12 +938,25 @@ describe("EnvironmentRegistry", () => {
           ).toEqual(BEARER_CREDENTIAL);
           yield* registry.remove(BEARER_TARGET.environmentId);
           expect(
-            (yield* SubscriptionRef.get(registry.entries)).has(BEARER_TARGET.environmentId),
-          ).toBe(false);
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId),
+          ).toMatchObject({ target: { _tag: "PersonalClusterConnectionTarget" }, enabled: false });
+          expect(
+            (yield* SubscriptionRef.get(registry.clusterRouteChoices)).get(
+              BEARER_TARGET.environmentId,
+            ),
+          ).toBe("disconnected");
           yield* registry.reconcilePersonalCluster(TARGET.environmentId, members);
           expect(
-            (yield* SubscriptionRef.get(registry.entries)).has(BEARER_TARGET.environmentId),
-          ).toBe(false);
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId),
+          ).toMatchObject({ target: { _tag: "PersonalClusterConnectionTarget" }, enabled: false });
+          const beforeRetry = yield* Ref.get(harness.connectedRoutes);
+          yield* registry.retryNow(BEARER_TARGET.environmentId);
+          expect(yield* Ref.get(harness.connectedRoutes)).toEqual(beforeRetry);
+          yield* registry.selectClusterRoute(BEARER_TARGET.environmentId, "cluster");
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)
+              ?.enabled,
+          ).toBe(true);
           expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
           yield* registry.reconcilePersonalCluster(TARGET.environmentId, []);
           expect(

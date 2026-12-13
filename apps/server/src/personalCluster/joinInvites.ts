@@ -148,6 +148,7 @@ export function createJoinInviteCoordinator(options: {
   bootstrapUrl: string;
   now: () => number;
   invite: (memberId: string, isActive: () => boolean) => Promise<string>;
+  discard: (inviteDigest: string, isActive: () => boolean) => Promise<void>;
   approve: (request: string, verifiedMemberPin: string, isActive: () => boolean) => Promise<string>;
 }) {
   const entries = new Map<string, Entry>();
@@ -185,6 +186,11 @@ export function createJoinInviteCoordinator(options: {
   function guard(entry: Entry) {
     const current = generation;
     return () => current === generation && !entry.denied && options.now() < entry.expiresAt;
+  }
+  async function discard(entry: Entry) {
+    if (entry.approvalStarted || !entry.invite) return invalid();
+    await options.discard(bundleDigest(entry.invite), guard(entry));
+    entry.denied = true;
   }
   return {
     create(gatewayLabel?: string) {
@@ -224,6 +230,7 @@ export function createJoinInviteCoordinator(options: {
           [...entries.values()].some(
             (other) =>
               other !== entry &&
+              !other.denied &&
               (other.memberId === memberId || other.memberPin === authenticatedPin),
           )
         )
@@ -324,12 +331,15 @@ export function createJoinInviteCoordinator(options: {
         return approval;
       });
     },
-    deny(requestDigest: string) {
+    withdraw(token: string, authenticatedPin: string) {
       return locked(async () => {
-        const entry = byRequest(requestDigest);
-        if (entry.approvalStarted) return invalid();
-        entry.denied = true;
+        const entry = lookup(token);
+        claimant(entry, authenticatedPin);
+        await discard(entry);
       });
+    },
+    deny(requestDigest: string) {
+      return locked(async () => discard(byRequest(requestDigest)));
     },
     result(token: string, authenticatedPin: string) {
       return locked(async () => {

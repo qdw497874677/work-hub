@@ -69,6 +69,38 @@ const REMOTE_TOKEN = new TokenStore.RemoteDpopAccessToken({
 });
 
 describe("ConnectionCatalogDocument", () => {
+  it("keeps cluster choice and direct credentials separate through removal and re-pairing", () => {
+    const ownerEnvironmentId = EnvironmentId.make("owner");
+    const registration = new BearerConnectionRegistration({
+      target: BEARER_TARGET,
+      profile: BEARER_PROFILE,
+      credential: BEARER_CREDENTIAL,
+    });
+    const selected = registerConnectionInCatalog(
+      EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      registration,
+      [BEARER_TARGET],
+      { clusterOwner: ownerEnvironmentId },
+    );
+    const codec = Schema.fromJsonString(ConnectionCatalogDocument);
+    const restored = Schema.decodeSync(codec)(Schema.encodeSync(codec)(selected));
+    expect(restored.clusterRoutes).toEqual([{ environmentId: ENVIRONMENT_ID, ownerEnvironmentId }]);
+    expect(restored.credentials).toEqual([
+      { connectionId: BEARER_TARGET.connectionId, credential: BEARER_CREDENTIAL },
+    ]);
+    const removed = removeConnectionFromCatalog(restored, ENVIRONMENT_ID, {
+      disconnectedClusterOwner: ownerEnvironmentId,
+    });
+    expect(removed.clusterRoutes).toEqual([
+      { environmentId: ENVIRONMENT_ID, ownerEnvironmentId, disconnected: true },
+    ]);
+    expect(removed.credentials).toEqual([]);
+    const paired = registerConnectionInCatalog(removed, registration, [BEARER_TARGET], {
+      selectDirect: true,
+    });
+    expect(paired.clusterRoutes).toEqual([]);
+    expect(paired.credentials).toEqual(restored.credentials);
+  });
   it.effect("persists explicit GitHub trust and forgets it when a connection is removed", () =>
     Effect.gen(function* () {
       let document = EMPTY_CONNECTION_CATALOG_DOCUMENT;

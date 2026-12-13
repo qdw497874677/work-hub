@@ -7,10 +7,10 @@ import { certificatePin } from "./enrollmentCrypto.ts";
 export type JoinWireRequest =
   | { type: "redeem"; memberId: string; token: string; memberLabel?: string }
   | { type: "submit"; request: string; token: string }
-  | { type: "result"; token: string };
+  | { type: "result" | "withdraw"; token: string };
 export type JoinWireReply =
   | { status: "invite" | "approved"; bundle: string }
-  | { status: "pending" | "refused" };
+  | { status: "pending" | "refused" | "withdrawn" };
 
 const MAX_FRAME = 32 * 1024;
 const DEADLINE = 10_000;
@@ -32,8 +32,11 @@ function requestOf(value: unknown): JoinWireRequest {
   const data = fields(value);
   if (typeof data.token !== "string" || !tokenPattern.test(data.token))
     throw new Error("Invalid join request");
-  if (data.type === "result" && Object.keys(data).sort().join(",") === "token,type")
-    return { type: "result", token: data.token };
+  if (
+    (data.type === "result" || data.type === "withdraw") &&
+    Object.keys(data).sort().join(",") === "token,type"
+  )
+    return { type: data.type, token: data.token };
   if (
     data.type === "redeem" &&
     (Object.keys(data).sort().join(",") === "memberId,token,type" ||
@@ -62,7 +65,7 @@ function requestOf(value: unknown): JoinWireRequest {
 function replyOf(value: unknown): JoinWireReply {
   const data = fields(value);
   if (
-    (data.status === "pending" || data.status === "refused") &&
+    (data.status === "pending" || data.status === "refused" || data.status === "withdrawn") &&
     Object.keys(data).join(",") === "status"
   )
     return { status: data.status };

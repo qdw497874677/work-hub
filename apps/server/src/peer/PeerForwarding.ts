@@ -23,13 +23,16 @@ import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
-import { assertNotLinked, callerLinkOrigin } from "../mcp/linkOrigin.ts";
+import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { assertLiveCaller, readCaller, unavailable } from "../mcp/threadAccess.ts";
+import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as PersonalCluster from "../personalCluster/runtime.ts";
 import { isConversationTransportFailure } from "../personalCluster/conversations.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { decodeConversationRequest } from "../personalCluster/conversationMcp.ts";
+import {
+  decodeConversationRequest,
+  readConversationCaller,
+} from "../personalCluster/conversationMcp.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -64,10 +67,7 @@ export class PeerForwarding extends Context.Service<
       tool: T,
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
-    ) => Effect.Effect<
-      { readonly handled: false } | { readonly handled: true; readonly result: Tool.Success<T> },
-      OrchestratorMcpFailure
-    >;
+    ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
     /** `t3_thread_read` there. */
     readonly readThread: (
       scope: Scope,
@@ -169,20 +169,7 @@ const make = Effect.gen(function* () {
     );
 
   const clusterCaller = (scope: Scope) =>
-    readCaller().pipe(
-      Effect.flatMap((caller) =>
-        scope.thread === undefined ||
-        scope.client !== undefined ||
-        caller.caller === undefined ||
-        callerLinkOrigin(caller) !== undefined
-          ? Effect.fail(
-              new OrchestratorMcpFailure({
-                code: "capability_denied",
-                message: "Only a live local thread can use personal-cluster conversations.",
-              }),
-            )
-          : assertLiveCaller(caller).pipe(Effect.as(caller)),
-      ),
+    readConversationCaller().pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(ThreadManagement.ThreadManagementService, threads),
     );
@@ -196,16 +183,20 @@ const make = Effect.gen(function* () {
     params: Tool.Parameters<T>,
   ) {
     const conversations = Option.isSome(cluster) ? cluster.value.conversations : undefined;
-    if (
-      conversations === undefined ||
-      !conversations.members().some((member) => member.id === environmentId)
-    )
-      return { handled: false as const };
-    const existing = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
-    if (Option.isSome(existing)) return { handled: false as const };
+    const member = conversations?.members().find((member) => member.id === environmentId);
+    if (conversations === undefined || member === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "The requested cluster member is unavailable; no other route was used.",
+      });
+    }
+    if (!member.connected)
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "The requested cluster member is offline; no other route was used.",
+      });
     if (!(yield* clusterPolicyAllowed)) return yield* linkedEnvironmentsOff;
     const { caller, limits } = yield* clusterCaller(scope);
-    if (caller === undefined) return yield* unavailable();
     const codecs = codecsFor(tool);
     const encoded = (yield* codecs.encode(params).pipe(Effect.mapError(unavailable))) as Record<
       string,
@@ -243,7 +234,7 @@ const make = Effect.gen(function* () {
     const decoded = (yield* codecs
       .decode(result)
       .pipe(Effect.mapError(unavailable))) as Tool.Success<T>;
-    return { handled: true as const, result: decoded };
+    return decoded;
   });
 
   /**
@@ -444,7 +435,7 @@ const make = Effect.gen(function* () {
           : {}),
         notListed:
           canSeeCluster && conversations !== undefined && conversations.members().length > 0
-            ? "Cluster members can be used for thread list, search, read, send and wait when authorized. Existing links retain their own access; do not pair again just for cluster conversations."
+            ? "For cluster thread list, search, read, send or wait, pass the member's environmentId and viaCluster:true. Send also requires clientRequestId. Ordinary links have separate access; no route is switched automatically."
             : NOT_LISTED,
       };
     },

@@ -205,7 +205,14 @@ export function PersonalClusterMembers({
           setConfirmed(false);
           setMode("waiting");
         }
-        if (action.type === "cancel") setMode(null);
+        if (action.type === "cancel") {
+          setMode(null);
+          if (result.value.message) {
+            setMessage(
+              gt`Withdrawn on this device. The center did not confirm. Check the request there.`,
+            );
+          }
+        }
         onChanged();
         identity.refresh();
       }
@@ -366,7 +373,7 @@ export function PersonalClusterMembers({
                 </div>
               ))}
             {snapshot.members
-              .filter((member) => member.id !== identity.data?.id)
+              .filter((member) => member.id !== (identity.data?.id ?? status.environmentId))
               .map((member) => (
                 <div
                   key={member.id}
@@ -855,11 +862,12 @@ export function ClusterRouteChoice({ environmentId }: { environmentId: Environme
       <summary className="cursor-pointer">{gt`Connection details`}</summary>
       <div className="space-y-1 pt-2">
         <p>
-          {choice.route === "cluster"
-            ? gt`Using cluster connection`
-            : gt`Using existing connection`}
+          {choice.route === "disconnected"
+            ? gt`Not connected`
+            : choice.route === "cluster"
+              ? gt`Using cluster connection`
+              : gt`Using existing connection`}
         </p>
-        <p>{gt`This choice lasts until restart. After restart, the saved independent connection is preferred.`}</p>
         <Button
           size="xs"
           variant="outline"

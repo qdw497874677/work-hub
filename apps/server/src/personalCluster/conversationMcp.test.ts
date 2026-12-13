@@ -44,6 +44,7 @@ describe("cluster conversation protocol", () => {
     { ...request, arguments: { ...request.arguments, freshContext: false } },
     { ...request, arguments: { ...request.arguments, outputSchema: {} } },
     { ...request, arguments: { ...request.arguments, environmentId: "other" } },
+    { ...request, tool: "t3_thread_list", arguments: { viaCluster: true } },
     { ...request, arguments: { threadId: "thread:target", message: "hello" } },
   ])("rejects operations outside the conversation grant: %o", (invalid) =>
     Effect.gen(function* () {

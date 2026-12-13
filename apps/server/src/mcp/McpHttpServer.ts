@@ -81,8 +81,6 @@ import {
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as ConversationMcp from "../personalCluster/conversationMcp.ts";
 import * as PersonalCluster from "../personalCluster/runtime.ts";
-import { callerLinkOrigin } from "./linkOrigin.ts";
-import { assertLiveCaller, readCaller } from "./threadAccess.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -473,12 +471,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       conversations !== undefined &&
       conversations.members().length > 0 &&
       Option.isSome(threadManagement)
-        ? yield* readCaller().pipe(
-            Effect.flatMap((caller) =>
-              caller.caller !== undefined && callerLinkOrigin(caller) === undefined
-                ? assertLiveCaller(caller).pipe(Effect.as(true))
-                : Effect.succeed(false),
-            ),
+        ? yield* ConversationMcp.readConversationCaller().pipe(
+            Effect.as(true),
             Effect.provideService(McpInvocationContext.McpInvocationContext, limited),
             Effect.provideService(
               ThreadManagementService.ThreadManagementService,

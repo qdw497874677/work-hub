@@ -112,12 +112,17 @@ export class EnvironmentRegistry extends Context.Service<
     >;
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly clusterRouteChoices: SubscriptionRef.SubscriptionRef<
-      ReadonlyMap<EnvironmentId, "cluster" | "direct">
+      ReadonlyMap<EnvironmentId, "cluster" | "direct" | "disconnected">
     >;
     readonly selectClusterRoute: (
       environmentId: EnvironmentId,
       route: "cluster" | "direct",
-    ) => Effect.Effect<void, EnvironmentNotRegisteredError | ConnectionBlockedError>;
+    ) => Effect.Effect<
+      void,
+      | EnvironmentNotRegisteredError
+      | ConnectionBlockedError
+      | Persistence.ConnectionPersistenceError
+    >;
     readonly start: Effect.Effect<void>;
     /**
      * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
@@ -267,6 +272,7 @@ export const make = Effect.gen(function* () {
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const persistedTargets = yield* storage.list;
+  const persistedClusterRoutes = yield* storage.listClusterRoutes ?? Effect.succeed([]);
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
@@ -314,16 +320,47 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     ),
   );
+  const initialIndependentEntries = new Map<EnvironmentId, ConnectionCatalogEntry>();
+  const initialDisconnectedClusterRoutes = new Set<EnvironmentId>();
+  for (const { environmentId, ownerEnvironmentId, disconnected } of persistedClusterRoutes) {
+    const direct = initialEntries.get(environmentId);
+    if (disconnected === true) {
+      if (direct !== undefined) initialIndependentEntries.set(environmentId, direct);
+      initialDisconnectedClusterRoutes.add(environmentId);
+    } else {
+      if (direct === undefined) continue;
+      initialIndependentEntries.set(environmentId, direct);
+    }
+    initialEntries.set(environmentId, {
+      target: new PersonalClusterConnectionTarget({
+        environmentId,
+        ownerEnvironmentId,
+        connected: false,
+        label: environmentId,
+      }),
+      profile: Option.none(),
+      enabled: false,
+    });
+  }
   const entries =
     yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
   const clusterRouteChoices = yield* SubscriptionRef.make<
-    ReadonlyMap<EnvironmentId, "cluster" | "direct">
-  >(new Map());
-  const independentEntries = yield* Ref.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-    new Map(),
+    ReadonlyMap<EnvironmentId, "cluster" | "direct" | "disconnected">
+  >(
+    new Map(
+      [...initialIndependentEntries.keys(), ...initialDisconnectedClusterRoutes].map((id) => [
+        id,
+        initialDisconnectedClusterRoutes.has(id) ? ("disconnected" as const) : ("cluster" as const),
+      ]),
+    ),
   );
+  const independentEntries =
+    yield* Ref.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialIndependentEntries);
   const removedIndependentRoutes = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
+  const disconnectedClusterRoutes = yield* Ref.make<ReadonlySet<EnvironmentId>>(
+    initialDisconnectedClusterRoutes,
+  );
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
   >(new Map());
@@ -585,7 +622,10 @@ export const make = Effect.gen(function* () {
     enabled: member.connected,
   });
 
-  const updateClusterChoice = (id: EnvironmentId, route: "cluster" | "direct" | null) =>
+  const updateClusterChoice = (
+    id: EnvironmentId,
+    route: "cluster" | "direct" | "disconnected" | null,
+  ) =>
     SubscriptionRef.update(clusterRouteChoices, (current) => {
       if ((current.get(id) ?? null) === route) return current;
       const next = new Map(current);
@@ -605,7 +645,28 @@ export const make = Effect.gen(function* () {
         const member = (yield* Ref.get(personalClusterMembers)).get(id);
         const saved = (yield* Ref.get(independentEntries)).get(id);
         if (route === "cluster") {
-          if (entry.target._tag === "PersonalClusterConnectionTarget") return;
+          if (entry.target._tag === "PersonalClusterConnectionTarget") {
+            if (!(yield* Ref.get(disconnectedClusterRoutes)).has(id)) return;
+            if (member === undefined)
+              return yield* new ConnectionBlockedError({
+                reason: "configuration",
+                detail: "Cluster route is unavailable.",
+              });
+            yield* (
+              registrations.setClusterRoute?.(
+                id,
+                saved === undefined ? null : member.ownerEnvironmentId,
+              ) ?? Effect.void
+            );
+            yield* Ref.update(disconnectedClusterRoutes, (current) => {
+              const next = new Set(current);
+              next.delete(id);
+              return next;
+            });
+            yield* installEntryLocked(personalClusterEntry(id, member));
+            yield* updateClusterChoice(id, saved === undefined ? null : "cluster");
+            return;
+          }
           if ((yield* Ref.get(platformEnvironmentIds)).has(id))
             return yield* new ConnectionBlockedError({
               reason: "configuration",
@@ -616,6 +677,7 @@ export const make = Effect.gen(function* () {
               reason: "configuration",
               detail: "Cluster route is unavailable.",
             });
+          yield* registrations.setClusterRoute?.(id, member.ownerEnvironmentId) ?? Effect.void;
           yield* Ref.update(independentEntries, (current) => new Map(current).set(id, entry));
           yield* installEntryLocked(personalClusterEntry(id, member));
           yield* updateClusterChoice(id, "cluster");
@@ -626,7 +688,13 @@ export const make = Effect.gen(function* () {
               reason: "configuration",
               detail: "Independent route is unavailable.",
             });
+          yield* registrations.setClusterRoute?.(id, null) ?? Effect.void;
           yield* installEntryLocked(saved);
+          yield* Ref.update(disconnectedClusterRoutes, (current) => {
+            const next = new Set(current);
+            next.delete(id);
+            return next;
+          });
           yield* Ref.update(independentEntries, (current) => {
             const next = new Map(current);
             next.delete(id);
@@ -670,6 +738,15 @@ export const make = Effect.gen(function* () {
                 return;
               }
               if (member !== undefined) {
+                if ((yield* Ref.get(disconnectedClusterRoutes)).has(id)) {
+                  if (entry === undefined)
+                    yield* installEntryLocked({
+                      ...personalClusterEntry(id, member),
+                      enabled: false,
+                    });
+                  yield* updateClusterChoice(id, "disconnected");
+                  return;
+                }
                 if (entry === undefined && (yield* Ref.get(removedIndependentRoutes)).has(id))
                   return;
                 if (entry === undefined) {
@@ -715,6 +792,10 @@ export const make = Effect.gen(function* () {
                   yield* updateClusterChoice(id, "cluster");
                 }
               } else if (entry?.target._tag === "PersonalClusterConnectionTarget") {
+                if ((yield* Ref.get(disconnectedClusterRoutes)).has(id)) {
+                  yield* updateClusterChoice(id, "disconnected");
+                  return;
+                }
                 if ((yield* Ref.get(independentEntries)).has(id)) {
                   if (entry.target.connected) {
                     const updated = {
@@ -880,10 +961,20 @@ export const make = Effect.gen(function* () {
           }
           entry = entryWithLabel(next.entry, reported);
         }
+        const selectDirect =
+          current?.target._tag === "PersonalClusterConnectionTarget" &&
+          (yield* Ref.get(disconnectedClusterRoutes)).has(environmentId) &&
+          options?.adopt === undefined;
         yield* registrations.register(
           registration,
           persistedRoutes(entry),
           options?.sshTunnelClaim,
+          selectDirect
+            ? { selectDirect: true }
+            : current?.target._tag === "PersonalClusterConnectionTarget" &&
+                !(yield* Ref.get(disconnectedClusterRoutes)).has(environmentId)
+              ? { clusterOwner: current.target.ownerEnvironmentId }
+              : undefined,
         );
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
@@ -893,11 +984,32 @@ export const make = Effect.gen(function* () {
           next.delete(environmentId);
           return next;
         });
-        if (current?.target._tag === "PersonalClusterConnectionTarget") {
+        if (selectDirect) {
+          yield* Ref.update(disconnectedClusterRoutes, (current) => {
+            const next = new Set(current);
+            next.delete(environmentId);
+            return next;
+          });
+          yield* Ref.update(independentEntries, (current) => {
+            const next = new Map(current);
+            next.delete(environmentId);
+            return next;
+          });
+          yield* installEntryLocked(entry);
+          yield* updateClusterChoice(
+            environmentId,
+            (yield* Ref.get(personalClusterMembers)).has(environmentId) ? "direct" : null,
+          );
+        } else if (current?.target._tag === "PersonalClusterConnectionTarget") {
           yield* Ref.update(independentEntries, (current) =>
             new Map(current).set(environmentId, entry),
           );
-          yield* updateClusterChoice(environmentId, "cluster");
+          yield* updateClusterChoice(
+            environmentId,
+            (yield* Ref.get(disconnectedClusterRoutes)).has(environmentId)
+              ? "disconnected"
+              : "cluster",
+          );
         } else {
           yield* installEntryLocked(entry);
         }
@@ -1205,8 +1317,16 @@ export const make = Effect.gen(function* () {
       return yield* new PlatformEnvironmentRemovalError({ environmentId });
     }
 
+    const memberOwner = (yield* Ref.get(personalClusterMembers)).get(environmentId);
+    const canPersistClusterChoice =
+      storage.listClusterRoutes !== undefined && registrations.setClusterRoute !== undefined;
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId);
+    yield* registrations.remove(
+      environmentId,
+      memberOwner === undefined || !canPersistClusterChoice
+        ? undefined
+        : { disconnectedClusterOwner: memberOwner.ownerEnvironmentId },
+    );
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -1224,10 +1344,22 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
-    const memberOwner = (yield* Ref.get(personalClusterMembers)).get(environmentId);
     if (memberOwner !== undefined) {
-      yield* Ref.update(removedIndependentRoutes, (current) => new Set(current).add(environmentId));
-      yield* updateClusterChoice(environmentId, null);
+      if (!canPersistClusterChoice) {
+        yield* Ref.update(removedIndependentRoutes, (current) =>
+          new Set(current).add(environmentId),
+        );
+        yield* updateClusterChoice(environmentId, null);
+      } else {
+        yield* Ref.update(disconnectedClusterRoutes, (current) =>
+          new Set(current).add(environmentId),
+        );
+        yield* installEntryLocked({
+          ...personalClusterEntry(environmentId, memberOwner),
+          enabled: false,
+        });
+        yield* updateClusterChoice(environmentId, "disconnected");
+      }
     }
     if (memberOwner === undefined)
       yield* Effect.all(
@@ -1482,12 +1614,15 @@ export const make = Effect.gen(function* () {
     (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );
 
-  const retryNow = (environmentId: EnvironmentId) =>
-    acquireSupervisor(environmentId).pipe(
+  const retryNow = Effect.fn("EnvironmentRegistry.retryNow")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if ((yield* Ref.get(disconnectedClusterRoutes)).has(environmentId)) return;
+    yield* acquireSupervisor(environmentId).pipe(
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
-      Effect.withSpan("EnvironmentRegistry.retryNow"),
     );
+  });
   const setEnabled = Effect.fn("EnvironmentRegistry.setEnabled")(function* (
     environmentId: EnvironmentId,
     enabled: boolean,

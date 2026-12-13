@@ -9,18 +9,15 @@ import { AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { connectionAtomRuntime } from "./runtime";
 
+type ClusterRoute = "cluster" | "direct" | "disconnected";
+const emptyChoices: ReadonlyMap<EnvironmentId, ClusterRoute> = new Map();
 const choices = connectionAtomRuntime.atom(
   Stream.unwrap(
     EnvironmentRegistry.EnvironmentRegistry.pipe(
       Effect.map((registry) => SubscriptionRef.changes(registry.clusterRouteChoices)),
     ),
   ),
-  {
-    initialValue: new Map<EnvironmentId, "cluster" | "direct">() as ReadonlyMap<
-      EnvironmentId,
-      "cluster" | "direct"
-    >,
-  },
+  { initialValue: emptyChoices },
 );
 
 const selectRoute = createRuntimeCommand(connectionAtomRuntime, {
@@ -36,11 +33,11 @@ const selectRoute = createRuntimeCommand(connectionAtomRuntime, {
 
 export function useClusterRouteChoices() {
   const result = useAtomValue(choices);
-  return AsyncResult.getOrElse(result, () => new Map<EnvironmentId, "cluster" | "direct">());
+  return AsyncResult.getOrElse(result, () => emptyChoices);
 }
 
 export function useClusterRouteChoice(environmentId: EnvironmentId): {
-  route: "cluster" | "direct";
+  route: ClusterRoute;
   select: (route: "cluster" | "direct") => Promise<void>;
 } | null {
   const route = useClusterRouteChoices().get(environmentId);

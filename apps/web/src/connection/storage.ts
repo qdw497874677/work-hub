@@ -808,13 +808,31 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-pinned-targets", cause)),
       ),
+      listClusterRoutes: catalog.readStored.pipe(
+        Effect.map((document) => document.clusterRoutes ?? []),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
+      setClusterRoute: Effect.fn("Persistence.ConnectionRegistrationStore.setClusterRoute")(
+        (environmentId, ownerEnvironmentId) =>
+          catalog
+            .update((document) => ({
+              ...document,
+              clusterRoutes: [
+                ...(document.clusterRoutes ?? []).filter(
+                  (route) => route.environmentId !== environmentId,
+                ),
+                ...(ownerEnvironmentId === null ? [] : [{ environmentId, ownerEnvironmentId }]),
+              ],
+            }))
+            .pipe(Effect.mapError((cause) => persistenceError("set-connection-routes", cause))),
+      ),
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
-        function (registration, routes, sshTunnelClaim) {
+        function (registration, routes, sshTunnelClaim, options) {
           return catalog
             .update(
-              (document) => registerConnectionInCatalog(document, registration, routes),
+              (document) => registerConnectionInCatalog(document, registration, routes, options),
               sshTunnelClaim,
             )
             .pipe(Effect.mapError((cause) => persistenceError("register-connection", cause)));

@@ -122,6 +122,30 @@ describe("join workflow", () => {
         (await client.handle({ type: "join", capsule, expectedGatewayPin: certificatePin(g.cert) }))
           .ok,
       ).toBe(true);
+      const withdrawn = server.pending()[0]!;
+      expect((await client.handle({ type: "cancel" })).ok).toBe(true);
+      expect(server.pending()).toEqual([]);
+      expect(gatewayRoster?.pending).toEqual([]);
+      expect((memberRoster as EnrollmentRoster | null)?.pending).toEqual([]);
+      expect(
+        (
+          await server.handle({
+            type: "approve",
+            requestDigest: withdrawn.requestDigest,
+            expectedMemberPin: certificatePin(m.cert),
+          })
+        ).ok,
+      ).toBe(false);
+      const replacement = await server.handle({ type: "create", advertisedHost: "127.0.0.1" });
+      expect(
+        (
+          await client.handle({
+            type: "join",
+            capsule: replacement.capsule!,
+            expectedGatewayPin: certificatePin(g.cert),
+          })
+        ).ok,
+      ).toBe(true);
       const pending = server.pending()[0]!;
       expect(gatewayRoster?.peers).toEqual([]);
       expect(

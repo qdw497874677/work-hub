@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
@@ -22,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
+import { TestClock } from "effect/testing";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -425,6 +427,173 @@ const makeLaptop = Effect.gen(function* () {
   };
 });
 
+it.effect("explicit cluster route remains separate from an existing link", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peerSeen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(peerSeen, linkSession);
+      const calls: unknown[] = [];
+      let connected = true;
+      let allowed = true;
+      const conversations = {
+        members: () => [
+          {
+            id: box.environmentId,
+            label: "Box",
+            connected,
+            conversationState: allowed ? ("allowed" as const) : ("denied" as const),
+          },
+        ],
+        call: (_target: string, request: unknown) =>
+          Effect.suspend(() => {
+            calls.push(request);
+            return allowed
+              ? Effect.succeed({
+                  threadId: usersThread,
+                  messageId: "message:1",
+                  runId: boxRun,
+                  status: "running",
+                  delivery: "started",
+                })
+              : Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "capability_denied",
+                    message: "target denied",
+                  }),
+                );
+          }),
+        register: () => Effect.void,
+      };
+      const a = yield* makeLaptop.pipe(
+        Effect.provideService(PersonalCluster.PersonalCluster, { conversations } as never),
+        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(laptop.environmentId),
+        }),
+      );
+      const args = {
+        environmentId: box.environmentId,
+        threadId: usersThread,
+        message: "hello",
+        clientRequestId: "one",
+      };
+      const unlinked = yield* a.call("thread:laptop-full", "t3_thread_send", args);
+      expect(unlinked.isError).toBe(true);
+      expect(calls).toHaveLength(0);
+      const beforeLink = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        ...args,
+        viaCluster: true,
+      });
+      expect(beforeLink.isError).toBe(false);
+      expect(calls).toHaveLength(1);
+      yield* linkTo(a.links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const listed = yield* a.call("thread:laptop-full", "t3_environment_links", {});
+      expect(JSON.stringify(listed)).toContain("viaCluster:true");
+      expect(JSON.stringify(listed)).toContain("clientRequestId");
+      const ordinary = yield* a.call("thread:laptop-full", "t3_thread_send", args);
+      expect(ordinary.isError).toBe(true);
+      expect(calls).toHaveLength(1);
+      const selected = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        ...args,
+        viaCluster: true,
+      });
+      expect(selected.isError).toBe(false);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toEqual(calls[0]);
+      expect(calls[0]).not.toHaveProperty("arguments.viaCluster");
+      yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+      const defaultOff = yield* a.call(
+        "thread:laptop-full",
+        "t3_thread_send",
+        args,
+        undefined,
+        false,
+      );
+      expect(defaultOff.isError).toBe(true);
+      const selectedOff = yield* a.call(
+        "thread:laptop-full",
+        "t3_thread_send",
+        { ...args, viaCluster: true },
+        undefined,
+        false,
+      );
+      expect(selectedOff.isError).toBe(false);
+      connected = false;
+      const offline = yield* a.call(
+        "thread:laptop-full",
+        "t3_thread_send",
+        { ...args, viaCluster: true },
+        undefined,
+        false,
+      );
+      expect(offline.isError).toBe(true);
+      connected = true;
+      allowed = false;
+      const denied = yield* a.call(
+        "thread:laptop-full",
+        "t3_thread_send",
+        { ...args, viaCluster: true },
+        undefined,
+        false,
+      );
+      expect(denied.isError).toBe(true);
+      expect(JSON.stringify(denied)).toContain("target denied");
+      const missing = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        ...args,
+        environmentId: "environment-missing",
+        viaCluster: true,
+      });
+      expect(missing.isError).toBe(true);
+      const local = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        ...args,
+        environmentId: laptop.environmentId,
+        viaCluster: true,
+      });
+      expect(local.isError).toBe(true);
+      const noEnvironment = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        threadId: usersThread,
+        message: "hello",
+        clientRequestId: "one",
+        viaCluster: true,
+      });
+      expect(noEnvironment.isError).toBe(true);
+      for (const [tool, input] of [
+        ["t3_thread_list", {}],
+        ["t3_thread_search", { query: "hello" }],
+        ["t3_thread_read", { threadId: usersThread }],
+        ["t3_thread_wait", { threadId: usersThread }],
+      ] as const) {
+        const result = yield* a.call("thread:laptop-full", tool, {
+          ...input,
+          environmentId: laptop.environmentId,
+          viaCluster: true,
+        });
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result)).toContain("viaCluster requires a remote environmentId");
+      }
+      const linked = yield* a.call("thread:laptop-from-desk", "t3_thread_send", {
+        ...args,
+        viaCluster: true,
+      });
+      expect(linked.isError).toBe(true);
+      expect(calls).toHaveLength(4);
+      yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: true });
+      allowed = true;
+      yield* TestClock.adjust(Duration.days(31));
+      const expired = yield* a.call("thread:laptop-full", "t3_thread_send", args);
+      expect(expired.isError).toBe(true);
+      expect(calls).toHaveLength(4);
+      const selectedExpired = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        ...args,
+        viaCluster: true,
+      });
+      expect(selectedExpired.isError).toBe(false);
+      expect(calls).toHaveLength(5);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("cluster routes only live native callers and leaves ordinary links alone", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -476,6 +645,7 @@ it.effect("cluster routes only live native callers and leaves ordinary links alo
         environmentId: box.environmentId,
         threadId: usersThread,
         message: "hello",
+        viaCluster: true,
       });
       expect(noKey.isError).toBe(true);
       const sent = yield* a.call(
@@ -486,6 +656,7 @@ it.effect("cluster routes only live native callers and leaves ordinary links alo
           threadId: usersThread,
           message: "hello",
           clientRequestId: "one",
+          viaCluster: true,
         },
         undefined,
         false,
@@ -506,6 +677,7 @@ it.effect("cluster routes only live native callers and leaves ordinary links alo
           threadId: usersThread,
           message: "hello",
           clientRequestId: "two",
+          viaCluster: true,
         },
         undefined,
         false,
@@ -523,6 +695,7 @@ it.effect("cluster routes only live native callers and leaves ordinary links alo
           threadId: usersThread,
           message: "hello",
           clientRequestId: "three",
+          viaCluster: true,
         },
         undefined,
         false,
@@ -532,11 +705,13 @@ it.effect("cluster routes only live native callers and leaves ordinary links alo
       const outside = yield* a.callAsClient("t3_thread_read", {
         environmentId: box.environmentId,
         threadId: usersThread,
+        viaCluster: true,
       });
       expect(outside.isError).toBe(true);
       const linked = yield* a.call("thread:laptop-from-desk", "t3_thread_read", {
         environmentId: box.environmentId,
         threadId: usersThread,
+        viaCluster: true,
       });
       expect(linked.isError).toBe(true);
       expect(seen).toHaveLength(3);

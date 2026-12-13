@@ -3,6 +3,7 @@ import {
   type OrchestrationV2LinkOrigin,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  OrchestratorMcpViaCluster,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ThreadId,
@@ -438,6 +439,15 @@ const takesLinkedEnvironment = (tool: Tool.Any) => {
   );
 };
 
+const takesClusterRoute = (tool: Tool.Any) => {
+  const parameters: unknown = tool.parametersSchema;
+  return (
+    Predicate.hasProperty(parameters, "fields") &&
+    Predicate.hasProperty(parameters.fields, "viaCluster") &&
+    parameters.fields.viaCluster === OrchestratorMcpViaCluster
+  );
+};
+
 const linksUnavailable = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "This environment cannot reach linked environments.",
@@ -474,6 +484,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         `${name} acts as its calling thread, so outside clients must not be offered it.`,
       );
     if (!takesLinkedEnvironment(tool)) continue;
+    const clusterRoute = takesClusterRoute(tool);
     const forwarded = forwardedOf(declaration) as
       | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
       | undefined;
@@ -484,23 +495,38 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const here = handlers[name] as (
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
-    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
+    handlers[name] = ({
+      environmentId,
+      ...input
+    }: {
+      readonly environmentId?: EnvironmentId;
+      readonly viaCluster?: true;
+    }) =>
       Effect.gen(function* () {
+        const { viaCluster: selector, ...clusterParams } = input;
+        const viaCluster = clusterRoute && selector === true;
+        const params = clusterRoute ? clusterParams : input;
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
+        if (viaCluster && target === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "viaCluster requires a remote environmentId.",
+          });
         if (target === undefined) return yield* here(params);
         if (Option.isNone(forwarding))
           return yield* scope.linkedEnvironments === false
             ? PeerForwarding.linkedEnvironmentsOff
             : linksUnavailable;
-        const cluster = yield* forwarding.value.clusterCall(scope, tool, target, {
-          ...params,
-          environmentId,
-        });
-        if (cluster.handled)
+        if (viaCluster) {
+          const result = yield* forwarding.value.clusterCall(scope, tool, target, {
+            ...params,
+            environmentId,
+          });
           return forwarded === undefined || name === "t3_thread_send"
-            ? cluster.result
-            : yield* forwarded(params, target, cluster.result);
+            ? result
+            : yield* forwarded(params, target, result);
+        }
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         const result = yield* forwarding.value.call(scope, tool, target, {

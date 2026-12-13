@@ -46,6 +46,10 @@ async function setup(beforeApproval?: () => Promise<void>) {
       roster = result.state;
       return result.bundle!;
     },
+    discard: async (inviteDigest, isActive) => {
+      if (!isActive()) throw new Error("Revoked");
+      roster = applyEnrollment(roster, gateway, { type: "discard", inviteDigest }, now).state;
+    },
     approve: async (bundle, expectedPeerPin, isActive) => {
       await beforeApproval?.();
       if (!isActive()) throw new Error("Revoked");
@@ -112,9 +116,11 @@ describe("one-time join invitations", () => {
     ]);
     expect(s.getRoster().peers).toEqual([]);
     const requestDigest = s.coordinator.pending()[0]!.requestDigest;
+    await expect(s.coordinator.withdraw(capsule.token, s.attackerPin)).rejects.toThrow();
     await expect(s.coordinator.approve(requestDigest, s.attackerPin)).rejects.toThrow();
     expect(s.getRoster().peers).toEqual([]);
     const approval = await s.coordinator.approve(requestDigest, s.memberPin);
+    await expect(s.coordinator.withdraw(capsule.token, s.memberPin)).rejects.toThrow();
     expect(await s.coordinator.result(capsule.token, s.memberPin)).toBe(approval);
     await expect(s.coordinator.result(capsule.token, s.attackerPin)).rejects.toThrow();
     s.finish(approval);

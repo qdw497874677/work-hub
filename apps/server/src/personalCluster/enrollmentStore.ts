@@ -33,17 +33,19 @@ const decodeIdentity = Schema.decodeUnknownOption(encodedIdentity);
 const encodeIdentity = Schema.encodeEffect(encodedIdentity);
 const encodeRoster = Schema.encodeEffect(Schema.fromJsonString(EnrollmentRoster));
 
-// Older installations strictly decode the signed roster. A grant belongs to this
-// device and its center, never to the mere presence of a v2 configuration.
-export function conversationAuthority(roster: EnrollmentRoster) {
+// Keep the grant out of both strict roster formats and bind it to the actual
+// device and center keys, including externally provisioned v1 certificates.
+export function conversationAuthority(
+  roster: Extract<ReturnType<typeof parseNetworkConfig>, { role: unknown }>,
+  id: string | null,
+  legacyPin: string | null,
+) {
+  if (!id || (roster.version === 2 && roster.id !== id)) return null;
+  const pin = roster.version === 2 ? structuralCertificatePin(roster.cert) : legacyPin;
+  if (!pin) return null;
   const center = roster.role === "member" ? roster.peers[0] : undefined;
   if (roster.role === "member" && !center) return null;
-  return JSON.stringify([
-    roster.id,
-    structuralCertificatePin(roster.cert),
-    center?.id,
-    center?.pin,
-  ]);
+  return JSON.stringify([id, pin, center?.id, center?.pin]);
 }
 
 export const saveConversationAccess = Effect.fn("PersonalCluster.saveConversationAccess")(
