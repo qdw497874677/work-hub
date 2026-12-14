@@ -1,7 +1,5 @@
 import { useGT } from "gt-react";
-import { useState } from "react";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import { PersonalClusterTrustNotice } from "./PersonalClusterTrustNotice";
 
 type Pending = {
@@ -46,7 +44,6 @@ function JoinRequest({
   onDeny: (digest: string) => void;
 }) {
   const gt = useGT();
-  const [confirmed, setConfirmed] = useState(false);
   return (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
       <PersonalClusterTrustNotice />
@@ -59,16 +56,12 @@ function JoinRequest({
       <p className="break-all rounded-md bg-background p-2 font-mono text-xs select-all">
         {request.memberPin}
       </p>
-      <label className="flex items-start gap-2 text-sm">
-        <Checkbox checked={confirmed} onCheckedChange={setConfirmed} />
-        <span>{gt`I confirmed the fingerprints match`}</span>
-      </label>
       <div className="flex flex-wrap gap-2">
         <Button
           size="xs"
-          disabled={busy || !confirmed}
+          disabled={busy}
           onClick={() => onApprove(request.requestDigest, request.memberPin)}
-        >{gt`Approve`}</Button>
+        >{gt`Fingerprints match, allow`}</Button>
         <Button
           size="xs"
           variant="outline"

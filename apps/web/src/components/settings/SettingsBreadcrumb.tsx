@@ -1,5 +1,4 @@
 import { msg, useGT, useMessages } from "gt-react";
-import { Link } from "@tanstack/react-router";
 
 import {
   WorkspaceBreadcrumb,
@@ -32,14 +31,6 @@ export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
         <>
           <WorkspaceBreadcrumbItem>{m(SETTINGS_LABEL)}</WorkspaceBreadcrumbItem>
           <WorkspaceBreadcrumbSeparator />
-          {pathname === "/settings/labs/personal-network" ? (
-            <>
-              <WorkspaceBreadcrumbItem>
-                <Link to="/settings/labs">{m(SETTINGS_SECTION_LABELS["/settings/labs"])}</Link>
-              </WorkspaceBreadcrumbItem>
-              <WorkspaceBreadcrumbSeparator />
-            </>
-          ) : null}
         </>
       ) : null}
       <WorkspaceBreadcrumbItem current className="truncate">

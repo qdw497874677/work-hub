@@ -1,4 +1,3 @@
-import { PersonalClusterPage } from "./PersonalClusterSettings";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -194,6 +193,7 @@ export function ConnectionsSettings({ view }: { readonly view: "environments" | 
 
 function AccessSettings() {
   const gt = useGT();
+  const searchableSetting = useSearchableSetting();
   // A link that names an environment, such as the MCP wizard's, opens the page on it. The
   // settings layout remounts this page when the link changes.
   const linkedEnvironmentId = useSearch({
@@ -202,8 +202,30 @@ function AccessSettings() {
       typeof search.machine === "string" ? EnvironmentId.make(search.machine) : null,
   });
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState(linkedEnvironmentId);
-  const { candidates, environment: accessEnvironment } =
-    useAccessEnvironment(selectedEnvironmentId);
+  const {
+    candidates,
+    environment: accessEnvironment,
+    unavailableReason,
+  } = useAccessEnvironment(selectedEnvironmentId);
+  if (unavailableReason) {
+    return (
+      <SettingsPageContainer>
+        <SettingsSection {...searchableSetting("connections-environment")}>
+          <SettingsRow
+            title={gt`No environment selected`}
+            description={unavailableReason}
+            control={
+              candidates.length > 0 ? (
+                <Button size="xs" variant="outline" onClick={() => setSelectedEnvironmentId(null)}>
+                  {gt`Show all environments`}
+                </Button>
+              ) : null
+            }
+          />
+        </SettingsSection>
+      </SettingsPageContainer>
+    );
+  }
   const accessEnvironmentId = accessEnvironment?.environmentId ?? null;
   const picker =
     candidates.length > 1 && accessEnvironmentId !== null ? (
@@ -301,7 +323,9 @@ function ConnectionsSettingsContent({
     : null;
   const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
   const savedEnvironments = environments.filter(
-    (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
+    (environment) =>
+      environment.entry.target._tag !== "PrimaryConnectionTarget" &&
+      environment.entry.target._tag !== "PersonalClusterConnectionTarget",
   );
   const listedEnvironments = savedEnvironments.filter(
     (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
@@ -1960,7 +1984,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           </>
         )}
       </SettingsSection>
-      <PersonalClusterPage />
       {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
           environmentLabel={pendingT3ConnectRemoval?.label ?? null}

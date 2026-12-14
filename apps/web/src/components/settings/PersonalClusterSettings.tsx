@@ -28,10 +28,10 @@ export function PersonalClusterPage() {
   return (
     <>
       {!available || !environment ? (
-        <SettingsSection id="personal-cluster" title={gt`My cluster`}>
+        <SettingsSection id="personal-cluster" title={gt`My devices`}>
           <SettingsRow
-            title={gt`My cluster is unavailable`}
-            description={gt`Connect a machine that supports My cluster to manage it here.`}
+            title={gt`Device pairing unavailable`}
+            description={gt`Connect to a computer that supports device pairing.`}
           />
         </SettingsSection>
       ) : (
@@ -62,9 +62,9 @@ function PersonalClusterSettings(props: {
   return canRead ? (
     <PersonalClusterSection {...props} />
   ) : (
-    <SettingsSection title={gt`My cluster`}>
+    <SettingsSection id="personal-cluster" title={gt`My devices`}>
       <SettingsRow
-        title={gt`My cluster is unavailable`}
+        title={gt`Device pairing unavailable`}
         description={gt`Your account cannot view cluster settings on this machine.`}
       />
     </SettingsSection>
@@ -135,20 +135,13 @@ function PersonalClusterSection({
   const advanced = status?.configured ? (
     <>
       <SettingsRow
-        title={gt`Enable My cluster`}
-        description={
-          status.configured
-            ? gt`This setting applies only to this machine.`
-            : enrollmentAvailable
-              ? gt`Set up this machine's identity first.`
-              : gt`Ask an administrator to provision this machine's identity and roster first.`
-        }
+        title={gt`Enable device connections`}
+        description={gt`This setting applies only to this machine.`}
         control={
           <Switch
-            aria-label={gt`Enable My cluster`}
+            aria-label={gt`Enable device connections`}
             checked={status.enabled}
             disabled={
-              !status.configured ||
               (!status.enabled && status.role === "member" && status.peerIds.length === 0) ||
               !(status.enabled ? canDisable : canEnable) ||
               busy ||
@@ -182,11 +175,22 @@ function PersonalClusterSection({
     </>
   ) : null;
   return (
-    <SettingsSection id="personal-cluster" title={gt`My cluster`}>
+    <SettingsSection id="personal-cluster" title={gt`My devices`} hideTitle>
       {!status ? (
         <SettingsRow
-          title={query.error ? gt`Could not load My cluster` : gt`Loading My cluster…`}
-          description={query.error ? gt`Please try again.` : undefined}
+          title={
+            query.error ? gt`Could not load devices. Please try again.` : gt`Loading machines…`
+          }
+          control={
+            query.error ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={query.isPending}
+                onClick={query.refresh}
+              >{gt`Retry`}</Button>
+            ) : null
+          }
         />
       ) : (
         <>
@@ -243,13 +247,15 @@ function PersonalClusterSection({
               title={gt`Cluster problem`}
               description={problem}
               control={
-                status.problem === "persist-failed" ? (
+                status.problem === "persist-failed" || status.problem === "startup-failed" ? (
                   <Button
                     size="xs"
                     variant="outline"
                     disabled={busy || query.isPending || !(status.enabled ? canEnable : canDisable)}
                     onClick={() => void change(status.enabled)}
-                  >{gt`Retry saving`}</Button>
+                  >
+                    {status.problem === "persist-failed" ? gt`Retry saving` : gt`Retry`}
+                  </Button>
                 ) : undefined
               }
             />

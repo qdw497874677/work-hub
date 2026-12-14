@@ -65,7 +65,7 @@ import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./
 import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
 export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
-  const { environment, label } = useAccessEnvironment(requested);
+  const { environment, label, unavailableReason } = useAccessEnvironment(requested);
   const gt = useGT();
   const title = `${gt`Use Work Hub in another app (MCP)`} · ${label ?? "Work Hub"}`;
   return (
@@ -80,7 +80,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
               <GateMessage
                 title={
                   environment === null
-                    ? gt`Connect to an environment first.`
+                    ? (unavailableReason ?? gt`Connect to an environment first.`)
                     : gt`Work Hub Connect is not available in this build.`
                 }
               />

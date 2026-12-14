@@ -6,7 +6,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import {
+  PersonalClusterConnectionTarget,
+  type EnvironmentServerConfig,
+} from "@t3tools/client-runtime/connection";
+import { RegistryContext } from "@effect/atom-react";
+import * as Option from "effect/Option";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -48,7 +54,12 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
+import { environmentCatalog } from "../connection/catalog";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -409,6 +420,117 @@ describe("sidebar render isolation", () => {
 });
 
 describe("sidebar thread click", () => {
+  it("opens the original cluster thread, not a same-named direct project", async () => {
+    const primary = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const direct = EnvironmentId.make("direct");
+    const shared = project("shared");
+    const remoteProject = { ...shared, environmentId: remote };
+    const directProject = { ...shared, environmentId: direct };
+    const remoteThread = {
+      ...threadShell(shared.id, 1),
+      environmentId: remote,
+      title: "Remote conversation",
+    };
+    const directThread = {
+      ...threadShell(shared.id, 2),
+      environmentId: direct,
+      title: "Direct conversation",
+    };
+    const entries = new Map([
+      [
+        remote,
+        {
+          target: new PersonalClusterConnectionTarget({
+            environmentId: remote,
+            ownerEnvironmentId: primary,
+            label: "remote-uuid",
+            connected: true,
+          }),
+          enabled: true,
+          profile: Option.none(),
+        },
+      ],
+    ]);
+    const originalCatalog = environmentCatalog.catalogValueAtom;
+    Object.defineProperty(environmentCatalog, "catalogValueAtom", {
+      value: Atom.make({ isReady: true, entries }),
+      configurable: true,
+    });
+    using _catalog = {
+      [Symbol.dispose]: () =>
+        Object.defineProperty(environmentCatalog, "catalogValueAtom", {
+          value: originalCatalog,
+          configurable: true,
+        }),
+    };
+    const previousPrimary = vi.mocked(usePrimaryEnvironmentId).getMockImplementation();
+    const previousConnected = vi.mocked(useConnectedEnvironmentIds).getMockImplementation();
+    using _environmentMocks = {
+      [Symbol.dispose]: () => {
+        if (previousPrimary) vi.mocked(usePrimaryEnvironmentId).mockImplementation(previousPrimary);
+        if (previousConnected)
+          vi.mocked(useConnectedEnvironmentIds).mockImplementation(previousConnected);
+      },
+    };
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([primary, remote, direct]);
+    vi.mocked(useProjects).mockReturnValue([remoteProject, directProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([remoteThread, directThread]);
+    const previousServerConfigs = vi.mocked(useServerConfigs).getMockImplementation();
+    using _serverConfigs = {
+      [Symbol.dispose]: () => {
+        if (previousServerConfigs)
+          vi.mocked(useServerConfigs).mockImplementation(previousServerConfigs);
+      },
+    };
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          remote,
+          {
+            environment: { label: "Laptop", capabilities: {} },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={AtomRegistry.make()}>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    const deviceTree = screen.getByRole("region", { name: "My devices" });
+    await expect.element(deviceTree.getByRole("button", { name: "Laptop" })).toBeVisible();
+    await expect.element(deviceTree.getByText("Direct conversation")).not.toBeInTheDocument();
+    await userEvent.click(deviceTree.getByRole("button", { name: "Remote conversation" }));
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/$environmentId/$threadId",
+        params: expect.objectContaining({ environmentId: remote, threadId: remoteThread.id }),
+      }),
+    );
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    await screen.rerender(
+      <RegistryContext.Provider value={AtomRegistry.make()}>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByRole("button", { name: "remote-uuid" })).toBeVisible();
+  });
   // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
   it("opens another thread when the click arrives with a double-click count", async () => {
     const activeProject = project("active");

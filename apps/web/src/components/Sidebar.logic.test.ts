@@ -7,6 +7,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
+import {
+  BearerConnectionTarget,
+  PersonalClusterConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
@@ -34,6 +39,7 @@ import {
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
+  personalDeviceProjects,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -48,6 +54,93 @@ import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
+
+describe("personal device projects", () => {
+  it("keeps the cluster member's projects and threads in their own environment", () => {
+    const remote = EnvironmentId.make("remote");
+    const direct = EnvironmentId.make("direct");
+    const other = EnvironmentId.make("other-owner");
+    const entry = (target: PersonalClusterConnectionTarget | BearerConnectionTarget) => ({
+      target,
+      enabled: true,
+      profile: Option.none(),
+    });
+    const entries = new Map([
+      [
+        remote,
+        entry(
+          new PersonalClusterConnectionTarget({
+            environmentId: remote,
+            ownerEnvironmentId: localEnvironmentId,
+            label: "Laptop",
+            connected: true,
+          }),
+        ),
+      ],
+      [
+        direct,
+        entry(
+          new BearerConnectionTarget({
+            environmentId: direct,
+            connectionId: "direct",
+            label: "Direct",
+          }),
+        ),
+      ],
+      [
+        other,
+        entry(
+          new PersonalClusterConnectionTarget({
+            environmentId: other,
+            ownerEnvironmentId: direct,
+            label: "Other",
+            connected: true,
+          }),
+        ),
+      ],
+    ]);
+    const projects = [
+      { environmentId: remote, id: "shared", title: "Same name" },
+      { environmentId: direct, id: "shared", title: "Same name" },
+      { environmentId: remote, id: "archived", archivedAt: "yesterday" },
+      { environmentId: remote, id: "bot-home:one" },
+    ];
+    const threads = [
+      {
+        environmentId: remote,
+        projectId: "shared",
+        id: "remote-thread",
+        archivedAt: null,
+        deletedAt: null,
+        updatedAt: "2026-01-01",
+      },
+      {
+        environmentId: direct,
+        projectId: "shared",
+        id: "direct-thread",
+        archivedAt: null,
+        deletedAt: null,
+        updatedAt: "2026-01-02",
+      },
+      {
+        environmentId: remote,
+        projectId: "shared",
+        id: "archived-thread",
+        archivedAt: "2026-01-01",
+        deletedAt: null,
+        updatedAt: "2026-01-03",
+      },
+    ];
+    const devices = personalDeviceProjects({
+      primaryEnvironmentId: localEnvironmentId,
+      entries,
+      projects,
+      threads,
+    });
+    expect(devices.map((device) => device.environmentId)).toEqual([remote]);
+    expect(devices[0]?.projects).toEqual([{ project: projects[0], threads: [threads[0]] }]);
+  });
+});
 
 describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;

@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeOS from "node:os";
 import { describe, it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type * as PlatformError from "effect/PlatformError";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
@@ -18,9 +20,14 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import type { NetworkNodeOptions } from "./node.ts";
 import { certificatePin, generateEnrollmentIdentity } from "./enrollmentCrypto.ts";
+import { suggestedHost } from "./conversations.ts";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), prepare: vi.fn(), failWrite: false }));
 vi.mock("./node.ts", () => ({ startNetworkNode: mocked.start }));
+vi.mock("node:os", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:os")>()),
+  networkInterfaces: vi.fn((await importOriginal<typeof import("node:os")>()).networkInterfaces),
+}));
 vi.mock("@t3tools/shared/atomicWrite", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@t3tools/shared/atomicWrite")>();
   const Effect = await import("effect/Effect");
@@ -136,6 +143,88 @@ const test = (
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("personal network management", () => {
+  it("suggests only an unambiguous local interface, preferring a bound Tailscale address", () => {
+    const ipv4 = (address: string, internal = false): NodeOS.NetworkInterfaceInfoIPv4 => ({
+      address,
+      family: "IPv4",
+      internal,
+      netmask: "255.255.255.0",
+      mac: "00:00:00:00:00:00",
+      cidr: `${address}/24`,
+    });
+    const select = (interfaces: NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]>) =>
+      suggestedHost(() => interfaces);
+    expect(
+      select({ docker0: [ipv4("172.17.0.1")], "br-123": [ipv4("192.168.1.1")] }),
+    ).toBeUndefined();
+    expect(
+      select({
+        eth0: [ipv4("192.168.1.2")],
+        docker0: [ipv4("172.17.0.1")],
+        veth123: [ipv4("10.0.0.1")],
+      }),
+    ).toBe("192.168.1.2");
+    expect(select({ eth0: [ipv4("192.168.1.2")], wlan0: [ipv4("10.0.0.2")] })).toBeUndefined();
+    expect(
+      select({
+        eth0: [ipv4("192.168.1.2")],
+        wlan0: [ipv4("10.0.0.2")],
+        tailscale0: [ipv4("100.80.1.2")],
+      }),
+    ).toBe("100.80.1.2");
+    expect(
+      select({ tailscale0: [ipv4("100.80.1.2"), ipv4("100.80.1.3")], eth0: [ipv4("10.0.0.2")] }),
+    ).toBeUndefined();
+    expect(
+      select({
+        tun0: [ipv4("100.80.1.2")],
+        eth0: [ipv4("8.8.8.8"), ipv4("127.0.0.1", true), ipv4("169.254.1.2")],
+      }),
+    ).toBeUndefined();
+    expect(select({ tailscale0: [ipv4("100.80.1.2", true)] })).toBeUndefined();
+    expect(
+      suggestedHost(() => {
+        throw new Error("unavailable");
+      }),
+    ).toBeUndefined();
+  });
+
+  it.effect("refreshes the suggestion on subscription, not member updates", () =>
+    test(() =>
+      Effect.gen(function* () {
+        const service = yield* PersonalCluster;
+        const networkInterfaces = vi.mocked(NodeOS.networkInterfaces);
+        const ipv4 = (address: string): NodeOS.NetworkInterfaceInfoIPv4 => ({
+          address,
+          family: "IPv4",
+          internal: false,
+          netmask: "255.255.255.0",
+          mac: "00:00:00:00:00:00",
+          cidr: `${address}/24`,
+        });
+        networkInterfaces.mockReturnValue({ eth0: [ipv4("192.168.1.2")] });
+        const queue = yield* Queue.unbounded<string | undefined>();
+        const stream = service.members(AuthSessionId.make("owner"));
+        const fiber = yield* Effect.forkChild(
+          stream.pipe(
+            Stream.mapEffect((snapshot) => Queue.offer(queue, snapshot.suggestedHost)),
+            Stream.runDrain,
+          ),
+        );
+        expect(yield* Queue.take(queue)).toBe("192.168.1.2");
+        networkInterfaces.mockReturnValue({ eth0: [ipv4("192.168.1.3")] });
+        yield* service.setEnabled(false);
+        expect(yield* Queue.take(queue)).toBe("192.168.1.2");
+        expect(networkInterfaces).toHaveBeenCalledTimes(1);
+        expect(
+          (yield* stream.pipe(Stream.runHead, Effect.map(Option.getOrThrow))).suggestedHost,
+        ).toBe("192.168.1.3");
+        expect(networkInterfaces).toHaveBeenCalledTimes(2);
+        yield* Fiber.interrupt(fiber);
+        networkInterfaces.mockReset();
+      }),
+    ),
+  );
   it.effect("removes only the retired cache and tolerates repeated startup", () =>
     test(
       ({ dir }) =>

@@ -5,6 +5,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
+  movedSettingsPath,
   searchSettings,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
@@ -44,10 +45,14 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
-  it("finds My cluster in environment settings", () => {
-    expect(searchSettings("my cluster")).toContainEqual(
-      expect.objectContaining({ id: "personal-network", to: "/settings/connections" }),
+  it("keeps device invitations and old cluster links separate from environment pairing", () => {
+    const devices = expect.objectContaining({ id: "personal-network", to: "/settings/my-devices" });
+    expect(searchSettings("my devices")).toContainEqual(devices);
+    expect(searchSettings("my cluster")).toContainEqual(devices);
+    expect(movedSettingsPath("/settings/connections", "personal-cluster")).toBe(
+      "/settings/my-devices",
     );
+    expect(movedSettingsPath("/settings/connections", "remote-environments")).toBeNull();
   });
   it("finds bot conversations and sidebar thread groups as separate settings", () => {
     expect(searchSettings("bots")).toContainEqual(

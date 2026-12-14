@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { resolveAccessEnvironmentId } from "./ConnectionsSettings.logic";
@@ -10,13 +11,15 @@ import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
  * runs its own server with its own access, so it is a candidate too.
  */
 export function useAccessEnvironment(requested: EnvironmentId | null) {
+  const gt = useGT();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const candidates = environments.filter(
     (environment) =>
-      environment.environmentId === primaryEnvironmentId ||
-      environment.environmentId === requested ||
-      environment.entry.enabled,
+      environment.entry.target._tag !== "PersonalClusterConnectionTarget" &&
+      (environment.environmentId === primaryEnvironmentId ||
+        environment.environmentId === requested ||
+        environment.entry.enabled),
   );
   const environmentId = resolveAccessEnvironmentId({
     primaryEnvironmentId,
@@ -31,6 +34,10 @@ export function useAccessEnvironment(requested: EnvironmentId | null) {
   return {
     candidates,
     environment,
+    unavailableReason:
+      requested !== null && environment === null
+        ? gt`To manage access to this computer, connect to it directly in Environments.`
+        : null,
     label: environment ? settingsScopeEnvironmentLabel(environment, candidates) : null,
   };
 }

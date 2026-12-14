@@ -1,4 +1,7 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import type {
+  ConnectionCatalogEntry,
+  EnvironmentServerConfig,
+} from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
@@ -64,6 +67,71 @@ import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPic
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isBotHomeProjectId } from "./bots/botSidebar";
+
+export function personalDeviceProjects<
+  P extends {
+    readonly environmentId: EnvironmentId;
+    readonly id: string;
+    readonly archivedAt?: string | null | undefined;
+  },
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: string;
+    readonly archivedAt: string | null;
+    readonly deletedAt: string | null;
+    readonly updatedAt: string;
+  },
+>(input: {
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly projects: readonly P[];
+  readonly threads: readonly T[];
+}) {
+  if (input.primaryEnvironmentId === null) return [];
+  const devices = [...input.entries].flatMap(([environmentId, entry]) => {
+    const target = entry.target;
+    if (
+      target._tag !== "PersonalClusterConnectionTarget" ||
+      target.ownerEnvironmentId !== input.primaryEnvironmentId ||
+      environmentId === input.primaryEnvironmentId
+    )
+      return [];
+    return [{ environmentId, label: target.label, online: entry.enabled && target.connected }];
+  });
+  if (devices.length === 0) return [];
+  const deviceIds = new Set(devices.map((device) => device.environmentId));
+  const threadsByEnvironment = new Map<EnvironmentId, Map<string, T[]>>();
+  for (const thread of input.threads) {
+    if (
+      !deviceIds.has(thread.environmentId) ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    )
+      continue;
+    let projects = threadsByEnvironment.get(thread.environmentId);
+    if (!projects) threadsByEnvironment.set(thread.environmentId, (projects = new Map()));
+    let threads = projects.get(thread.projectId);
+    if (!threads) projects.set(thread.projectId, (threads = []));
+    threads.push(thread);
+  }
+  return devices.map((device) => ({
+    ...device,
+    projects: input.projects
+      .filter(
+        (project) =>
+          project.environmentId === device.environmentId &&
+          project.archivedAt == null &&
+          !isBotHomeProjectId(project.id),
+      )
+      .map((project) => ({
+        project,
+        threads: (threadsByEnvironment.get(device.environmentId)?.get(project.id) ?? []).toSorted(
+          (a, b) => b.updatedAt.localeCompare(a.updatedAt),
+        ),
+      })),
+  }));
+}
 
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;

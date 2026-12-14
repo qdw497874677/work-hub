@@ -310,6 +310,7 @@ import {
 import { useBotEnvironmentIds } from "./bots/useBotEnvironmentIds";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
+import { PersonalDeviceTree } from "./sidebar/PersonalDeviceTree";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -4528,6 +4529,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </SidebarSortableContext>
             </DndContext>
           ) : null}
+          <div hidden={isSearchingThreads}>
+            <PersonalDeviceTree
+              primaryEnvironmentId={primaryEnvironmentId}
+              connectedEnvironmentIds={connectedEnvironmentIds}
+              serverConfigs={serverConfigs}
+              projects={projects}
+              threads={botBackgroundFilter.threads}
+              routeThreadKey={routeThreadKey}
+              onOpenThread={navigateToThread}
+            />
+          </div>
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter />

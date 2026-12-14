@@ -269,7 +269,9 @@ function useConnectMachines() {
 function useFleetGraph() {
   const gt = useGT();
   const m = useMessages();
-  const { environments } = useEnvironments();
+  const environments = useEnvironments().environments.filter(
+    (environment) => environment.entry.target._tag !== "PersonalClusterConnectionTarget",
+  );
   const hosts = usePeerLinkHosts();
   const nowMinute = useNowMinute();
   const hostsKey = environmentIdsKey(hosts.map((host) => host.environmentId));

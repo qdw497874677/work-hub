@@ -218,7 +218,7 @@ export function DesktopWebLinkCoordinator() {
 
   const openLink = useEffectEvent(async (url: string) => {
     if (offerClusterInvitation(url)) {
-      await router.navigate({ to: "/settings/connections", hash: "personal-cluster" });
+      await router.navigate({ to: "/settings/my-devices" });
       return;
     }
     const pairingUrl = readPairingAppLink(url);

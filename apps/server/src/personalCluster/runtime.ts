@@ -215,7 +215,6 @@ const make = Effect.gen(function* () {
     changed,
     run,
   });
-  const host = suggestedHost();
   const configPath = path.join(stateDir, "personal-network", "config.json");
   const dependencies = yield* Effect.context<
     | Effect.Services<ReturnType<typeof openNode>>
@@ -236,7 +235,6 @@ const make = Effect.gen(function* () {
   const membersSnapshot = (): PersonalClusterMembers => ({
     running: node !== null && config?.enabled === true,
     conversationAccess: hasAccess(),
-    ...(host && { suggestedHost: host }),
     ...(config?.version === 2 && config.listen && { listen: config.listen }),
     members:
       node?.getDirectory?.().map((entry) => ({
@@ -254,9 +252,11 @@ const make = Effect.gen(function* () {
       (mailbox) =>
         Effect.acquireRelease(
           Effect.sync(() => {
+            const host = suggestedHost();
             const notify = () => {
               Queue.offerUnsafe(mailbox, {
                 ...membersSnapshot(),
+                ...(host && { suggestedHost: host }),
                 httpAccessAllowed: consents.has(sessionId),
               });
             };

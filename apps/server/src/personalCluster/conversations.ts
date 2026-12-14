@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Suggest only an unambiguous private LAN interface.
 import * as NodeOS from "node:os";
+import * as NodeNet from "node:net";
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -23,18 +24,35 @@ export type ClusterConversations = {
   register: (receive: Handler) => Effect.Effect<void, never, Scope.Scope>;
 };
 
-export function suggestedHost() {
+export function suggestedHost(interfaces = NodeOS.networkInterfaces) {
   try {
-    const addresses = Object.values(NodeOS.networkInterfaces())
-      .flat()
-      .filter(
-        (a) =>
-          a &&
-          !a.internal &&
-          a.family === "IPv4" &&
-          /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(a.address),
+    const tailscale: string[] = [];
+    const lan: string[] = [];
+    for (const [name, entries] of Object.entries(interfaces())) {
+      const isTailscale = /^(?:tailscale0|tailscale)$/i.test(name);
+      const isLan = /^(?:eth\d+|en[a-z\d]+|wl[a-z\d]+|ethernet(?: \d+)?|wi-fi(?: \d+)?)$/i.test(
+        name,
       );
-    return addresses.length === 1 ? addresses[0]?.address : undefined;
+      if (!isTailscale && !isLan) continue;
+      for (const entry of entries ?? []) {
+        if (entry.internal || entry.family !== "IPv4" || !NodeNet.isIPv4(entry.address)) continue;
+        const octets = entry.address.split(".").map(Number);
+        const [a, b, , d] = octets;
+        if (d === 0 || d === 255) continue;
+        if (isTailscale && a === 100 && b !== undefined && b >= 64 && b <= 127) {
+          tailscale.push(entry.address);
+        } else if (
+          isLan &&
+          (a === 10 ||
+            (a === 192 && b === 168) ||
+            (a === 172 && b !== undefined && b >= 16 && b <= 31))
+        ) {
+          lan.push(entry.address);
+        }
+      }
+    }
+    if (tailscale.length > 0) return tailscale.length === 1 ? tailscale[0] : undefined;
+    return lan.length === 1 ? lan[0] : undefined;
   } catch {
     return undefined;
   }

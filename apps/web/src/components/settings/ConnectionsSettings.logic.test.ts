@@ -1,10 +1,24 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isServerNetworkAccessible,
+  resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
+
+it("never redirects an explicit access request for an unavailable device to another computer", () => {
+  const primaryEnvironmentId = EnvironmentId.make("primary");
+  const input = {
+    primaryEnvironmentId,
+    environments: [{ environmentId: primaryEnvironmentId, connected: true }],
+  };
+  expect(
+    resolveAccessEnvironmentId({ ...input, selected: EnvironmentId.make("cluster-only") }),
+  ).toBeNull();
+  expect(resolveAccessEnvironmentId({ ...input, selected: null })).toBe(primaryEnvironmentId);
+});
 
 describe("togglePairingScopeSelection", () => {
   it.each([
