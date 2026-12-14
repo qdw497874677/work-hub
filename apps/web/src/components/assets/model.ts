@@ -43,6 +43,10 @@ export interface AssetGroup {
 
 export interface AssetCenterProps {
   readonly environmentId: EnvironmentId;
+  readonly directEnvironments: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }[];
   readonly environmentPicker: ReactNode;
   readonly assets: readonly Asset[];
   readonly groups: readonly AssetGroup[];

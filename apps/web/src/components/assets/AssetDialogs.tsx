@@ -1,5 +1,6 @@
 import type {
   AgentMcpServer,
+  EnvironmentId,
   McpServerConfig,
   SkillPackageResult,
   SkillPackageSource,
@@ -27,6 +28,7 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { AssetTransfer, canTransferAsset } from "./AssetTransfer";
 import { parseMcpImport } from "./mcpImport";
 import type { Asset, AssetDialogsProps } from "./model";
 
@@ -86,7 +88,9 @@ export function AssetDialogs(props: AssetDialogsProps) {
       select("mcp", name);
     },
   });
-  const [view, setView] = useState<"choice" | "skill" | "discover" | "mcp-json">("choice");
+  const [view, setView] = useState<"choice" | "skill" | "discover" | "mcp-json" | "transfer">(
+    "choice",
+  );
   const [sourceKind, setSourceKind] = useState<"directory" | "zip" | "git" | "bundle">("directory");
   const [location, setLocation] = useState("");
   const [gitRef, setGitRef] = useState("");
@@ -94,7 +98,12 @@ export function AssetDialogs(props: AssetDialogsProps) {
   const [preview, setPreview] = useState<{
     source: SkillPackageSource;
     result: SkillPackageResult;
+    from?: EnvironmentId;
   } | null>(null);
+  const from = preview?.from;
+  const canExport = useAtomValue(serverEnvironment.managePackage.permissionAtom(from ?? null));
+  const lostConnection = from && !center.directEnvironments.some((e) => e.environmentId === from);
+  const denied = gt`This connection lacks permission to change settings on the selected environment.`;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [seen, setSeen] = useState(dialog);
@@ -107,6 +116,10 @@ export function AssetDialogs(props: AssetDialogsProps) {
     setSourceKind("directory");
     setPreview(null);
     setFailure(null);
+  } else if (from && (lostConnection || !canExport || !center.canInstall)) {
+    setPreview(null);
+    setView("choice");
+    setFailure(lostConnection ? gt`Environment disconnected` : denied);
   }
   const asset = dialog && dialog.kind !== "add" ? dialog.asset : undefined;
   const discoveredPath =
@@ -166,6 +179,11 @@ export function AssetDialogs(props: AssetDialogsProps) {
   const install = () =>
     run(async () => {
       if (!preview) return;
+      if (preview.from && !canTransferAsset(preview.from, center.environmentId, "skill")) {
+        setPreview(null);
+        setView("choice");
+        throw new Error(denied);
+      }
       const result = await center.execute({
         type: "install",
         source: preview.source,
@@ -194,7 +212,10 @@ export function AssetDialogs(props: AssetDialogsProps) {
       }
       close();
     });
-  const showSkill = (dialog?.kind === "import" && asset?.kind === "skill") || view === "skill";
+  const showSkill =
+    (dialog?.kind === "import" && asset?.kind === "skill") ||
+    view === "skill" ||
+    (view === "transfer" && preview !== null);
   return (
     <>
       <Dialog
@@ -246,6 +267,11 @@ export function AssetDialogs(props: AssetDialogsProps) {
                 <Button variant="outline" disabled={!canEdit} onClick={() => setView("mcp-json")}>
                   <T>Import MCP JSON</T>
                 </Button>
+                {center.directEnvironments.length > 1 && (
+                  <Button variant="outline" onClick={() => setView("transfer")}>
+                    <T>Import from another environment</T>
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   disabled={!canManageMcp}
@@ -289,6 +315,24 @@ export function AssetDialogs(props: AssetDialogsProps) {
                     suggestMcpServerName(found.name, new Set(Object.keys(configs))),
                   );
                 }}
+              />
+            )}
+            {dialog?.kind === "add" && view === "transfer" && preview === null && (
+              <AssetTransfer
+                center={center}
+                canEdit={canEdit}
+                busy={busy}
+                onBack={() => setView("choice")}
+                onMcp={(server) => {
+                  if (!canEdit || !server.transport) return;
+                  close();
+                  servers.importServer(
+                    server,
+                    suggestMcpServerName(server.name, new Set(Object.keys(configs))),
+                  );
+                }}
+                onSkill={(source, result, from) => setPreview({ source, result, from })}
+                run={run}
               />
             )}
             {dialog?.kind === "import" && asset?.kind === "mcp" && (
@@ -448,7 +492,7 @@ export function AssetDialogs(props: AssetDialogsProps) {
                     <Button variant="outline" onClick={() => setPreview(null)} disabled={busy}>
                       <T>Back</T>
                     </Button>
-                    <Button disabled={busy} onClick={() => void install()}>
+                    <Button disabled={busy || !center.canInstall} onClick={() => void install()}>
                       <T>Confirm installation</T>
                     </Button>
                   </div>

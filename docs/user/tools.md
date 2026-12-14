@@ -107,6 +107,19 @@ Uninstalling removes the managed copy from the installation directory, not your 
 If no provider detects the Skill, check the installation path and the folders your agent scans.
 Use the agent's usual `$` or `/` menu to reference a Skill it detects.
 
+### Copy an asset from another environment
+
+Connect directly to both environments, select the **destination** in **Asset center**, then
+choose **Add asset → Import from another environment**. Select the source. This makes a
+one-time copy, not a live link. A cluster-only connection cannot transfer assets.
+
+- **Skill:** Check the version and files before choosing **Send for preview**. This sends the
+  whole package to the destination, including any secrets you put in its files. Review it there
+  before confirming installation. To update the copy later, repeat the import.
+- **MCP:** Choose a server template. It includes the server name, transport type, and names of
+  headers or environment variables. Enter the address or command, arguments and credentials on
+  the destination before saving. The source's sign-in and OAuth settings aren't copied.
+
 The former **Shared resources** feature is retired. Upgrading removes its stored text versions,
 lists, assignments, permissions and cached copies. Save any text you need **before upgrading**.
 Existing conversations and native Skill files are not removed.

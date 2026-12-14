@@ -25,7 +25,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { AssetCenter } from "./AssetCenter";
-import type { Asset, AssetProject } from "./model";
+import type { Asset, AssetCenterProps, AssetProject } from "./model";
 
 export function AssetsPage() {
   const gt = useGT();
@@ -69,6 +69,10 @@ export function AssetsPage() {
         <EnvironmentAssets
           key={`${environment.environmentId}:${search.project ?? ""}`}
           environmentId={environment.environmentId}
+          directEnvironments={available.map(({ environmentId, label }) => ({
+            environmentId,
+            label,
+          }))}
           picker={picker}
           projectId={search.project ? ProjectId.make(search.project) : undefined}
         />
@@ -84,10 +88,12 @@ export function AssetsPage() {
 
 function EnvironmentAssets({
   environmentId,
+  directEnvironments,
   picker,
   projectId,
 }: {
   environmentId: EnvironmentId;
+  directEnvironments: AssetCenterProps["directEnvironments"];
   picker: ReactNode;
   projectId: ProjectId | undefined;
 }) {
@@ -273,6 +279,7 @@ function EnvironmentAssets({
   return (
     <AssetCenter
       environmentId={environmentId}
+      directEnvironments={directEnvironments}
       environmentPicker={picker}
       initialProjectId={projectId}
       projects={projects}

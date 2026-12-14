@@ -1,4 +1,4 @@
-import type { AgentMcpServer, McpServerVariable } from "@t3tools/contracts";
+import type { AgentMcpServer, McpServerConfig, McpServerVariable } from "@t3tools/contracts";
 
 const MAX_JSON_LENGTH = 256 * 1024;
 const MAX_SERVERS = 100;
@@ -121,4 +121,23 @@ export function parseMcpImport(json: string): readonly AgentMcpServer[] | null {
     servers.push(server);
   }
   return servers;
+}
+
+export function mcpTransferTemplate(name: string, config: McpServerConfig): AgentMcpServer {
+  const original = config.transport;
+  const variables = (original.type === "stdio" ? original.env : original.headers).map(
+    ({ name }) => ({ name, value: "", sensitive: true }),
+  );
+  return {
+    name,
+    transport:
+      original.type === "stdio"
+        ? { type: "stdio", command: "", args: [], env: variables }
+        : { type: "http", url: "", headers: variables },
+    valuesToEnter: variables.map(({ name }) =>
+      original.type === "http" ? `${name} header` : name,
+    ),
+    dropped: [],
+    sources: [],
+  };
 }

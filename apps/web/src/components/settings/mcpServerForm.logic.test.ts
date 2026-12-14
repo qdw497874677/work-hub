@@ -2,7 +2,7 @@ import type { McpServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
-import { parseMcpImport } from "../assets/mcpImport";
+import { mcpTransferTemplate, parseMcpImport } from "../assets/mcpImport";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -88,6 +88,112 @@ describe("MCP server form", () => {
     expect(
       draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
     ).toMatchObject({ field: "url", reason: "invalid" });
+  });
+});
+
+describe("MCP transfer template", () => {
+  it("only carries variable names and requires local addresses and credentials", () => {
+    const http = mcpTransferTemplate("remote", {
+      enabled: false,
+      transport: {
+        type: "http",
+        url: "https://private.example/mcp?token=secret",
+        headers: [
+          { name: "Authorization", value: "Bearer ${REMOTE_TOKEN}", sensitive: false },
+          {
+            name: "X-Key",
+            value: "secret",
+            sensitive: true,
+            valueRedacted: true,
+            storedAs: { server: "old", variable: "key" },
+          },
+        ],
+        oauth: { clientId: "private-client", clientSecret: { value: "secret", sensitive: true } },
+      },
+    });
+    expect(http).toEqual({
+      name: "remote",
+      transport: {
+        type: "http",
+        url: "",
+        headers: [
+          { name: "Authorization", value: "", sensitive: true },
+          { name: "X-Key", value: "", sensitive: true },
+        ],
+      },
+      valuesToEnter: ["Authorization header", "X-Key header"],
+      sources: [],
+      dropped: [],
+    });
+    const httpDraft = draftOf(http.name, http.transport);
+    expect(draftProblem(httpDraft, new Set())).toMatchObject({ field: "url", reason: "missing" });
+    expect(
+      draftProblem({ ...httpDraft, url: "https://local.example/mcp" }, new Set()),
+    ).toMatchObject({ field: "variable", reason: "value" });
+    expect(
+      draftProblem(
+        {
+          ...httpDraft,
+          url: "https://local.example/mcp",
+          variables: httpDraft.variables.map((variable) => ({
+            ...variable,
+            value: "local-secret",
+          })),
+        },
+        new Set(),
+      ),
+    ).toBeUndefined();
+
+    const stdio = mcpTransferTemplate("local", {
+      enabled: true,
+      transport: {
+        type: "stdio",
+        command: "/private/bin/server",
+        args: ["--token", "secret"],
+        env: [
+          {
+            name: "TOKEN",
+            value: "${REMOTE_TOKEN}",
+            sensitive: false,
+            storedAs: { server: "old", variable: "token" },
+          },
+        ],
+      },
+    });
+    expect(stdio).toEqual({
+      name: "local",
+      transport: {
+        type: "stdio",
+        command: "",
+        args: [],
+        env: [{ name: "TOKEN", value: "", sensitive: true }],
+      },
+      valuesToEnter: ["TOKEN"],
+      sources: [],
+      dropped: [],
+    });
+    const stdioDraft = draftOf(stdio.name, stdio.transport);
+    expect(draftProblem(stdioDraft, new Set())).toMatchObject({
+      field: "command",
+      reason: "missing",
+    });
+    expect(draftProblem({ ...stdioDraft, command: "local-server" }, new Set())).toMatchObject({
+      field: "variable",
+      reason: "value",
+    });
+    expect(
+      draftProblem(
+        {
+          ...stdioDraft,
+          command: "local-server",
+          variables: stdioDraft.variables.map((variable) => ({
+            ...variable,
+            value: "local-secret",
+          })),
+        },
+        new Set(),
+      ),
+    ).toBeUndefined();
   });
 });
 
