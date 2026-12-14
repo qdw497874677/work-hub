@@ -96,6 +96,31 @@ export function LineageCanvasSurface({
     if (persist) saveLineageView(sessionKey, groupId, next);
   }
 
+  function reveal(itemId: string) {
+    const element = frame.current;
+    const item = itemsById.get(itemId);
+    if (!element || !item) return;
+    const { width, height } = element.getBoundingClientRect();
+    const { x, y, scale } = view.current;
+    const left = item.x * scale + x;
+    const top = item.y * scale + y;
+    if (
+      left >= 0 &&
+      top >= 0 &&
+      left + item.width * scale <= width &&
+      top + item.height * scale <= height
+    )
+      return;
+    applyView(
+      {
+        scale,
+        x: width / 2 - (item.x + item.width / 2) * scale,
+        y: height / 2 - (item.y + item.height / 2) * scale,
+      },
+      true,
+    );
+  }
+
   function fit(persist: boolean) {
     const element = frame.current;
     if (!element) return;
@@ -318,31 +343,6 @@ export function LineageCanvasSurface({
       ?.querySelector<HTMLElement>(`[data-lineage-id="${CSS.escape(next)}"] [data-lineage-title]`)
       ?.focus({ preventScroll: true });
     reveal(next);
-  }
-
-  function reveal(itemId: string) {
-    const element = frame.current;
-    const item = itemsById.get(itemId);
-    if (!element || !item) return;
-    const { width, height } = element.getBoundingClientRect();
-    const { x, y, scale } = view.current;
-    const left = item.x * scale + x;
-    const top = item.y * scale + y;
-    if (
-      left >= 0 &&
-      top >= 0 &&
-      left + item.width * scale <= width &&
-      top + item.height * scale <= height
-    )
-      return;
-    applyView(
-      {
-        scale,
-        x: width / 2 - (item.x + item.width / 2) * scale,
-        y: height / 2 - (item.y + item.height / 2) * scale,
-      },
-      true,
-    );
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
