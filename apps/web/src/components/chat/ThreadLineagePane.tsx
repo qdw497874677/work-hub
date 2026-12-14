@@ -9,11 +9,12 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { T } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useHiddenThreadKeys,
+  useThreadShellsForProjectRefs,
 } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
@@ -21,6 +22,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { ThreadLineageCanvas } from "./ThreadLineageCanvas";
+import { getLineageSession } from "./ThreadLineageCanvasSession";
 
 interface LineageRequest {
   readonly cursor: ThreadId | null;
@@ -50,25 +52,66 @@ export function ThreadLineagePane({
   const runPage = useAtomQueryRunner(orchestrationEnvironment.projectThreadLineage, {
     refresh: true,
   });
+  const threads = useThreadShellsForProjectRefs(active ? [{ environmentId, projectId }] : []);
+  // Exclude updatedAt and token deltas: only lifecycle changes invalidate the compact snapshot.
+  const revision = active
+    ? JSON.stringify(
+        threads.map((thread) => [
+          thread.id,
+          thread.title,
+          thread.latestRun?.runId,
+          thread.latestRun?.status,
+          thread.hasPendingApprovals,
+          thread.hasPendingUserInput,
+          thread.archivedAt,
+          thread.providerInstanceId,
+        ]),
+      )
+    : null;
+  const lastRevision = useRef<string | null>(null);
   const [request, setRequest] = useState<LineageRequest>({ cursor: null });
   const [loaded, setLoaded] = useState<LineageLoad | null>(null);
   const pending = loaded?.request !== request;
   const load = useEffectEvent(
-    (
+    async (
       environmentId: EnvironmentId,
       projectId: ProjectId,
       cursor: ThreadId | null,
       signal: AbortSignal,
-    ) =>
-      runPage(
-        {
-          environmentId,
-          input:
-            cursor === null ? { projectId, focusThreadId: activeThreadId } : { projectId, cursor },
-        },
-        { signal },
-      ),
+    ) => {
+      if (cursor === null) lastRevision.current = revision;
+      const session = getLineageSession(sessionKey);
+      const nodes = new Map<ThreadId, ProjectThreadLineageNode>();
+      const pages = cursor === null ? session.pages : 1;
+      let next = cursor;
+      for (let index = 0; index < pages; index++) {
+        const result = await runPage(
+          {
+            environmentId,
+            input:
+              next === null
+                ? { projectId, focusThreadId: activeThreadId }
+                : { projectId, cursor: next },
+          },
+          { signal },
+        );
+        if (signal.aborted || result._tag === "Failure") return null;
+        for (const node of result.value.nodes) nodes.set(node.threadId, node);
+        next = result.value.nextCursor;
+        if (next === null) break;
+      }
+      if (cursor !== null) session.pages++;
+      return { nodes: [...nodes.values()], nextCursor: next };
+    },
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Coalesce shell events and never interrupt a user-initiated page fetch.
+  useEffect(() => {
+    if (!active || pending || lastRevision.current === revision) return;
+    const timer = window.setTimeout(() => {
+      setRequest({ cursor: null });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [active, pending, revision]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load project metadata only while the relationship pane is shown
   useEffect(() => {
     if (!active || !pending) return;
@@ -77,15 +120,15 @@ export function ThreadLineagePane({
       if (controller.signal.aborted) return;
       setLoaded((previous) => {
         const previousPage = previous?.page ?? null;
-        if (result._tag === "Failure") return { request, page: previousPage, failed: true };
+        if (!result) return { request, page: previousPage, failed: true };
         if (request.cursor === null || previousPage === null) {
-          return { request, page: result.value, failed: false };
+          return { request, page: result, failed: false };
         }
         const byId = new Map(previousPage.nodes.map((node) => [node.threadId, node]));
-        for (const node of result.value.nodes) byId.set(node.threadId, node);
+        for (const node of result.nodes) byId.set(node.threadId, node);
         return {
           request,
-          page: { nodes: [...byId.values()], nextCursor: result.value.nextCursor },
+          page: { nodes: [...byId.values()], nextCursor: result.nextCursor },
           failed: false,
         };
       });

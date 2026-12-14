@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderDriverKind,
   ThreadId,
   WS_METHODS,
   type GetProjectThreadLineageInput,
@@ -16,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import appCss from "../index.css?inline";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -115,9 +117,20 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("focuses a related thread without navigating, preserves the draft, and restores focus on Back", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1440, 900);
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
   const source = threadWithHistory("lineage-source", 1);
   const fork = threadWithHistory("lineage-fork", 1);
   const independent = threadWithHistory("lineage-independent", 1);
+  const side = threadWithHistory("lineage-side", 1);
+  const agent = threadWithHistory("lineage-agent", 1);
   const hidden = threadWithHistory("lineage-hidden", 1);
   using _environment = installFakeEnvironment([source, fork], {
     projectThreadLineage: true,
@@ -127,20 +140,43 @@ it("focuses a related thread without navigating, preserves the draft, and restor
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const nodes: ProjectThreadLineageNode[] = [source, fork, independent, hidden].map((thread) => ({
-    threadId: thread.id,
-    title: thread.title,
-    parentThreadId: thread === fork ? source.id : null,
-    relationship: thread === fork ? "fork" : null,
-    sourceUnavailable: false,
-    tags: thread === hidden ? ["private"] : [],
-    visibilityParentThreadId: null,
-    visibilitySourceUnavailable: false,
-    archived: false,
-    worktree: thread === independent,
-    running: false,
-    createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-  }));
+  const nodes: ProjectThreadLineageNode[] = [source, fork, side, agent, independent, hidden].map(
+    (thread) => ({
+      threadId: thread.id,
+      title: thread.title,
+      parentThreadId:
+        thread === fork || thread === side ? source.id : thread === agent ? independent.id : null,
+      relationship:
+        thread === fork
+          ? "fork"
+          : thread === side
+            ? "sideChat"
+            : thread === agent
+              ? "subagent"
+              : null,
+      sourceUnavailable: false,
+      tags: thread === hidden ? ["private"] : [],
+      visibilityParentThreadId: null,
+      visibilitySourceUnavailable: false,
+      archived: thread === side,
+      worktree: thread === independent,
+      running: false,
+      facts: {
+        provider: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+        updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+        itemCount: 2,
+        preview: thread === fork ? "Review the selected version." : "Generated a first draft.",
+        lastUserMessage: "Prepare a preview.",
+        lastAssistantMessage:
+          thread === fork ? "Review the selected version." : "Generated a first draft.",
+        status: thread === fork ? "approval" : thread === agent ? "running" : "completed",
+        ...(thread === fork ? { handoff: { from: "claudeAgent", to: "codex" } } : {}),
+        fork: null,
+      },
+      createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+    }),
+  );
   const readLineage = vi.fn((input: GetProjectThreadLineageInput) =>
     Effect.succeed(
       input.cursor === undefined
@@ -153,10 +189,15 @@ it("focuses a related thread without navigating, preserves the draft, and restor
   const sourcePath = `/${ENVIRONMENT_ID}/${source.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [sourcePath] }));
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await render(
+    <div className="h-screen">
+      <AppRoot router={router} />
+    </div>,
+    {
+      // AppRoot brings its own router.
+      router: false,
+    },
+  );
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   await userEvent.click(editor);
@@ -164,27 +205,52 @@ it("focuses a related thread without navigating, preserves the draft, and restor
   await userEvent.click(page.getByRole("button", { name: "Relations", exact: true }));
   const forkNode = page.getByRole("button", { name: fork.title, exact: true });
   await expect.element(forkNode).toBeVisible();
-  await userEvent.click(forkNode);
+  forkNode.element().focus();
+  await userEvent.keyboard(" ");
   await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
+  const preview = page.getByRole("region", { name: "Conversation preview" });
+  await expect.element(preview.getByRole("heading", { name: fork.title })).toBeVisible();
+  await expect.element(preview.getByText("Agent handoff")).toBeVisible();
+  await expect.element(preview.getByText("Claude → Codex")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(preview).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(sourcePath);
 
-  const groups = page.getByRole("complementary", { name: "Thread groups" });
-  const sourceGroup = groups.getByRole("button", { name: /Thread lineage-source/ });
-  const independentGroup = groups.getByRole("button", { name: /Thread lineage-independent/ });
+  const independentNode = page.getByRole("button", { name: independent.title, exact: true });
   expect(readLineage).toHaveBeenCalledWith({ projectId: PROJECT_ID, focusThreadId: source.id });
   expect(readLineage.mock.calls.some(([input]) => input.cursor !== undefined)).toBe(false);
   await userEvent.click(page.getByRole("button", { name: "Load more", exact: true }));
-  await expect.element(independentGroup).toBeVisible();
+  await expect.element(independentNode).toBeVisible();
+  const sideNode = page.getByRole("button", { name: side.title, exact: true });
+  await userEvent.click(sideNode);
+  await expect.element(preview.getByText(/not automatically added/)).toBeVisible();
+  await expect.element(preview.getByText(/Settings → Archive/)).toBeVisible();
   await expect
-    .element(groups.getByRole("button", { name: /Thread lineage-hidden/ }))
+    .element(preview.getByRole("button", { name: "Open conversation" }))
     .not.toBeInTheDocument();
-  await userEvent.click(independentGroup);
-  await expect.element(independentGroup).toHaveAttribute("aria-current", "true");
+  await userEvent.click(page.getByRole("button", { name: "Close preview" }));
   await expect
-    .element(sourceGroup.getByRole("img", { name: "Current conversation", exact: true }))
-    .toBeInTheDocument();
+    .element(page.getByRole("button", { name: hidden.title, exact: true }))
+    .not.toBeInTheDocument();
+  await userEvent.click(page.getByText("Focus branch", { exact: true }));
+  await expect.element(independentNode).not.toBeInTheDocument();
+  await userEvent.click(page.getByText("Project overview", { exact: true }));
+  await expect.element(independentNode).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Filter by status" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Awaiting approval" }));
+  await expect.element(independentNode).not.toBeInTheDocument();
+  await expect.element(forkNode).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Clear filters" }));
+  const search = page.getByRole("searchbox", { name: "Search conversations" });
+  await userEvent.fill(search, "lineage-hidden");
+  await expect.element(page.getByText("No matching conversations.")).toBeVisible();
+  await userEvent.fill(search, "independent");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(preview.getByRole("heading", { name: independent.title })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Clear filters" }));
   expect(router.state.location.pathname).toBe(sourcePath);
-  await userEvent.click(sourceGroup);
+  await userEvent.click(page.getByText("Review the selected version.", { exact: true }));
+  await expect.element(preview.getByRole("heading", { name: fork.title })).toBeVisible();
   await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
 
   await userEvent.click(page.getByRole("button", { name: "Chat", exact: true }));
@@ -192,6 +258,7 @@ it("focuses a related thread without navigating, preserves the draft, and restor
   await expect.element(editor).toHaveTextContent("Unsent lineage draft");
   await userEvent.click(page.getByRole("button", { name: "Relations", exact: true }));
   await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(page.getByRole("button", { name: "Close preview" }));
   await userEvent.click(forkNode);
   await expect
     .element(page.getByText("Answer 0 for lineage-fork.", { exact: false }))
@@ -201,6 +268,10 @@ it("focuses a related thread without navigating, preserves the draft, and restor
   router.history.back();
   await expect.element(forkNode).toHaveAttribute("aria-pressed", "true");
   expect(router.state.location.pathname).toBe(sourcePath);
+  await page.getByText("Review the selected version.", { exact: true }).dblClick();
+  await expect
+    .element(page.getByText("Answer 0 for lineage-fork.", { exact: false }))
+    .toBeVisible();
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {

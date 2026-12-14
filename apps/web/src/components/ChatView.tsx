@@ -4029,7 +4029,7 @@ export default function ChatView(props: ChatViewProps) {
         <div
           className={cn(
             "relative flex min-h-0 min-w-0 flex-1",
-            relationsVisible && "[&>[data-chat-canvas]]:invisible",
+            relationsVisible && "[&>[data-chat-canvas]]:opacity-0",
           )}
         >
           <ThreadFindCanvas

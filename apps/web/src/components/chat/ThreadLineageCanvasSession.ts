@@ -1,24 +1,25 @@
 import type { ThreadId } from "@t3tools/contracts";
 import type { CanvasView } from "~/lib/canvasView";
-import type { LineageDisclosure } from "./ThreadLineageCanvasGraph";
+import type { LineageFilter } from "./ThreadLineageCanvasGraph";
 
-export type LineageGroupState = {
-  focus: ThreadId;
-  disclosure: LineageDisclosure;
+export type LineageSessionState = {
+  focus: ThreadId | null;
+  branch: ThreadId | null;
+  preview: boolean;
+  filter: LineageFilter;
+  collapsed: ReadonlySet<ThreadId>;
   limits: Readonly<Record<string, number>>;
   budget: number;
 };
 
-export type LineageSessionState = {
-  selectedId: ThreadId | null;
-  groups: Record<string, LineageGroupState>;
-  groupLimit: number;
-};
+export const NODE_PAGE = 150;
+export const EMPTY_FILTER: LineageFilter = { query: "", status: "all" };
 
 export type LineageView = CanvasView;
 
 type Session = {
   state: LineageSessionState;
+  pages: number;
   views: Record<string, LineageView>;
 };
 const sessions = new Map<string, Session>();
@@ -32,7 +33,16 @@ export function getLineageSession(key: string | undefined): Session {
     return existing;
   }
   const session: Session = {
-    state: { selectedId: null, groups: {}, groupLimit: 20 },
+    pages: 1,
+    state: {
+      focus: null,
+      branch: null,
+      preview: false,
+      filter: EMPTY_FILTER,
+      collapsed: new Set(),
+      limits: {},
+      budget: NODE_PAGE,
+    },
     views: {},
   };
   if (key) {
@@ -49,10 +59,10 @@ export function setLineageSessionState(key: string | undefined, state: LineageSe
   if (key) getLineageSession(key).state = state;
 }
 
-export function saveLineageView(key: string | undefined, groupId: ThreadId, view: LineageView) {
+export function saveLineageView(key: string | undefined, groupId: string, view: LineageView) {
   if (key) getLineageSession(key).views[groupId] = view;
 }
 
-export function getLineageView(key: string | undefined, groupId: ThreadId) {
+export function getLineageView(key: string | undefined, groupId: string) {
   return key ? getLineageSession(key).views[groupId] : undefined;
 }

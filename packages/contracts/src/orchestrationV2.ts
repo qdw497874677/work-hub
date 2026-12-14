@@ -4743,6 +4743,12 @@ export const ProjectThreadLineageFacts = Schema.Struct({
   updatedAt: Schema.DateTimeUtc,
   itemCount: NonNegativeInt,
   preview: Schema.NullOr(Schema.String),
+  lastUserMessage: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lastAssistantMessage: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(
+    Schema.Literals(["running", "approval", "input", "failed", "completed", "idle"]),
+  ),
+  handoff: Schema.optionalKey(Schema.Struct({ from: Schema.String, to: Schema.String })),
   fork: Schema.NullOr(
     Schema.Struct({
       kind: Schema.Literals(["run", "node", "providerThread"]),

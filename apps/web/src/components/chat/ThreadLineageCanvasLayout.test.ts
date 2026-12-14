@@ -81,4 +81,23 @@ describe("thread lineage canvas layout", () => {
     const other = layout.items.find((entry) => entry.id === "other")!;
     expect(other.y).toBeGreaterThan(layout.items.find((entry) => entry.id === "deep")!.y);
   });
+
+  it("packs independent threads into a grid without inventing edges", () => {
+    const layout = layoutLineageCanvas(
+      Array.from({ length: 9 }, (_, index) => item(`root-${index}`)),
+    );
+    expect(new Set(layout.items.map((entry) => entry.x)).size).toBe(3);
+    expect(new Set(layout.items.map((entry) => entry.y)).size).toBe(3);
+    expect(layout.edges).toEqual([]);
+    expect(layout.items.every((entry) => entry.width === 270 && entry.height === 120)).toBe(true);
+  });
+
+  it("preserves the child's relationship on its edge", () => {
+    const child = {
+      ...item("child"),
+      node: { ...node("child"), relationship: "sideChat" as const },
+    };
+    const layout = layoutLineageCanvas([item("root", [child])]);
+    expect(layout.edges[0]?.relationship).toBe("sideChat");
+  });
 });

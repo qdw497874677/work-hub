@@ -12089,6 +12089,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly model: string | null;
         readonly item_count: number | null;
         readonly preview: string | null;
+        readonly last_user_message: string | null;
+        readonly last_assistant_message: string | null;
+        readonly latest_run_status: string | null;
+        readonly pending_approval: number;
+        readonly pending_input: number;
+        readonly handoff_from: string | null;
+        readonly handoff_to: string | null;
         readonly fork_run_ordinal: number | null;
         readonly fork_preview: string | null;
       }>`
@@ -12120,6 +12127,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR json_extract(t.payload_json, '$.lineage.sideChat') = 1
               THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END AS visibility_parent_id
           FROM selected s JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+        ), thread_runs AS (
+          SELECT p.*, (SELECT r.run_id FROM orchestration_v2_projection_runs r
+            WHERE r.thread_id = p.thread_id AND r.status <> 'rolled_back'
+            ORDER BY r.ordinal DESC LIMIT 1) AS latest_run_id
+          FROM selected_threads p
         )
         SELECT p.thread_id, p.title, p.created_at, p.archived_at, p.parent_id,
           parent.thread_id AS visible_parent_id, p.visibility_parent_id,
@@ -12142,11 +12154,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY ps.updated_at DESC LIMIT 1) AS model,
           (SELECT c.item_count FROM orchestration_v2_projection_thread_item_counts c
             WHERE c.thread_id = p.thread_id) AS item_count,
-          (SELECT substr(json_extract(i.payload_json, '$.text'), 1, 240)
-            FROM orchestration_v2_projection_turn_items i
+          (SELECT substr(trim(json_extract(i.payload_json, '$.text'), char(9) || char(10) || char(13) || ' '), 1, 1024)
+            FROM orchestration_v2_projection_turn_items i INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE i.thread_id = p.thread_id
+              AND i.type NOT IN ('command_execution', 'reasoning', 'file_change', 'file_search', 'web_search', 'dynamic_tool')
               AND i.type IN ('user_message', 'assistant_message')
-            ORDER BY i.ordinal ASC LIMIT 1) AS preview,
+              AND json_type(i.payload_json, '$.text') = 'text'
+              AND length(trim(json_extract(i.payload_json, '$.text'), char(9) || char(10) || char(13) || char(96) || ' *_~#>')) > 0
+              AND (i.run_id IS NULL OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
+                WHERE r.run_id = i.run_id AND r.thread_id = p.thread_id AND r.status <> 'rolled_back'))
+            ORDER BY i.ordinal DESC, i.turn_item_id DESC LIMIT 1) AS preview,
+          (SELECT substr(trim(json_extract(i.payload_json, '$.text'), char(9) || char(10) || char(13) || ' '), 1, 1024)
+            FROM orchestration_v2_projection_turn_items i
+            WHERE i.thread_id = p.thread_id AND i.run_id = p.latest_run_id
+              AND i.type = 'user_message' AND json_type(i.payload_json, '$.text') = 'text'
+              AND length(trim(json_extract(i.payload_json, '$.text'), char(9) || char(10) || char(13) || char(96) || ' *_~#>')) > 0
+            ORDER BY i.ordinal DESC, i.turn_item_id DESC LIMIT 1) AS last_user_message,
+          (SELECT substr(trim(json_extract(i.payload_json, '$.text'), char(9) || char(10) || char(13) || ' '), 1, 1024)
+            FROM orchestration_v2_projection_turn_items i
+            WHERE i.thread_id = p.thread_id AND i.run_id = p.latest_run_id
+              AND i.type = 'assistant_message' AND json_type(i.payload_json, '$.text') = 'text'
+              AND length(trim(json_extract(i.payload_json, '$.text'), char(9) || char(10) || char(13) || char(96) || ' *_~#>')) > 0
+            ORDER BY i.ordinal DESC, i.turn_item_id DESC LIMIT 1) AS last_assistant_message,
+          (SELECT r.status FROM orchestration_v2_projection_runs r WHERE r.run_id = p.latest_run_id) AS latest_run_status,
+          EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+            WHERE request.thread_id = p.thread_id AND request.status = 'pending'
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes n
+                JOIN orchestration_v2_projection_runs r ON r.run_id = n.run_id
+                WHERE n.node_id = request.node_id AND r.status = 'rolled_back')
+              AND request.kind IN ('command', 'file-read', 'file-change', 'mcp-elicitation', 'permission')) AS pending_approval,
+          EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+            WHERE request.thread_id = p.thread_id AND request.status = 'pending'
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes n
+                JOIN orchestration_v2_projection_runs r ON r.run_id = n.run_id
+                WHERE n.node_id = request.node_id AND r.status = 'rolled_back')
+              AND request.kind = 'user_input') AS pending_input,
+          json_extract(h.payload_json, '$.fromProviderInstanceIds[0]') AS handoff_from,
+          json_extract(h.payload_json, '$.toProviderInstanceId') AS handoff_to,
           (CASE WHEN json_extract(p.payload_json, '$.forkedFrom.type') = 'run'
             THEN (SELECT r.ordinal FROM orchestration_v2_projection_runs r
               WHERE r.run_id = json_extract(p.payload_json, '$.forkedFrom.runId')) END)
@@ -12166,7 +12210,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND i.type IN ('user_message', 'assistant_message')
                 ORDER BY (i.type = 'user_message') DESC, i.ordinal DESC LIMIT 1)
           END) AS fork_preview
-        FROM selected_threads p
+        FROM thread_runs p
+        LEFT JOIN orchestration_v2_projection_turn_items h ON h.turn_item_id = (
+          SELECT i.turn_item_id FROM orchestration_v2_projection_turn_items i INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+          WHERE i.thread_id = p.thread_id AND i.type = 'handoff' AND i.status = 'completed'
+            AND json_extract(i.payload_json, '$.title') = 'Provider handoff'
+            AND json_extract(i.payload_json, '$.strategy') IS NOT 'fork_delta_summary'
+            AND json_array_length(i.payload_json, '$.fromProviderInstanceIds') = 1
+            AND json_type(i.payload_json, '$.fromProviderInstanceIds[0]') = 'text'
+            AND json_type(i.payload_json, '$.toProviderInstanceId') = 'text'
+            AND length(trim(json_extract(i.payload_json, '$.fromProviderInstanceIds[0]'))) > 0
+            AND length(trim(json_extract(i.payload_json, '$.toProviderInstanceId'))) > 0
+            AND json_extract(i.payload_json, '$.fromProviderInstanceIds[0]') <> json_extract(i.payload_json, '$.toProviderInstanceId')
+            AND (i.run_id IS NULL OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
+              WHERE r.run_id = i.run_id AND r.thread_id = p.thread_id AND r.status <> 'rolled_back'))
+          ORDER BY i.ordinal DESC, i.turn_item_id DESC LIMIT 1
+        )
         LEFT JOIN orchestration_v2_projection_threads parent
           ON parent.thread_id = p.parent_id AND parent.project_id = ${projectId}
           AND parent.deleted_at IS NULL
@@ -12180,6 +12239,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const pageRows = rows.filter((row) => row.in_page === 1);
       const pageIds = new Set(pageRows.slice(0, pageSize).map((row) => row.thread_id));
       const extraIds = new Set(focusIds.map((row) => row.thread_id));
+      const plainPreview = (text: string | null) => {
+        if (text === null) return null;
+        const preview = text
+          .split(/(`+[^`]*`+)/g)
+          .map((part, index) =>
+            index % 2 === 1
+              ? part
+              : part
+                  .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+                  .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+                  .replace(/\*\*([^*\n]+)\*\*/g, "$1"),
+          )
+          .join("")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 240);
+        return preview || null;
+      };
       const nodes = rows
         .filter((row) => pageIds.has(row.thread_id) || extraIds.has(row.thread_id))
         .map((row) => {
@@ -12221,7 +12298,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               model: row.model,
               updatedAt: DateTime.makeUnsafe(row.updated_at),
               itemCount: row.item_count ?? 0,
-              preview: row.preview,
+              preview: plainPreview(row.preview),
+              lastUserMessage: plainPreview(row.last_user_message),
+              lastAssistantMessage: plainPreview(row.last_assistant_message),
+              status:
+                row.pending_approval === 1
+                  ? ("approval" as const)
+                  : row.pending_input === 1
+                    ? ("input" as const)
+                    : row.latest_run_status === "failed"
+                      ? ("failed" as const)
+                      : row.latest_run_status === "completed"
+                        ? ("completed" as const)
+                        : row.latest_run_status !== null &&
+                            ["preparing", "starting", "running", "waiting"].includes(
+                              row.latest_run_status,
+                            )
+                          ? ("running" as const)
+                          : ("idle" as const),
+              ...(row.handoff_from !== null && row.handoff_to !== null
+                ? { handoff: { from: row.handoff_from, to: row.handoff_to } }
+                : {}),
               fork:
                 row.fork_type === null
                   ? null

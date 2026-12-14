@@ -1,192 +1,235 @@
 import type { ProjectThreadLineageNode } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import {
-  ActivityIcon,
-  ArchiveIcon,
-  ArrowRightIcon,
-  BotIcon,
-  GitBranchIcon,
-  GitForkIcon,
-  MessageSquareIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { T, useMessages } from "gt-react";
+import { BotIcon, GitForkIcon, MessageSquareIcon, TriangleAlertIcon } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { T, Var } from "gt-react";
-import type { ReactNode } from "react";
-import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { lineageStatus } from "./ThreadLineageCanvasGraph";
 
-type Relation = "fork" | "subagent" | "sideChat";
-
-function RelationIcon({ relation }: { relation: Relation | null }) {
-  if (relation === "subagent") return <BotIcon className="size-3 shrink-0" aria-hidden="true" />;
-  if (relation === "sideChat")
-    return <MessageSquareIcon className="size-3 shrink-0" aria-hidden="true" />;
-  return <GitForkIcon className="size-3 shrink-0" aria-hidden="true" />;
+export function LineageStatusLabel({ status }: { status: ReturnType<typeof lineageStatus> }) {
+  switch (status) {
+    case "running":
+      return <T>Running</T>;
+    case "approval":
+      return <T>Awaiting approval</T>;
+    case "input":
+      return <T>Awaiting input</T>;
+    case "failed":
+      return <T>Failed</T>;
+    case "completed":
+      return <T>Turn completed</T>;
+    case "archived":
+      return <T>Archived</T>;
+    case "idle":
+      return <T>Idle</T>;
+  }
 }
 
-function RelationLabel({ relation }: { relation: Relation | null }) {
-  if (relation === "subagent") return <T>Agent</T>;
-  if (relation === "sideChat") return <T>Side chat</T>;
-  return <T>Fork</T>;
-}
-
-function IconHint({ label, children }: { label: ReactNode; children: ReactNode }) {
+export function LineageStatus({ status }: { status: ReturnType<typeof lineageStatus> }) {
   return (
-    <SharedTooltipTrigger
-      render={
-        <span
-          tabIndex={0}
-          role="img"
-          className="inline-flex shrink-0 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        />
-      }
-      label={label}
+    <span
+      className="inline-flex min-w-0 max-w-[45%] shrink items-center gap-1 text-xs font-medium text-muted-foreground data-[status=running]:text-primary data-[status=approval]:text-warning-foreground data-[status=input]:text-warning-foreground data-[status=failed]:text-destructive data-[status=completed]:text-success-foreground"
+      data-status={status}
     >
-      {children}
-    </SharedTooltipTrigger>
+      <span className="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+      <span className="truncate">
+        <LineageStatusLabel status={status} />
+      </span>
+    </span>
   );
 }
 
-/** Collapses SQL-previewed message text into one readable line. */
-function lineageSnippet(text: string | null | undefined): string | null {
-  const collapsed = text?.replace(/\s+/g, " ").trim();
-  return collapsed ? collapsed : null;
+export function LineageRelation({ node }: { node: ProjectThreadLineageNode }) {
+  if (node.relationship === "subagent")
+    return (
+      <>
+        <BotIcon className="size-3 shrink-0" aria-hidden="true" />
+        <T>Agent</T>
+      </>
+    );
+  if (node.relationship === "sideChat")
+    return (
+      <>
+        <MessageSquareIcon className="size-3 shrink-0" aria-hidden="true" />
+        <T>Side chat</T>
+      </>
+    );
+  if (node.parentThreadId || node.relationship === "fork")
+    return (
+      <>
+        <GitForkIcon className="size-3 shrink-0" aria-hidden="true" />
+        <T>Fork</T>
+      </>
+    );
+  return (
+    <>
+      <MessageSquareIcon className="size-3 shrink-0" aria-hidden="true" />
+      <T>Conversation</T>
+    </>
+  );
 }
 
-/** Provider label with the model slug, e.g. "Claude · claude-opus-4-5". */
-function lineageProviderLabel(node: ProjectThreadLineageNode): string | null {
-  if (node.facts === undefined) return null;
-  const provider = providerClients.get(node.facts.provider)?.label ?? String(node.facts.provider);
-  return node.facts.model === null ? provider : `${provider} · ${node.facts.model}`;
+export function lineageProviderLabel(node: ProjectThreadLineageNode): string | null {
+  if (!node.facts) return null;
+  return providerClients.get(node.facts.provider)?.label ?? String(node.facts.provider);
+}
+
+export function lineageInstanceLabel(id: string): string {
+  return (
+    providerClients.definitions.find((definition) => definition.driverKind === id)?.label ?? id
+  );
+}
+
+export function lineageSnippet(text: string | null | undefined): string | null {
+  return text?.replace(/\s+/g, " ").trim() || null;
+}
+
+export function LineageUpdatedAt({ node }: { node: ProjectThreadLineageNode }) {
+  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  const messages = useMessages();
+  if (!node.facts) return null;
+  return <>{formatRelativeTimeLabel(DateTime.formatIso(node.facts.updatedAt), nowMs, messages)}</>;
 }
 
 export function ThreadLineageNodeCard({
   node,
   active,
   focused,
-  onTitleClick,
+  tabStop = false,
+  onSelect,
   onOpen,
   branches,
-  tabStop = false,
 }: {
   node: ProjectThreadLineageNode;
   active: boolean;
   focused: boolean;
-  onTitleClick: () => void;
+  tabStop?: boolean;
+  onSelect: () => void;
   onOpen: () => void;
   branches?: ReactNode;
-  /** The roving tab stop: only the focused card's title is reached with Tab. */
-  tabStop?: boolean;
 }) {
-  const facts = node.facts;
-  const fork = facts?.fork ?? null;
-  const providerLabel = lineageProviderLabel(node);
-  const previewText = lineageSnippet(facts?.preview);
-  const preview = previewText === node.title.trim() ? null : previewText;
-  const forkPreview = lineageSnippet(fork?.preview);
-  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
-  const updated =
-    facts === undefined
-      ? null
-      : formatRelativeTimeLabel(DateTime.formatIso(facts.updatedAt), nowMs);
+  const cancelPending = useRef<(() => void) | null>(null);
+  const pointerType = useRef("");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the deferred selection timer and document listeners on unmount
+  useEffect(() => () => cancelPending.current?.(), []);
 
+  function selectAfterClick() {
+    cancelPending.current?.();
+    const cancel = () => {
+      clearTimeout(timer);
+      document.removeEventListener("pointerdown", cancel, true);
+      document.removeEventListener("keydown", cancel, true);
+      cancelPending.current = null;
+    };
+    const timer = setTimeout(() => {
+      cancel();
+      onSelect();
+    }, 200);
+    cancelPending.current = cancel;
+    document.addEventListener("pointerdown", cancel, true);
+    document.addEventListener("keydown", cancel, true);
+  }
+
+  const handoff = node.facts?.handoff;
+  const provider = handoff
+    ? `${lineageInstanceLabel(handoff.from)} → ${lineageInstanceLabel(handoff.to)}`
+    : lineageProviderLabel(node);
+  const snippet = lineageSnippet(node.facts?.preview);
+  const preview = snippet === node.title.trim() ? null : snippet;
   return (
     <div
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card p-3 shadow-sm data-[archived=true]:bg-muted/50 data-[archived=true]:text-muted-foreground data-[focused=true]:border-primary/70 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15 has-[[data-lineage-title]:focus-visible]:ring-2 has-[[data-lineage-title]:focus-visible]:ring-ring has-[[data-lineage-title]:focus-visible]:ring-inset"
+      className="flex h-[120px] w-[270px] cursor-pointer flex-col overflow-hidden rounded-lg border border-border bg-card px-3 py-2 shadow-sm data-[archived=true]:bg-muted/50 data-[focused=true]:border-primary data-[focused=true]:ring-2 data-[focused=true]:ring-primary/15 has-[[data-lineage-title]:focus-visible]:ring-2 has-[[data-lineage-title]:focus-visible]:ring-ring has-[[data-lineage-title]:focus-visible]:ring-inset"
       data-focused={focused}
       data-archived={node.archived}
+      onPointerDown={(event) => {
+        pointerType.current = event.pointerType;
+      }}
+      onClick={(event) => {
+        if (event.detail > 1) return;
+        if (!node.archived && event.detail > 0 && pointerType.current === "mouse")
+          selectAfterClick();
+        else onSelect();
+      }}
+      onDoubleClick={() => {
+        cancelPending.current?.();
+        if (!node.archived) onOpen();
+      }}
+      onContextMenu={() => cancelPending.current?.()}
+      role="presentation"
     >
-      <div className="mb-1 flex h-4 shrink-0 items-center gap-1 text-2xs font-medium text-muted-foreground">
-        {node.parentThreadId && (
-          <IconHint label={<RelationLabel relation={node.relationship} />}>
-            <RelationIcon relation={node.relationship} />
-          </IconHint>
-        )}
+      <div className="flex h-5 min-w-0 shrink-0 items-center gap-1 text-xs text-muted-foreground">
+        <LineageRelation node={node} />
         {node.sourceUnavailable && (
-          <IconHint label={<T>Source thread unavailable</T>}>
-            <TriangleAlertIcon className="size-3 shrink-0 text-warning" aria-hidden="true" />
-          </IconHint>
+          <span className="flex min-w-0 items-center gap-1 text-warning-foreground">
+            <TriangleAlertIcon className="size-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              <T>Source unavailable</T>
+            </span>
+          </span>
         )}
-        {providerLabel !== null && facts !== undefined && (
-          <span className="ml-auto flex min-w-0 items-center gap-1">
-            <ProviderInstanceIcon
-              driverKind={facts.provider}
-              displayName={providerLabel}
-              size="compact"
-            />
-            <span className="truncate">{providerLabel}</span>
+        {handoff && provider && (
+          <SharedTooltipTrigger
+            label={provider}
+            render={<span className="ml-1 min-w-0 flex-1 truncate">{provider}</span>}
+          />
+        )}
+        {branches && (
+          <span
+            className="ml-auto shrink-0"
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            role="presentation"
+          >
+            {branches}
           </span>
         )}
       </div>
-      <SharedTooltipTrigger
-        label={node.title}
-        render={
-          <button
-            type="button"
-            data-lineage-title="true"
-            tabIndex={tabStop ? 0 : -1}
-            onClick={onTitleClick}
-            aria-pressed={focused}
-            className="line-clamp-2 cursor-pointer rounded-sm text-left text-sm font-medium break-words outline-none hover:underline"
-          >
-            {node.title}
-          </button>
-        }
-      />
-      {preview !== null && (
-        <p className="mt-0.5 line-clamp-2 shrink-0 text-2xs leading-snug break-words text-muted-foreground">
-          {preview}
-        </p>
-      )}
-      {fork !== null && (forkPreview !== null || fork.runOrdinal !== null) && (
-        <div className="mt-1 flex min-w-0 shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-          <GitForkIcon className="size-3 shrink-0" aria-hidden="true" />
-          {fork.runOrdinal !== null && (
-            <span className="shrink-0">
-              <T>
-                Run <Var>{fork.runOrdinal}</Var>
-              </T>
-            </span>
-          )}
-          {forkPreview !== null && <span className="truncate">· {forkPreview}</span>}
-        </div>
-      )}
-      <div className="mt-auto flex h-4 shrink-0 items-center gap-1.5 pt-1 text-2xs text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <SharedTooltipTrigger
+          label={node.title}
+          render={
+            <button
+              type="button"
+              data-lineage-title="true"
+              tabIndex={tabStop ? 0 : -1}
+              aria-pressed={focused}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (event.detail > 1) return;
+                if (node.archived) onSelect();
+                else onOpen();
+              }}
+              onDoubleClick={(event) => event.stopPropagation()}
+              className="min-w-0 truncate rounded-sm text-left text-sm font-medium outline-none hover:underline"
+            >
+              {node.title}
+            </button>
+          }
+        />
         {active && (
-          <IconHint label={<T>Current conversation</T>}>
-            <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
-          </IconHint>
+          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground">
+            <T>Current thread</T>
+          </span>
         )}
-        {node.archived && (
-          <IconHint label={<T>Archived</T>}>
-            <ArchiveIcon className="size-3 shrink-0" aria-hidden="true" />
-          </IconHint>
-        )}
-        {node.running && (
-          <IconHint label={<T>Running</T>}>
-            <ActivityIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
-          </IconHint>
-        )}
-        {node.worktree && (
-          <IconHint label={<T>Worktree</T>}>
-            <GitBranchIcon className="size-3 shrink-0" aria-hidden="true" />
-          </IconHint>
-        )}
-        {updated !== null && updated !== "" && <span className="ml-auto shrink-0">{updated}</span>}
-      </div>
-      <div className="mt-auto flex h-6 shrink-0 items-center">
-        {focused && !node.archived && !active && (
-          <Button size="xs" variant="outline" onClick={onOpen}>
-            <T>Open conversation</T>
-            <ArrowRightIcon />
-          </Button>
+        {focused && !active && (
+          <span className="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-2xs text-primary">
+            <T>Selected</T>
+          </span>
         )}
       </div>
-      {branches}
+      <p className="mt-1 min-h-4 truncate text-xs text-muted-foreground">{preview}</p>
+      <div className="mt-auto flex min-w-0 items-center gap-1.5">
+        <LineageStatus status={lineageStatus(node)} />
+        {!handoff && provider && (
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{provider}</span>
+        )}
+        <span className="ml-auto max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">
+          <LineageUpdatedAt node={node} />
+        </span>
+      </div>
     </div>
   );
 }

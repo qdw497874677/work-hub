@@ -3708,6 +3708,9 @@ it.effect("pages project lineage without leaking unavailable sources", () =>
         updatedAt: DateTime.makeUnsafe(now),
         itemCount: 0,
         preview: null,
+        lastUserMessage: null,
+        lastAssistantMessage: null,
+        status: "idle",
         fork: null,
       },
     });
@@ -3890,7 +3893,10 @@ it.effect("projects lineage facts for previews and fork points", () =>
     assert.strictEqual(source.facts?.provider, "claudeAgent");
     assert.strictEqual(source.facts?.model, "claude-opus-4-5");
     assert.strictEqual(source.facts?.itemCount, 2);
-    assert.strictEqual(source.facts?.preview, "What should the canvas show?");
+    assert.strictEqual(source.facts?.preview, "It should show lineage.");
+    assert.strictEqual(source.facts?.lastUserMessage, "It should show lineage.");
+    assert.isNull(source.facts?.lastAssistantMessage);
+    assert.strictEqual(source.facts?.status, "completed");
     assert.strictEqual(source.facts?.fork, null);
     const forked = page.nodes.find((node) => node.threadId === "forked")!;
     assert.deepStrictEqual(forked.facts?.fork, {
@@ -3905,6 +3911,86 @@ it.effect("projects lineage facts for previews and fork points", () =>
       preview: "It should show lineage.",
     });
     assert.strictEqual(nodeFork.facts?.preview, null);
+
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('run:source:2', 'source', 2, 'claudeAgent', 'running', ${now}, '{}'),
+        ('run:source:3', 'source', 3, 'claudeAgent', 'rolled_back', ${now}, '{}')
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+      VALUES
+        ('item:source:3', 'source', 'run:source:1', 3, 'assistant_message', 'completed', ${now}, '{"text":"old answer"}'),
+        ('item:source:4', 'source', 'run:source:2', 4, 'user_message', 'completed', ${now}, '{"text":"  **New** request\\nnow "}'),
+        ('item:source:5', 'source', 'run:source:2', 5, 'assistant_message', 'completed', ${now}, '{"text":"  "}'),
+        ('item:source:6', 'source', 'run:source:3', 6, 'assistant_message', 'completed', ${now}, '{"text":"rolled back"}'),
+        ('item:handoff:1', 'source', 'run:source:1', 7, 'handoff', 'completed', ${now}, '{"title":"Provider handoff","fromProviderInstanceIds":["old"],"toProviderInstanceId":"new"}'),
+        ('item:handoff:2', 'source', 'run:source:2', 8, 'handoff', 'completed', ${now}, '{"title":"Provider handoff","fromProviderInstanceIds":["new"],"toProviderInstanceId":"new"}'),
+        ('item:handoff:3', 'source', 'run:source:2', 9, 'handoff', 'completed', ${now}, '{"title":"Provider handoff","fromProviderInstanceIds":["old","other"],"toProviderInstanceId":"new"}'),
+        ('item:handoff:4', 'source', 'run:source:3', 10, 'handoff', 'completed', ${now}, '{"title":"Provider handoff","fromProviderInstanceIds":["wrong"],"toProviderInstanceId":"new"}'),
+        ('item:handoff:5', 'source', 'run:source:2', 11, 'handoff', 'completed', ${now}, '{"title":"Fork context","fromProviderInstanceIds":["wrong"],"toProviderInstanceId":"new"}')
+    `;
+    let current = (yield* store.getProjectThreadLineage({ projectId })).nodes.find(
+      (node) => node.threadId === "source",
+    )!;
+    assert.strictEqual(current.facts?.preview, "New request now");
+    assert.strictEqual(current.facts?.lastUserMessage, "New request now");
+    assert.isNull(current.facts?.lastAssistantMessage);
+    assert.strictEqual(current.facts?.status, "running");
+    assert.isTrue(current.running);
+    assert.deepStrictEqual(current.facts?.handoff, { from: "old", to: "new" });
+    assert.isUndefined(
+      (yield* store.getProjectThreadLineage({ projectId })).nodes.find(
+        (node) => node.threadId === "forked",
+      )?.facts?.handoff,
+    );
+
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+      VALUES ('input', 'source', 'node', 'user_input', 'pending', ${now}, '{}'),
+        ('approval', 'source', 'node', 'command', 'pending', ${now}, '{}')
+    `;
+    current = (yield* store.getProjectThreadLineage({ projectId })).nodes.find(
+      (node) => node.threadId === "source",
+    )!;
+    assert.strictEqual(current.facts?.status, "approval");
+    assert.isTrue(current.running);
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved' WHERE runtime_request_id = 'approval'`;
+    current = (yield* store.getProjectThreadLineage({ projectId })).nodes.find(
+      (node) => node.threadId === "source",
+    )!;
+    assert.strictEqual(current.facts?.status, "input");
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved' WHERE runtime_request_id = 'input'`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'failed' WHERE run_id = 'run:source:2'`;
+    current = (yield* store.getProjectThreadLineage({ projectId })).nodes.find(
+      (node) => node.threadId === "source",
+    )!;
+    assert.strictEqual(current.facts?.status, "failed");
+    assert.isFalse(current.running);
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+      VALUES ('item:source:answer', 'source', 'run:source:2', 12, 'assistant_message',
+        'completed', ${now}, ${JSON.stringify({ text: `[Answer](https://example.com) ${"x".repeat(400)}` })})
+    `;
+    current = (yield* store.getProjectThreadLineage({ projectId })).nodes.find(
+      (node) => node.threadId === "source",
+    )!;
+    assert.strictEqual(current.facts?.lastAssistantMessage, `Answer ${"x".repeat(233)}`);
+    assert.strictEqual(current.facts?.preview, current.facts?.lastAssistantMessage);
+    const literal = "work_item.ts #42 3*4 x < y > z `**code** [x](y)`";
+    yield* sql`
+      UPDATE orchestration_v2_projection_turn_items SET payload_json = ${JSON.stringify({ text: literal })}
+      WHERE turn_item_id = 'item:source:answer'
+    `;
+    current = (yield* store.getProjectThreadLineage({ projectId })).nodes.find(
+      (node) => node.threadId === "source",
+    )!;
+    assert.strictEqual(current.facts?.lastAssistantMessage, literal);
+    assert.strictEqual(current.facts?.preview, literal);
   }).pipe(Effect.provide(layerTest)),
 );
 

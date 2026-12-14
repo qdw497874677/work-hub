@@ -97,6 +97,14 @@ The server automatically links open PRs matching an unsettled thread's branch. O
 - **Command palette** (`Cmd/Ctrl+K`): Searches threads across connected environments by title, branch, PR, project, and message contents (use `"exact phrase"` for exact matches). On mobile, use the thread list search (or `Cmd+K` on iPad with a keyboard).
 - **Copy reference**: Copies the linked PR URL if one exists, otherwise a thread link that pastes into any composer as a thread chip. Use **Copy → Thread** (or **Copy thread** on mobile) to force a thread link, or **Thread ID** for scripts and the `work-hub` CLI.
 
+## Explore a project's conversations
+
+On web and desktop, open **Relations** from a conversation to see the project's threads together. Solid lines show forks, arrows show delegated subagents, and dashed lines show side chats. An **Agent handoff** in the preview means a different agent took over the same conversation, not that a new thread was created.
+
+Select a card or press Space on its title to preview the latest messages without leaving your draft. Click the title or double-click the card to open the conversation. Press Escape to close the preview. Archived conversations are preview-only until you restore them in **Settings → Archive**.
+
+Use **Focus branch** to keep just the selected thread, its ancestors and its descendants. Search and status filters apply to loaded conversations in the current view. **Load more** fetches another page; **Show more** expands a branch. **Turn completed** refers to the last turn, not the whole project.
+
 ## Usage limits, subagents, and thread details
 
 - **Usage limits**: When a provider hits a rate/usage limit (**Limited**), press **Resume** in an empty composer after reset (or send a message). If the provider reports a reset time, choose **Resume at reset** or **Snooze until reset**—or enable defaults in **Settings → Threads** (**Resume after usage limits** / **Snooze until limits reset**).
