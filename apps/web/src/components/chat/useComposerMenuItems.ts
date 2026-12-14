@@ -55,8 +55,6 @@ import { useComposerBotMentions } from "./useComposerBotMentions";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import { sharedResources } from "../../state/sharedResources";
-import { useEnvironments } from "../../state/environments";
 import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
@@ -82,7 +80,6 @@ export function useComposerMenuItems({
   freshSessionAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
-  sharedSkillProjectId,
   selectedProviderSkills,
   selectedProviderSlashCommands,
   showSkillsInSlashMenu,
@@ -103,7 +100,6 @@ export function useComposerMenuItems({
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
-  readonly sharedSkillProjectId: ProjectId | null;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
   readonly showSkillsInSlashMenu: boolean;
@@ -119,22 +115,6 @@ export function useComposerMenuItems({
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
-  const { environments } = useEnvironments();
-  const supportsSharedResources =
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.environment.capabilities.sharedResources === true;
-  const sharedSkillsQuery = useEnvironmentQuery(
-    selectedProvider === "codex" &&
-      sharedSkillProjectId &&
-      supportsSharedResources &&
-      (composerTriggerKind === "slash-command" || composerTriggerKind === "skill")
-      ? sharedResources.available({ environmentId, input: { projectId: sharedSkillProjectId } })
-      : null,
-  );
-  const sharedSkills =
-    sharedSkillsQuery.error || sharedSkillsQuery.isPending
-      ? []
-      : (sharedSkillsQuery.data?.filter((item) => item.kind === "skill") ?? []);
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
@@ -357,14 +337,6 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : ""),
       }));
-      const sharedSkillItems = sharedSkills.map((skill) => ({
-        id: `shared-skill:${skill.assetId}:${skill.version}`,
-        type: "shared-skill" as const,
-        assetId: skill.assetId,
-        version: skill.version,
-        label: `/skill:${skill.name}`,
-        description: gt`Shared project skill · v${{ version: skill.version }}`,
-      }));
       // Work Hub's `/clear` replaces the provider's, which would clear a session Work Hub still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
@@ -372,12 +344,7 @@ export function useComposerMenuItems({
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
-        [
-          ...builtInSlashCommandItems,
-          ...visibleProviderSlashCommandItems,
-          ...skillItems,
-          ...sharedSkillItems,
-        ],
+        [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
         composerTrigger.rangeStart === 0,
       );
       return searchSlashCommandItems(slashCommandItems, query);
@@ -397,21 +364,7 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
       }));
-      const query = composerTrigger.query.toLowerCase();
-      const matchingShared = sharedSkills
-        .filter(
-          (skill) =>
-            skill.name.toLowerCase().includes(query) || skill.assetId.toLowerCase().includes(query),
-        )
-        .map((skill) => ({
-          id: `shared-skill:${skill.assetId}:${skill.version}`,
-          type: "shared-skill" as const,
-          assetId: skill.assetId,
-          version: skill.version,
-          label: skill.name,
-          description: gt`Shared project skill · v${{ version: skill.version }}`,
-        }));
-      return [...providerSkills, ...matchingShared];
+      return providerSkills;
     }
     if (
       composerTrigger.kind === "pull-request" &&

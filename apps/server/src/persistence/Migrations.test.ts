@@ -47,18 +47,42 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("upgrades shared resources without changing existing pins", () =>
+  it.effect("retires only shared-resource tables while preserving history", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 144 });
       yield* sql`INSERT INTO shared_resource_projects (environment_id, project_id, revision, list_id, pins) VALUES ('env', 'project', 1, NULL, '[]')`;
-      assert.deepStrictEqual(yield* runMigrations(), [[145, "SharedResourceAuthorityRevision"]]);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 145 }), [
+        [145, "SharedResourceAuthorityRevision"],
+      ]);
       assert.deepStrictEqual(yield* sql`SELECT revision FROM shared_resource_authority_revision`, [
         { revision: 0 },
       ]);
       assert.deepStrictEqual(
         yield* sql`SELECT revision, pins FROM shared_resource_projects WHERE environment_id = 'env' AND project_id = 'project'`,
         [{ revision: 1, pins: "[]" }],
+      );
+      yield* sql`CREATE TABLE shared_resource_unrelated (value TEXT)`;
+      yield* sql`INSERT INTO shared_resource_unrelated VALUES ('keep')`;
+      yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json, application_event_version) VALUES ('keep-event', 'thread', 'thread', 0, 'message', '2026-01-01', NULL, NULL, NULL, 'user', '{"text":"$shared:old:v1"}', '{}', 2)`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role, streaming, created_at, updated_at, payload_json) VALUES ('keep-message', 'thread', 'user', 0, '2026-01-01', '2026-01-01', '{"text":"$shared:old:v1"}')`;
+      assert.deepStrictEqual(yield* runMigrations(), [[146, "DropSharedResources"]]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name IN ('shared_resource_assets', 'shared_resource_versions', 'shared_resource_lists', 'shared_resource_projects', 'shared_resource_project_grants', 'shared_resource_list_grants', 'shared_resource_authority_revision')`,
+        [],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT value FROM shared_resource_unrelated`, [
+        { value: "keep" },
+      ]);
+      const preserved = [{ payload_json: '{"text":"$shared:old:v1"}' }];
+      assert.deepStrictEqual(
+        yield* sql`SELECT payload_json FROM orchestration_events WHERE event_id = 'keep-event'`,
+        preserved,
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id = 'keep-message'`,
+        preserved,
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -118,6 +142,7 @@ describe("runMigrations", () => {
           [143, "StripStoredToolOutputImageBytes"],
           [144, "SharedResources"],
           [145, "SharedResourceAuthorityRevision"],
+          [146, "DropSharedResources"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 140 ORDER BY migration_id`,

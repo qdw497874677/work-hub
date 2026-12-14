@@ -1,6 +1,4 @@
 import * as Equal from "effect/Equal";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -58,7 +56,6 @@ import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
-  executeAtomQuery,
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -136,8 +133,6 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { sharedResources } from "../../state/sharedResources";
-import { sharedSkillSelections, sharedSkillSelectionsAvailable } from "./composerSubmission";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -1012,10 +1007,6 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
-    const sharedSelections =
-      ctxSelectedProvider === "codex" && multipleModelSelections === null
-        ? sharedSkillSelections(promptForSend)
-        : [];
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
@@ -1604,40 +1595,6 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       if (compactResult._tag === "Failure") {
         failure = compactResult;
-      }
-    }
-
-    if (failure === null && sharedSelections.length > 0) {
-      const availableAtom = sharedResources.available({
-        environmentId,
-        input: { projectId: activeProject.id },
-      });
-      const alreadyWaiting = appAtomRegistry.get(availableAtom).waiting;
-      const firstResult = await executeAtomQuery(appAtomRegistry, availableAtom, {
-        refresh: true,
-        reportFailure: false,
-      });
-      const result =
-        alreadyWaiting && firstResult._tag === "Success"
-          ? await executeAtomQuery(appAtomRegistry, availableAtom, {
-              refresh: true,
-              reportFailure: false,
-            })
-          : firstResult;
-      if (result._tag === "Failure") {
-        failure = result;
-      } else if (!sharedSkillSelectionsAvailable(sharedSelections, result.value)) {
-        failure = AsyncResult.failure(
-          Cause.fail(
-            new Error(
-              m(
-                msg(
-                  "A selected shared Skill is no longer available for this project. Remove it from the draft or choose an available version.",
-                ),
-              ),
-            ),
-          ),
-        );
       }
     }
 

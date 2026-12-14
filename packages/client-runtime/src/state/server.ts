@@ -1986,6 +1986,19 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    skillPackages: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:skill-packages",
+      tag: WS_METHODS.toolsListPackages,
+      staleTimeMs: 0,
+    }),
+    managePackage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:manage-package",
+      tag: WS_METHODS.toolsManagePackage,
+    }),
+    updateAssetLibrary: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:asset-library",
+      tag: WS_METHODS.toolsUpdateLibrary,
+    }),
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

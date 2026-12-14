@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { mFallback, useGT, useMessages } from "gt-react";
-import { SettingsIcon } from "lucide-react";
+import { mFallback, msg, useGT, useMessages } from "gt-react";
+import { LibraryIcon, SettingsIcon } from "lucide-react";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
@@ -26,27 +26,43 @@ export function useCommandPaletteSettingsItems(
   const pathname = useLocation({ select: (location) => location.pathname });
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   if (!searching) return NO_SETTINGS_ITEMS;
-  return settingsForThisPlatform(availableSettingsSearchItems).map((item) => ({
-    kind: "action",
-    value: `setting:${item.id}`,
-    // Matches the English and the displayed language, like the settings search.
-    searchTerms: [
-      item.title,
-      SETTINGS_SECTION_LABELS[item.to],
-      SETTINGS_NAV_LABELS[item.to],
-      ...(item.searchTerms ?? []),
-    ].flatMap((term) => [messages(term), mFallback(term)]),
-    title: messages(item.title),
-    description: gt`Settings · ${{ section: messages(SETTINGS_SECTION_LABELS[item.to]) }}`,
-    ...(item.secondary ? { secondary: true } : {}),
-    icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({
-        to: item.to,
-        hash: item.targetId ?? item.id,
-        replace: pathname === item.to,
-        hashScrollIntoView: false,
-      });
+  const settings = settingsForThisPlatform(availableSettingsSearchItems).map(
+    (item) =>
+      ({
+        kind: "action",
+        value: `setting:${item.id}`,
+        // Matches the English and the displayed language, like the settings search.
+        searchTerms: [
+          item.title,
+          SETTINGS_SECTION_LABELS[item.to],
+          SETTINGS_NAV_LABELS[item.to],
+          ...(item.searchTerms ?? []),
+        ].flatMap((term) => [messages(term), mFallback(term)]),
+        title: messages(item.title),
+        description: gt`Settings · ${{ section: messages(SETTINGS_SECTION_LABELS[item.to]) }}`,
+        ...(item.secondary ? { secondary: true } : {}),
+        icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({
+            to: item.to,
+            hash: item.targetId ?? item.id,
+            replace: pathname === item.to,
+            hashScrollIntoView: false,
+          });
+        },
+      }) satisfies CommandPaletteActionItem,
+  );
+  return [
+    {
+      kind: "action",
+      value: "asset-center",
+      title: gt`Asset center`,
+      searchTerms: [messages(msg("Asset center")), mFallback(msg("Asset center"))],
+      icon: <LibraryIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/assets", search: { env: undefined, project: undefined } });
+      },
     },
-  }));
+    ...settings,
+  ];
 }

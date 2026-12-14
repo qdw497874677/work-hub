@@ -228,6 +228,18 @@ it.effect("authorizes web grant management and project operations before handlin
 );
 
 describe("RPC authorization scopes", () => {
+  it("requires full access for file-backed Skill actions and both management scopes for project changes", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.toolsListPackages)).toBe(AuthProvidersManageScope);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.toolsManagePackage, {
+        command: { type: "preview", source: { kind: "directory", path: "/fixture" } },
+      }),
+    ).toEqual(AuthStandardClientScopes);
+    expect(clientRpcRequiredScopes(WS_METHODS.toolsUpdateLibrary, {})).toEqual([
+      AuthSettingsWriteScope,
+      AuthProvidersManageScope,
+    ]);
+  });
   it("requires full clients to manage web grants and read plus operate to rename", () => {
     expect(clientRpcRequiredScopes(WS_METHODS.personalClusterWebAccess, { type: "list" })).toEqual(
       AuthStandardClientScopes,

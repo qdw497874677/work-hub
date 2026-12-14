@@ -6,14 +6,13 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
+import { AssetLibrary, AssetLibraryChange } from "./assetLibrary.ts";
 import {
-  SharedResourceCatalog,
-  SharedResourceAvailable,
-  SharedResourceProject,
-  SharedResourceAdminCommand,
-  SharedResourceProjectCommand,
-  SharedResourceError,
-} from "./sharedResources.ts";
+  SkillPackageCommand,
+  SkillPackageInfo,
+  SkillPackageResult,
+  SkillPackageError,
+} from "./skillPackages.ts";
 import {
   AgentMcpServers,
   AgentToolsList,
@@ -856,12 +855,9 @@ export const WS_METHODS = {
   issuesReact: "issues.react",
   issuesLinkedThreads: "issues.linkedThreads",
   issueTrackersList: "issueTrackers.list",
-  sharedResourcesCatalog: "sharedResources.catalog",
-  sharedResourcesProject: "sharedResources.project",
-  sharedResourcesAvailable: "sharedResources.available",
-  sharedResourcesPreview: "sharedResources.preview",
-  sharedResourcesAdminister: "sharedResources.administer",
-  sharedResourcesEditProject: "sharedResources.editProject",
+  toolsUpdateLibrary: "tools.updateLibrary",
+  toolsListPackages: "tools.listPackages",
+  toolsManagePackage: "tools.managePackage",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
 
@@ -1814,53 +1810,20 @@ const IssueTrackerRpcError = Schema.Union([
   EnvironmentAuthorizationError,
 ]);
 
-const SharedResourceRpcError = Schema.Union([SharedResourceError, EnvironmentAuthorizationError]);
-const ResourceAuthority = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(768));
-const ResourceCatalogView = Schema.Struct({
-  ...SharedResourceCatalog.fields,
-  authority: ResourceAuthority,
+const WsToolsUpdateLibraryRpc = Rpc.make(WS_METHODS.toolsUpdateLibrary, {
+  payload: AssetLibraryChange,
+  success: AssetLibrary,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
-const ResourceProjectView = Schema.Struct({
-  ...SharedResourceProject.fields,
-  authority: ResourceAuthority,
-});
-
-const WsSharedResourcesCatalogRpc = Rpc.make(WS_METHODS.sharedResourcesCatalog, {
+const WsToolsListPackagesRpc = Rpc.make(WS_METHODS.toolsListPackages, {
   payload: Schema.Struct({}),
-  success: ResourceCatalogView,
-  error: SharedResourceRpcError,
+  success: Schema.Array(SkillPackageInfo),
+  error: Schema.Union([SkillPackageError, EnvironmentAuthorizationError]),
 });
-const WsSharedResourcesProjectRpc = Rpc.make(WS_METHODS.sharedResourcesProject, {
-  payload: Schema.Struct({ projectId: ProjectId }),
-  success: ResourceProjectView,
-  error: SharedResourceRpcError,
-});
-const WsSharedResourcesAvailableRpc = Rpc.make(WS_METHODS.sharedResourcesAvailable, {
-  payload: Schema.Struct({ projectId: ProjectId }),
-  success: SharedResourceAvailable,
-  error: SharedResourceRpcError,
-});
-const WsSharedResourcesPreviewRpc = Rpc.make(WS_METHODS.sharedResourcesPreview, {
-  payload: Schema.Struct({ assetId: Schema.String, version: Schema.Number }),
-  success: Schema.Struct({ body: Schema.String }),
-  error: SharedResourceRpcError,
-});
-const WsSharedResourcesAdministerRpc = Rpc.make(WS_METHODS.sharedResourcesAdminister, {
-  payload: Schema.Struct({
-    expectedAuthority: ResourceAuthority,
-    command: SharedResourceAdminCommand,
-  }),
-  success: ResourceCatalogView,
-  error: SharedResourceRpcError,
-});
-const WsSharedResourcesEditProjectRpc = Rpc.make(WS_METHODS.sharedResourcesEditProject, {
-  payload: Schema.Struct({
-    projectId: ProjectId,
-    expectedAuthority: ResourceAuthority,
-    command: SharedResourceProjectCommand,
-  }),
-  success: ResourceProjectView,
-  error: SharedResourceRpcError,
+const WsToolsManagePackageRpc = Rpc.make(WS_METHODS.toolsManagePackage, {
+  payload: Schema.Struct({ command: SkillPackageCommand }),
+  success: SkillPackageResult,
+  error: Schema.Union([SkillPackageError, EnvironmentAuthorizationError]),
 });
 
 /** Every standalone tracker this server ships, each with its connection probed afresh. */
@@ -3089,12 +3052,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesSetStateRpc,
   WsIssuesReactRpc,
   WsIssueTrackersListRpc,
-  WsSharedResourcesCatalogRpc,
-  WsSharedResourcesProjectRpc,
-  WsSharedResourcesAvailableRpc,
-  WsSharedResourcesPreviewRpc,
-  WsSharedResourcesAdministerRpc,
-  WsSharedResourcesEditProjectRpc,
+  WsToolsUpdateLibraryRpc,
+  WsToolsListPackagesRpc,
+  WsToolsManagePackageRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,

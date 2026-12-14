@@ -252,8 +252,6 @@ import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsag
 import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
-import * as SharedResourceEffective from "./sharedResources/Effective.ts";
-import * as SharedResourceRegistry from "./sharedResources/Registry.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -820,9 +818,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 )
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),
-    Layer.provideMerge(SharedResourceEffective.layer),
     Layer.provideMerge(PersonalCluster.layer),
-    Layer.provideMerge(SharedResourceRegistry.layer),
   )
   .pipe(
     // One hub, which the feeders above and the workflow store inside the runtime publish to.

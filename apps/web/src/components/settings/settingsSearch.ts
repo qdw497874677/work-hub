@@ -19,7 +19,6 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
   | "/settings/projects"
-  | "/settings/shared-resources"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -105,7 +104,6 @@ export interface SettingsSearchAvailability {
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
-  "/settings/shared-resources": msg("Shared resources"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -167,7 +165,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
-      "/settings/shared-resources",
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
@@ -283,13 +280,6 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 const SETTINGS_SEARCH_ITEMS = [
-  {
-    id: "shared-resources",
-    title: msg("Shared resources"),
-    to: "/settings/shared-resources",
-    scope: "environment",
-    searchTerms: [msg("assets skills instructions shared lists versions")],
-  },
   {
     id: "personal-network",
     targetId: "personal-cluster",
@@ -1676,7 +1666,6 @@ export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
-  "/settings/shared-resources": "environment",
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
   "/settings/general": null,

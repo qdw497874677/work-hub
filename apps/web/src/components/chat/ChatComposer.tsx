@@ -263,7 +263,6 @@ import {
   getComposerPromptLengthValidationMessage,
   getComposerSubmissionValidationMessage,
   isComposerSubmissionBlocked,
-  insertSharedSkillSelection,
   submitComposerDraft,
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
@@ -1362,7 +1361,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
     selectedProvider,
-    sharedSkillProjectId: multipleModelSelections === null ? activeProjectId : null,
     selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
@@ -2332,22 +2330,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (applied) {
         setComposerHighlightedItemId(null);
       }
-      return;
-    }
-    if (item.type === "shared-skill") {
-      const replacement = insertSharedSkillSelection(
-        snapshot.value,
-        trigger.rangeStart,
-        trigger.rangeEnd,
-        item.assetId,
-        item.version,
-      );
-      if (
-        applyPromptReplacement(0, snapshot.value.length, replacement, {
-          expectedText: snapshot.value,
-        })
-      )
-        setComposerHighlightedItemId(null);
       return;
     }
     if (item.type === "skill") {

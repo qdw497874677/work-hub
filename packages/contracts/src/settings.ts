@@ -1,4 +1,5 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
+import { AssetLibrary } from "./assetLibrary.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1722,6 +1723,8 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  // Damaged catalog metadata must not reset unrelated settings or MCP credentials.
+  assetLibrary: ForwardCompatibleOptional(AssetLibrary),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2091,6 +2094,7 @@ export const resolveIdleCompaction = (
 };
 
 export const ServerSettingsOperation = Schema.Literals([
+  "asset-conflict",
   "normalize",
   "check-exists",
   "create-provider-instance",
@@ -2129,6 +2133,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "asset-conflict") {
+      return "The asset or its settings changed. Refresh the asset center and try again.";
+    }
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }

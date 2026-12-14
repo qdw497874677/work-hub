@@ -1,6 +1,5 @@
 import { ScheduledTaskId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { sharedSkillSelections } from "./composerSubmission";
 
 import {
   buildComposerPromptHistoryEntries,
@@ -51,7 +50,7 @@ describe("buildComposerPromptHistoryEntries", () => {
 });
 
 describe("stepComposerPromptHistory", () => {
-  it("recalls an acknowledged shared Skill prompt without submitting it", () => {
+  it("recalls historical marker text without interpreting it", () => {
     const prompt = "Review this\n$shared:review:v2";
     const entries = buildComposerPromptHistoryEntries([
       { id: "rejected-turn", role: "user", text: prompt },
@@ -63,9 +62,6 @@ describe("stepComposerPromptHistory", () => {
       currentPrompt: "",
     })?.prompt;
     expect(recalled?.trimEnd()).toBe(prompt);
-    expect(sharedSkillSelections(recalled ?? "")).toMatchObject([
-      { assetId: "review", version: 2 },
-    ]);
   });
   it("walks back from the newest entry", () => {
     const first = backward(null, "");

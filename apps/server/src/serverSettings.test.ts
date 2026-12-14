@@ -112,6 +112,126 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect(
+    "applies asset groups on the latest project switches without erasing independent changes",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("asset-test");
+        const group = { name: "Review", items: ["skill:review", "skill:report", "mcp:docs"] };
+        yield* service.updateSettings({
+          disabledSkills: ["report"],
+          mcpServers: {
+            docs: {
+              enabled: false,
+              transport: { type: "stdio", command: "docs", args: [], env: [] },
+            },
+          },
+        });
+        yield* service.updateAssetLibrary({
+          revision: 0,
+          action: { type: "group", group, remove: false },
+        });
+        yield* service.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { disabledSkills: { Review: true }, newWorktreesStartFromOrigin: false },
+          },
+        });
+        const bound = yield* service.updateAssetLibrary({
+          revision: 1,
+          action: {
+            type: "bind",
+            projectId,
+            groups: ["Review"],
+            enable: ["skill:report", "mcp:docs"],
+          },
+        });
+        assert.deepEqual(bound.projectSettingsOverrides[projectId]?.disabledSkills, {
+          Review: true,
+          report: false,
+        });
+        assert.equal(bound.projectSettingsOverrides[projectId]?.mcpServers?.docs?.enabled, true);
+        assert.equal(bound.mcpServers.docs?.enabled, false);
+        const stale = yield* Effect.flip(
+          service.updateAssetLibrary({
+            revision: 1,
+            action: { type: "group", group, remove: true },
+          }),
+        );
+        assert.equal(stale.operation, "asset-conflict");
+        yield* service.updateAssetLibrary({
+          revision: 2,
+          action: { type: "group", group: { name: "Other", items: [] }, remove: false },
+        });
+        yield* service.updateAssetLibrary({
+          revision: 3,
+          action: { type: "bind", projectId, groups: ["Review", "Other"], enable: [] },
+        });
+        const reset = yield* service.updateAssetLibrary({
+          revision: 4,
+          action: { type: "switch", projectId, key: "mcp:docs", expected: true, enabled: null },
+        });
+        const replay = yield* Effect.flip(
+          service.updateAssetLibrary({
+            revision: 5,
+            action: { type: "bind", projectId, groups: ["Review"], enable: ["mcp:docs"] },
+          }),
+        );
+        assert.equal(replay.operation, "asset-conflict");
+        const unbound = yield* service.updateAssetLibrary({
+          revision: 5,
+          action: { type: "bind", projectId, groups: ["Review"], enable: [] },
+        });
+        assert.isUndefined(unbound.projectSettingsOverrides[projectId]?.mcpServers?.docs);
+        yield* service.updateAssetLibrary({
+          revision: 6,
+          action: { type: "group", group, remove: true },
+        });
+        const disk = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(disk.assetLibrary, {
+          revision: 7,
+          favorites: [],
+          groups: [{ name: "Other", items: [] }],
+          bindings: [],
+        });
+        assert.deepEqual(
+          disk.projectSettingsOverrides[projectId],
+          reset.projectSettingsOverrides[projectId],
+        );
+        assert.equal(disk.projectSettingsOverrides[projectId]?.newWorktreesStartFromOrigin, false);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect("isolates invalid asset metadata from native MCP settings and later writes", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          mcpServers: { docs: { command: "my-docs" } },
+          assetLibrary: { revision: -1, groups: "broken" },
+        }),
+      );
+      const current = yield* service.getSettings;
+      assert.equal(current.mcpServers.docs?.transport.type, "stdio");
+      assert.isUndefined(current.assetLibrary);
+      const updated = yield* service.updateSettings({ disabledSkills: ["report"] });
+      assert.deepEqual(updated.mcpServers, current.mcpServers);
+      assert.deepEqual(updated.disabledSkills, ["report"]);
+      const rejected = yield* Effect.flip(
+        service.updateAssetLibrary({
+          revision: 0,
+          action: { type: "favorite", key: "mcp:docs", favorite: true },
+        }),
+      );
+      assert.equal(rejected.operation, "read-file");
+      const raw = yield* fs.readFileString(config.settingsPath);
+      assert.deepEqual(JSON.parse(raw).assetLibrary, { revision: -1, groups: "broken" });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {

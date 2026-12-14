@@ -28,8 +28,8 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
-  [WS_METHODS.sharedResourcesAdminister]: AuthSettingsWriteScope,
-  [WS_METHODS.sharedResourcesEditProject]: AuthSettingsWriteScope,
+  [WS_METHODS.toolsUpdateLibrary]: AuthSettingsWriteScope,
+  [WS_METHODS.toolsManagePackage]: AuthProvidersManageScope,
   [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsRemove]: AuthOrchestrationOperateScope,
@@ -161,6 +161,9 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.toolsManagePackage) return AuthStandardClientScopes;
+  if (method === WS_METHODS.toolsUpdateLibrary)
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
   if (
     method === WS_METHODS.personalClusterJoin ||
     method === WS_METHODS.personalClusterEnroll ||

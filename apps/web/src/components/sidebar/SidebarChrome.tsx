@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   BotIcon,
   ChartNoAxesColumnIcon,
+  LibraryIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -291,6 +292,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/bots", search: { env: undefined } });
   };
 
+  const handleAssetsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/assets", search: { env: undefined, project: undefined } });
+  };
+
   const handleUsageClick = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -329,6 +335,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleBotsClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<LibraryIcon />}
+            label={gt`Asset center`}
+            onClick={handleAssetsClick}
+          />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}

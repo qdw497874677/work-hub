@@ -1,17 +1,20 @@
 # MCP servers and skills
 
 Work Hub can add MCP servers to the agent sessions on an environment and hide skills from its
-agents. Add, edit and remove servers in **Settings → Tools**, or ask an agent to add one: it asks you
+agents. Open **Asset center** from the sidebar or **Settings → Tools** to add, edit and remove
+servers. You can also ask an agent to add one: it asks you
 for any key in a private card. Either way, a value marked **Secret** goes to Work Hub's secret store,
 never into settings.json. You can also edit the environment's `<t3-home>/userdata/settings.json`
 (`~/.work-hub/userdata/settings.json` by default) yourself. Work Hub reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
-**Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add** copies one
+**Add asset → Discover MCP servers** lists the servers Claude, Codex, Grok Build, Kiro,
+Antigravity and fx load from their own config files on that environment. Importing copies one
 into Work Hub's list, so every agent gets it. `${NAME}` references come along; keys and other values
 written into the agent's config don't, so the form asks for them again. Work Hub never changes those
 files. A server that signs in with OAuth needs signing in again in Work Hub.
+To use a configuration snippet instead, choose **Import MCP JSON**, paste an `mcpServers`
+object without secrets, choose a server and review its settings before saving.
 
 If the file isn't valid JSON or holds a value Work Hub can't read, Work Hub runs on default settings
 until the file is fixed. The server log says what it couldn't read.
@@ -48,7 +51,7 @@ and the next settings save moves them to the secret store.
 
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
 a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
-them yourself. In Settings → Tools, edit the server and fill in **OAuth client**, or give that
+them yourself. In **Asset center**, edit the server and fill in **OAuth client**, or give that
 client's ID and secret under `oauth` in the file, the secret as a `${NAME}` variable or saved by an
 agent like any other key:
 
@@ -86,28 +89,35 @@ supported yet.
 exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
 can still use it.
 
-### Share text skills and instructions across projects
+### Install and update a Skill
 
-In **Settings → Shared resources**, publish a version of a text skill or instruction. Publishing
-doesn't enable it anywhere. In **Project settings → Shared assets**, select the versions for that
-project, or choose a shared list. Two projects on different machines can follow the same list;
-having the same name or Git repository does not link them. To change just one of them, copy the
-list to that project first.
+In **Asset center**, select the directly connected environment where your agent runs. Choose
+**Add asset → Import a Skill**. Use an absolute directory or ZIP path **on that machine**, a
+public GitHub repository URL, or a bundle exported from another environment. A directory must
+contain `SKILL.md` with a name and description. For a repository with multiple Skills, specify
+the subdirectory containing the one you want.
 
-In a normal **Codex** turn, bound instructions are included automatically. Choose a shared skill
-from the chat composer’s `/` menu to include its selected version in that turn. Publishing a newer
-version does not replace a pinned one. An offline member can use previously cached text; it won't
-learn of a revocation until it reconnects. After restarting, the member must first check in with
-its gateway before using that cache. Never put secrets in these text resources.
+Check the installation path, files and instructions before confirming. Installation does not
+run scripts or install dependencies. Agents may run the scripts later. Only install packages
+you trust. A package remains on its installed version until you update it. To replace it,
+preview a new package with the same name. You can roll back to the previous version.
+Uninstalling removes the managed copy from the installation directory, not your original source.
 
-If a selected skill becomes unavailable before sending, remove it or select an available version.
-If it is revoked after the message was accepted, the turn stops without loading it. To edit the text
-again, press ↑ in an empty chat input or copy the original message from the thread.
+**Installed** and **enabled for a project** are different from being available to an agent.
+If no provider detects the Skill, check the installation path and the folders your agent scans.
+Use the agent's usual `$` or `/` menu to reference a Skill it detects.
 
-Shared resources do not distribute MCP credentials or make an environment's MCP servers available
-on other machines. For MCP servers on the current environment, use **Settings → Tools**.
+The former **Shared resources** feature is retired. Upgrading removes its stored text versions,
+lists, assignments, permissions and cached copies. Save any text you need **before upgrading**.
+Existing conversations and native Skill files are not removed.
 
 ## Per project
+
+In **Asset center → Groups**, collect Skills and MCP servers you use together. In **Project**,
+choose a project, then **Manage bindings** to apply one or more groups. Check the list of tools
+to enable before applying. Existing overrides are preserved. Editing or unbinding a group
+doesn't undo settings you already applied. Use the individual switches or **Restore inherited
+setting** to follow the environment again. A project switch does not sign in to an MCP server.
 
 Ask an agent to add a server for one project only, or to switch one off there. In the file,
 `projectSettingsOverrides`, keyed by project id, changes these for one project:

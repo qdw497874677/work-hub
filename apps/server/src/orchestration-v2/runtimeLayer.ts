@@ -1,5 +1,4 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
-import * as SharedResourceEffective from "../sharedResources/Effective.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -526,7 +525,7 @@ const layerRuntime = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
-export const layer = layerRuntime.pipe(Layer.provide(SharedResourceEffective.layerEmpty));
+export const layer = layerRuntime;
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(

@@ -26,7 +26,6 @@ import {
   RunAttemptId,
   RunId,
   ServerSettingsError,
-  SharedResourceError,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -43,7 +42,6 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
@@ -51,7 +49,6 @@ import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as SharedResourceEffective from "../sharedResources/Effective.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -80,7 +77,6 @@ const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>
   });
 
 const driver = ProviderDriverKind.make("codex");
-const isSharedResourceError = Schema.is(SharedResourceError);
 const rootAppThread = (id: ThreadId) =>
   ({
     id,
@@ -95,7 +91,6 @@ const layerRunExecutionTest = RunExecutionService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       McpAppModelContext.layerEmpty,
-      SharedResourceEffective.layerEmpty,
       PreviewAgentActivity.layer,
       Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
       layerTurnItemPositionsTest,
@@ -109,41 +104,6 @@ const layerRunExecutionTest = RunExecutionService.layer.pipe(
     ),
   ),
 );
-
-it("resolves only current project skills explicitly selected in original text", () => {
-  const skill = {
-    assetId: "review.v2",
-    name: "Review",
-    kind: "skill" as const,
-    version: 4,
-    body: "secret",
-  };
-  const instruction = {
-    assetId: "rules",
-    name: "Rules",
-    kind: "instruction" as const,
-    version: 1,
-    body: "rules",
-  };
-  const available = [skill, instruction];
-  assert.deepEqual(
-    RunExecutionService.resolveSharedTurnResources(
-      "please review\n$shared:review.v2:v4\n$shared:review.v2:v4\n> $shared:other:v1\n```\n$shared:other:v1\n```\n    $shared:other:v1",
-      available,
-    ),
-    [instruction, skill],
-  );
-  assert.deepEqual(RunExecutionService.resolveSharedTurnResources("no selection", available), [
-    instruction,
-  ]);
-  assert.throws(() =>
-    RunExecutionService.resolveSharedTurnResources("$shared:review.v2:v3", available),
-  );
-  assert.throws(() => RunExecutionService.resolveSharedTurnResources("$shared:review.v2:v4", []));
-  assert.throws(() =>
-    RunExecutionService.resolveSharedTurnResources("$shared:../bad:v1", available),
-  );
-});
 
 it.effect("routes shared-runtime events only to their owning root run", () =>
   Effect.gen(function* () {
@@ -835,7 +795,6 @@ it("selects only live background items from non-completed settled prior runs", (
 });
 
 it.effect("passes the thread's MCP app context to the provider under a safe key", () => {
-  let available = true;
   return Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
@@ -873,7 +832,6 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
       attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
       attemptId,
       providerTurnOrdinal: 1,
-      originalUserText: "$shared:review:v1",
       message: {
         messageId: MessageId.make("message:run-execution-app-context"),
         text: "What is on my list?",
@@ -893,40 +851,12 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);
-    assert.deepEqual(yield* input.resolveSharedResources!(), [
-      { assetId: "review", name: "Review", kind: "skill", version: 1, body: "review" },
-    ]);
-    available = false;
-    const failure = yield* Effect.flip(input.resolveSharedResources!());
-    assert.isTrue(isSharedResourceError(failure));
-    if (!isSharedResourceError(failure)) return;
-    assert.equal(failure.reason, "invalid");
-    assert.equal(
-      failure.detail,
-      "Shared skill is invalid or no longer available for this project.",
-    );
   }).pipe(
     Effect.provide(
       RunExecutionService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             PreviewAgentActivity.layer,
-            Layer.succeed(SharedResourceEffective.SharedResourceEffective, {
-              forProject: () =>
-                Effect.succeed(
-                  available
-                    ? [
-                        {
-                          assetId: "review",
-                          name: "Review",
-                          kind: "skill",
-                          version: 1,
-                          body: "review",
-                        },
-                      ]
-                    : [],
-                ),
-            }),
             Layer.mock(McpAppModelContext.McpAppModelContext)({
               forThread: () =>
                 Effect.succeed([
@@ -1071,7 +1001,6 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
       Layer.provide(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
-          SharedResourceEffective.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             captureBaseline: () =>
@@ -1203,7 +1132,6 @@ it.effect("prompts the provider only after a forked baseline capture finishes", 
       Layer.provide(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
-          SharedResourceEffective.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             captureBaseline: () =>
@@ -1305,7 +1233,6 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
         Layer.provide(
           Layer.mergeAll(
             McpAppModelContext.layerEmpty,
-            SharedResourceEffective.layerEmpty,
             PreviewAgentActivity.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               captureBaseline: () =>
@@ -1491,7 +1418,6 @@ it.effect("ingests new member threads of an owned child after the root turn term
               ]),
           }),
           McpAppModelContext.layerEmpty,
-          SharedResourceEffective.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           layerTurnItemPositionsTest,
@@ -2049,7 +1975,6 @@ it.effect(
         Layer.provide(
           Layer.mergeAll(
             McpAppModelContext.layerEmpty,
-            SharedResourceEffective.layerEmpty,
             PreviewAgentActivity.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               captureBaseline: () => Effect.void,
@@ -2487,7 +2412,6 @@ it.effect("settles native subagents when a workspace handoff completes the root 
       Layer.provide(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
-          SharedResourceEffective.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             captureBaseline: () => Effect.void,
@@ -3407,7 +3331,6 @@ function captureRootRunTermination(input: {
     const layerTest = RunExecutionService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          SharedResourceEffective.layerEmpty,
           Layer.mock(McpAppModelContext.McpAppModelContext)({
             forThread: () => input.appContext ?? Effect.succeed([]),
           }),
@@ -3993,7 +3916,6 @@ function runBackgroundItemScenario(
       Layer.provide(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
-          SharedResourceEffective.layerEmpty,
           Layer.succeed(PreviewAgentActivity.PreviewAgentActivity, previewActivity),
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           layerTurnItemPositionsTest,

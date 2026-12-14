@@ -24,9 +24,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PersonalCluster from "./personalCluster/runtime.ts";
-import * as SharedResourceManagement from "./sharedResources/Management.ts";
-import * as SharedResourceEffective from "./sharedResources/Effective.ts";
-import * as SharedResourceRegistry from "./sharedResources/Registry.ts";
+import * as SkillPackages from "./assetCenter/SkillPackages.ts";
 import { isMemberRpcAllowed } from "./personalCluster/memberRpc.ts";
 import { memberRouteSessionState } from "./personalCluster/memberSession.ts";
 import { MEMBER_ROUTE_SUBJECT_PREFIX } from "./auth/memberRouteSubject.ts";
@@ -2024,15 +2022,12 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  packagesLayer = SkillPackages.layer,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
-      const sharedResources = yield* SharedResourceManagement.make(currentSession).pipe(
-        Effect.provide(
-          SharedResourceEffective.layer.pipe(Layer.provideMerge(SharedResourceRegistry.layer)),
-        ),
-      );
+      const packages = yield* SkillPackages.SkillPackages.pipe(Effect.provide(packagesLayer));
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const botThreadOwnership = yield* BotThreadOwnership.BotThreadOwnership;
@@ -3780,16 +3775,13 @@ export const layerWsRpc = (
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
           peerLinks.list.pipe(Effect.map((links) => ({ links }))),
-        [WS_METHODS.sharedResourcesCatalog]: () => sharedResources.catalog,
-        [WS_METHODS.sharedResourcesProject]: ({ projectId }) => sharedResources.project(projectId),
-        [WS_METHODS.sharedResourcesAvailable]: ({ projectId }) =>
-          sharedResources.available(projectId),
-        [WS_METHODS.sharedResourcesPreview]: ({ assetId, version }) =>
-          sharedResources.preview(assetId, version),
-        [WS_METHODS.sharedResourcesAdminister]: ({ expectedAuthority, command }) =>
-          sharedResources.administer(expectedAuthority, command),
-        [WS_METHODS.sharedResourcesEditProject]: ({ projectId, expectedAuthority, command }) =>
-          sharedResources.editProject(projectId, expectedAuthority, command),
+        [WS_METHODS.toolsListPackages]: () => packages.list,
+        [WS_METHODS.toolsManagePackage]: ({ command }) => packages.execute(command),
+        [WS_METHODS.toolsUpdateLibrary]: (change) =>
+          Effect.map(
+            serverSettings.updateAssetLibrary(change),
+            (settings) => settings.assetLibrary!,
+          ),
         [WS_METHODS.personalClusterStatus]: () => personalCluster.getStatus,
         [WS_METHODS.personalClusterRouteSession]: () =>
           serverAuth
@@ -4945,6 +4937,10 @@ export const WS_RPC_SERVER_OPTIONS = {
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const packagesLayer = Layer.succeed(
+      SkillPackages.SkillPackages,
+      yield* SkillPackages.SkillPackages,
+    );
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -5047,6 +5043,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              packagesLayer,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
@@ -5136,4 +5133,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(Layer.provide(NpmRelease.layer), Layer.provide(SkillPackages.layer));

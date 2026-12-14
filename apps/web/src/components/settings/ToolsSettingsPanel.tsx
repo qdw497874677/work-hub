@@ -362,7 +362,7 @@ function ServerGroupLabel({ group }: { readonly group: McpServerGroup }) {
   }
 }
 
-function McpGatewayServerRow({
+export function McpGatewayServerRow({
   environmentId,
   server,
   config,
@@ -775,7 +775,7 @@ function EditControl({
   );
 }
 
-function AgentMcpServerRows({
+export function AgentMcpServerRows({
   environmentId,
   configs,
   canAdd,

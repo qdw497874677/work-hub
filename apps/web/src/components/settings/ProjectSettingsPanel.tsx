@@ -55,7 +55,6 @@ import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
-import { ProjectSharedResources } from "./SharedResourcesSettings";
 import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
@@ -703,7 +702,29 @@ function ProjectDetail({
           ) : null}
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
-        <ProjectSharedResources members={group.memberProjects} />
+        <SettingsSection title={gt`Asset center`}>
+          {group.memberProjects.map((member) => (
+            <SettingsRow
+              key={member.physicalProjectKey}
+              title={member.environmentLabel ?? member.environmentId}
+              description={member.workspaceRoot}
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void navigate({
+                      to: "/assets",
+                      search: { env: member.environmentId, project: member.id },
+                    })
+                  }
+                >
+                  <T>Open asset center</T>
+                </Button>
+              }
+            />
+          ))}
+        </SettingsSection>
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />

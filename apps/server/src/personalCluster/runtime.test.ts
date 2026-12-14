@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import type * as PlatformError from "effect/PlatformError";
-import { AuthSessionId, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -18,8 +18,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import type { NetworkNodeOptions } from "./node.ts";
 import { certificatePin, generateEnrollmentIdentity } from "./enrollmentCrypto.ts";
-import { createResourcePacketCache, serveResourcePacket } from "../sharedResources/peer.ts";
-import type { SharedResourceRegistry } from "../sharedResources/Registry.ts";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), prepare: vi.fn(), failWrite: false }));
 vi.mock("./node.ts", () => ({ startNetworkNode: mocked.start }));
@@ -65,12 +63,18 @@ const test = (
     policy?: boolean;
     identity?: { cert: string; key: string };
     reuse?: boolean;
+    prepare?: (
+      dir: string,
+      fs: FileSystem.FileSystem,
+      path: Path.Path,
+    ) => Effect.Effect<void, PlatformError.PlatformError>;
   },
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "personal-network-test-" });
+    if (options?.prepare) yield* options.prepare(dir, fs, path);
     const configPath = path.join(dir, "personal-network", "config.json");
     if (options?.config !== undefined) {
       yield* fs.makeDirectory(path.dirname(configPath));
@@ -132,6 +136,46 @@ const test = (
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("personal network management", () => {
+  it.effect("removes only the retired cache and tolerates repeated startup", () =>
+    test(
+      ({ dir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          expect(yield* fs.exists(path.join(dir, "shared-resource-cache"))).toBe(false);
+          expect(yield* fs.readFileString(path.join(dir, "native-skill"))).toBe("keep");
+        }),
+      {
+        reuse: true,
+        prepare: (dir, fs, path) =>
+          Effect.gen(function* () {
+            yield* fs.makeDirectory(path.join(dir, "shared-resource-cache"));
+            yield* fs.writeFileString(path.join(dir, "shared-resource-cache", "old.json"), "old");
+            yield* fs.writeFileString(path.join(dir, "native-skill"), "keep");
+          }),
+      },
+    ),
+  );
+  it.effect("does not follow a retired cache symlink", () =>
+    test(
+      ({ dir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          expect(yield* fs.exists(path.join(dir, "shared-resource-cache"))).toBe(false);
+          expect(yield* fs.readFileString(path.join(dir, "other", "keep"))).toBe("keep");
+        }),
+      {
+        reuse: true,
+        prepare: (dir, fs, path) =>
+          Effect.gen(function* () {
+            yield* fs.makeDirectory(path.join(dir, "other"));
+            yield* fs.writeFileString(path.join(dir, "other", "keep"), "keep");
+            yield* fs.symlink(path.join(dir, "other"), path.join(dir, "shared-resource-cache"));
+          }),
+      },
+    ),
+  );
   it.effect.each([1, 2])(
     "keeps conversation access opt-in and persists revocation separately for a v%i roster",
     (version) =>
@@ -181,126 +225,6 @@ describe("personal network management", () => {
           { config: original, identity, reuse: true },
         );
       }),
-  );
-  it.effect("does not reuse a cached offline project after an online denial", () =>
-    Effect.gen(function* () {
-      const identity = yield* Effect.promise(() => generateEnrollmentIdentity("local"));
-      const gateway = yield* Effect.promise(() => generateEnrollmentIdentity("gateway"));
-      mocked.start.mockReset();
-      mocked.prepare.mockReset();
-      mocked.prepare.mockReturnValue({});
-      let observer: NetworkNodeOptions["onPeerState"];
-      let deny = false;
-      let revision = 0;
-      let resolves = 0;
-      const projectId = ProjectId.make("project");
-      const snapshot = {
-        project: {
-          target: { environmentId: "local", projectId },
-          revision: 1,
-          listId: null,
-          listRevision: 0,
-          pins: [],
-          canEdit: true,
-        },
-        items: [],
-      };
-      const registry = {
-        peerResolve: () => {
-          resolves++;
-          return deny ? Effect.fail({ reason: "forbidden" }) : Effect.succeed(snapshot);
-        },
-        peerRevision: () => Effect.succeed(revision),
-        peerCatalog: () =>
-          Effect.succeed({ canAdmin: false, canGrantLocalProjects: false, assets: [], lists: [] }),
-      } as unknown as SharedResourceRegistry["Service"];
-      const packetCache = createResourcePacketCache();
-      // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Carrier callback requires a Promise outside the test fiber.
-      const run = Effect.runPromiseWith(yield* Effect.context<never>());
-      mocked.start.mockImplementation(async (options: NetworkNodeOptions) => {
-        observer = options.onPeerState;
-        return {
-          close: async () => {},
-          getDirectory: () => [],
-          callApplication: (_id: string, packet: string) =>
-            run(serveResourcePacket(registry, "local", packet, packetCache)),
-        };
-      });
-      let runNumber = 0;
-      yield* test(
-        () =>
-          Effect.gen(function* () {
-            const service = yield* PersonalCluster;
-            const peer = service.resourcePeer!;
-            if (++runNumber === 2) {
-              expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
-              expect(
-                (yield* Effect.result(peer.effective(ProjectId.make("never-cached"))))._tag,
-              ).toBe("Failure");
-              observer?.("gateway", "connected");
-              deny = false;
-              expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-              observer?.("gateway", "disconnected");
-              expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-              yield* service.setEnabled(false);
-              expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
-              return;
-            }
-            expect((yield* peer.effective(projectId).pipe(Effect.orDie)).items).toEqual([]);
-            observer?.("gateway", "connected");
-            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-            expect(resolves).toBe(1);
-            observer?.("gateway", "disconnected");
-            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-            expect((yield* Effect.result(peer.catalog()))._tag).toBe("Failure");
-            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-            expect(
-              (yield* Effect.result(
-                peer.editProject(projectId, { type: "setPins", expectedRevision: 1, pins: [] }),
-              ))._tag,
-            ).toBe("Failure");
-            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-            observer?.("gateway", "connected");
-            observer?.("gateway", "disconnected");
-            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
-            observer?.("gateway", "connected");
-            revision++;
-            yield* peer.catalog().pipe(Effect.orDie);
-            observer?.("gateway", "disconnected");
-            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
-            observer?.("gateway", "connected");
-            expect(yield* peer.effective(projectId).pipe(Effect.orDie)).toEqual(snapshot);
-            deny = true;
-            revision++;
-            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
-            observer?.("gateway", "disconnected");
-            expect((yield* Effect.result(peer.effective(projectId)))._tag).toBe("Failure");
-          }),
-        {
-          identity,
-          reuse: true,
-          config: {
-            version: 2,
-            id: "local",
-            cert: identity.cert,
-            role: "member",
-            enabled: true,
-            peers: [
-              {
-                id: "gateway",
-                role: "gateway",
-                cert: gateway.cert,
-                pin: certificatePin(gateway.cert),
-                dial: { host: "localhost", port: 2345 },
-              },
-            ],
-            pending: [],
-            completed: [],
-          },
-        },
-      );
-    }),
   );
   it.effect(
     "retires every web grant operation and rejects legacy application packets without vault access",
@@ -354,6 +278,15 @@ describe("personal network management", () => {
                 expect(application!("peer", '{"legacy":"grant"}', signal)).rejects.toThrow(
                   "Unsupported application request",
                 ),
+              );
+              yield* Effect.promise(() =>
+                expect(
+                  application!(
+                    "peer",
+                    'work-hub.shared-resources.v1:{"request":{"op":"catalog"},"offset":0}',
+                    signal,
+                  ),
+                ).rejects.toThrow("Unsupported application request"),
               );
               expect(
                 JSON.parse(

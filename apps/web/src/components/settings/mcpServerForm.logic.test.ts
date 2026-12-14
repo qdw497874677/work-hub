@@ -2,6 +2,7 @@ import type { McpServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
+import { parseMcpImport } from "../assets/mcpImport";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -87,5 +88,102 @@ describe("MCP server form", () => {
     expect(
       draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
     ).toMatchObject({ field: "url", reason: "invalid" });
+  });
+});
+
+describe("pasted MCP import", () => {
+  it("prepares configs for review without carrying written variable secrets or sources", () => {
+    const servers = parseMcpImport(
+      JSON.stringify({
+        mcpServers: {
+          remote: {
+            url: "https://example.com/mcp",
+            headers: {
+              Authorization: "Bearer literal-secret",
+              "X-Env": "Bearer ${TOKEN}",
+              "X-Fallback": "${TOKEN:-secret}",
+              "X-Newline": "${TOKEN}\n",
+            },
+            timeout: 5,
+          },
+          local: {
+            command: "mcp-server",
+            args: ["--key", "argument-for-review"],
+            env: { TOKEN: "literal-secret", PASS: "${env:PASS}" },
+          },
+        },
+      }),
+    );
+    expect(servers).toEqual([
+      {
+        name: "remote",
+        transport: {
+          type: "http",
+          url: "https://example.com/mcp",
+          headers: [
+            { name: "Authorization", value: "", sensitive: true },
+            { name: "X-Env", value: "Bearer ${TOKEN}", sensitive: false },
+            { name: "X-Fallback", value: "", sensitive: true },
+            { name: "X-Newline", value: "", sensitive: true },
+          ],
+        },
+        valuesToEnter: ["Authorization header", "X-Fallback header", "X-Newline header"],
+        dropped: ["timeout"],
+        sources: [],
+      },
+      {
+        name: "local",
+        transport: {
+          type: "stdio",
+          command: "mcp-server",
+          args: ["--key", "argument-for-review"],
+          env: [
+            { name: "TOKEN", value: "", sensitive: true },
+            { name: "PASS", value: "${env:PASS}", sensitive: false },
+          ],
+        },
+        valuesToEnter: ["TOKEN"],
+        dropped: [],
+        sources: [],
+      },
+    ]);
+    expect(JSON.stringify(servers)).not.toContain("literal-secret");
+    expect(JSON.stringify(servers)).not.toContain("TOKEN:-secret");
+  });
+
+  it("rejects malformed or unsafe imports as a whole", () => {
+    for (const json of [
+      "not json",
+      "{}",
+      '{"mcpServers":[]}',
+      '{"mcpServers":{}}',
+      ...[
+        { url: "https://user:password@example.com/mcp" },
+        { url: "https://@example.com/mcp" },
+        { url: "https:\\\\@example.com/mcp" },
+        { url: "https://example.com/mcp?token=secret" },
+        { url: "https://example.com/mcp?" },
+        { url: "ftp://example.com" },
+        { url: "not-a-url" },
+        { command: "<redacted>" },
+        { command: "node", args: ["<redacted>"] },
+        { command: "node", args: [1] },
+        { command: "node", env: { TOKEN: 1 } },
+        { url: "https://example.com", headers: { Authorization: "a", authorization: "b" } },
+        { command: "node", url: "https://example.com" },
+      ].map((server) =>
+        JSON.stringify({ mcpServers: { valid: { command: "node" }, invalid: server } }),
+      ),
+      JSON.stringify({
+        mcpServers: Object.fromEntries(
+          Array.from({ length: 101 }, (_, i) => [`s${i}`, { command: "node" }]),
+        ),
+      }),
+      JSON.stringify({
+        mcpServers: { one: { command: "node", args: Array.from({ length: 129 }, () => "x") } },
+      }),
+      " ".repeat(256 * 1024 + 1),
+    ])
+      expect(parseMcpImport(json)).toBeNull();
   });
 });
