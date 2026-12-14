@@ -43,6 +43,9 @@ export function AssetsPage() {
     ? EnvironmentId.make(search.env)
     : (primary ?? available[0]?.environmentId);
   const environment = available.find((item) => item.environmentId === selected);
+  const supported = available.filter(
+    (item) => item.serverConfig?.environment.capabilities.assetCenter,
+  );
   const picker =
     available.length > 1 || !environment ? (
       <Select
@@ -65,11 +68,11 @@ export function AssetsPage() {
     ) : null;
   return (
     <SidebarInset {...workspaceAreaProps("assets", 1)} className="h-dvh min-h-0 overflow-hidden">
-      {environment ? (
+      {environment && supported.includes(environment) ? (
         <EnvironmentAssets
           key={`${environment.environmentId}:${search.project ?? ""}`}
           environmentId={environment.environmentId}
-          directEnvironments={available.map(({ environmentId, label }) => ({
+          directEnvironments={supported.map(({ environmentId, label }) => ({
             environmentId,
             label,
           }))}
@@ -78,7 +81,11 @@ export function AssetsPage() {
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm">
-          <T>Connect directly to an environment to manage its assets.</T>
+          {environment ? (
+            gt`This environment does not support this setting. Update Work Hub on it.`
+          ) : (
+            <T>Connect directly to an environment to manage its assets.</T>
+          )}
           {available.length > 0 && picker}
         </div>
       )}
@@ -248,33 +255,30 @@ function EnvironmentAssets({
     }
     gateway.refresh();
   };
-  async function change(action: AssetLibraryChange["action"], revision = library.revision) {
+  async function change(action: AssetLibraryChange["action"], revision?: number) {
     setPending(true);
-    try {
-      const result = await update({ environmentId, input: { revision, action } });
-      if (result._tag === "Failure") {
-        toastManager.add({
-          type: "error",
-          title: gt`Could not update assets`,
-          description: formatEnvironmentQueryError(result.cause, m),
-        });
-        return false;
-      }
-      return true;
-    } finally {
-      setPending(false);
+    const result = await update({
+      environmentId,
+      input: { revision: revision ?? library.revision, action },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update assets`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+      return false;
     }
+    return true;
   }
   async function execute(command: SkillPackageCommand) {
     setPending(true);
-    try {
-      const result = await manage({ environmentId, input: { command } });
-      if (result._tag === "Failure") throw new Error(formatEnvironmentQueryError(result.cause, m));
-      if (command.type !== "preview" && command.type !== "export") packages.refresh();
-      return result.value;
-    } finally {
-      setPending(false);
-    }
+    const result = await manage({ environmentId, input: { command } });
+    setPending(false);
+    if (result._tag === "Failure") throw new Error(formatEnvironmentQueryError(result.cause, m));
+    if (command.type !== "preview" && command.type !== "export") packages.refresh();
+    return result.value;
   }
   return (
     <AssetCenter

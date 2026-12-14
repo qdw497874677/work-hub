@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
+import { ToolsSettingsPanel } from "../components/settings/ToolsSettingsPanel";
 import {
   SettingsPageContainer,
   SettingsRow,
@@ -15,6 +16,10 @@ function ToolsSettingsRoute() {
   const { environment, search } = useSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentId = search.machine ?? environment?.environmentId ?? primaryEnvironmentId;
+  // Older servers still support the native MCP editor, but not the asset RPCs.
+  if (environment?.serverConfig && !environment.serverConfig.environment.capabilities.assetCenter) {
+    return <ToolsSettingsPanel />;
+  }
   return (
     <SettingsPageContainer>
       <SettingsSection title={gt`Asset center`}>
