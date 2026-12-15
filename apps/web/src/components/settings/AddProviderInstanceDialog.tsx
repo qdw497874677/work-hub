@@ -64,6 +64,7 @@ import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
+import { AIWORK_CONFIG, AIWORK_LABEL, AIWORK_OPTION, AiWorkExecutableRow } from "./AiWorkPreset";
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -96,12 +97,14 @@ function ProviderOptionGrid({
   value,
   disabled,
   onValueChange,
+  showAiWork = false,
   ...labelProps
 }: {
   readonly options: ReadonlyArray<ProviderClientDefinition>;
-  readonly value: ProviderDriverKind;
+  readonly value: string;
   readonly disabled: boolean;
   readonly onValueChange: (value: string) => void;
+  readonly showAiWork?: boolean;
   readonly "aria-label"?: string;
   readonly "aria-labelledby"?: string;
 }) {
@@ -113,17 +116,29 @@ function ProviderOptionGrid({
       onValueChange={onValueChange}
       className="grid grid-cols-1 sm:grid-cols-2"
     >
-      {options.map((option) => (
+      {[
+        ...options,
+        ...(showAiWork ? [{ label: AIWORK_LABEL, driverKind: null, badgeLabel: undefined }] : []),
+      ].map((option) => (
         <RadioPrimitive.Root
-          key={option.driverKind}
-          value={option.driverKind}
+          key={option.driverKind ?? AIWORK_OPTION}
+          value={option.driverKind ?? AIWORK_OPTION}
           className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
-          <ProviderInstanceIcon
-            driverKind={option.driverKind}
-            displayName={option.label}
-            iconClassName="size-4"
-          />
+          {option.driverKind ? (
+            <ProviderInstanceIcon
+              driverKind={option.driverKind}
+              displayName={option.label}
+              iconClassName="size-4"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className="grid size-4 shrink-0 place-items-center text-3xs font-bold tracking-tight text-foreground"
+            >
+              AW
+            </span>
+          )}
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {option.label}
           </span>
@@ -183,6 +198,10 @@ export function AddProviderInstanceDialog({
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
   const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
+  const acpLocks = managedInstanceLocks(managedPolicy, ACP_REGISTRY_DRIVER_KIND, m);
+  const aiWorkAllowed =
+    acpRegistryAllowed &&
+    !["source", "commandPath", "commandArgs"].some((key) => acpLocks?.configKeys.has(key));
   const [driver, setDriver] = useState<ProviderDriverKind>(
     () =>
       (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
@@ -192,10 +211,10 @@ export function AddProviderInstanceDialog({
     {},
   );
   const [selectedAcp, setSelectedAcp] = useState<AcpRegistrySearchAgent | null>(null);
+  const [acpMode, setAcpMode] = useState<"registry" | "manual" | "aiwork">("registry");
   const [localEnvironment, setLocalEnvironment] = useState<
     ReadonlyArray<ProviderInstanceEnvironmentVariable>
   >([]);
-  const [isManualAcpConfiguration, setIsManualAcpConfiguration] = useState(false);
   const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
   const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
@@ -212,6 +231,8 @@ export function AddProviderInstanceDialog({
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
+  const isAiWork = acpMode === "aiwork";
+  const isManualAcpConfiguration = acpMode === "manual";
   const showRegistrySearch =
     !createdInstanceId &&
     !addingChatGptAccount &&
@@ -244,7 +265,8 @@ export function AddProviderInstanceDialog({
   const previewLabel = label.trim() || gt`${{ provider: driverOption.label }} Workspace`;
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
-  const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
+  const isLocalAcp =
+    isAcpRegistry && (isManualAcpConfiguration || isAiWork) && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
   const manualAgentId = typeof configDraft.agentId === "string" ? configDraft.agentId.trim() : "";
@@ -257,7 +279,11 @@ export function AddProviderInstanceDialog({
       : gt`Select an ACP or configure one manually.`;
   const wizardStepSummaries = isAcpRegistry
     ? ([
-        isLocalAcp ? gt`Local ACP command` : (selectedAcp?.name ?? (manualAgentId || null)),
+        isAiWork
+          ? AIWORK_LABEL
+          : isLocalAcp
+            ? gt`Local ACP command`
+            : (selectedAcp?.name ?? (manualAgentId || null)),
         previewLabel,
         null,
       ] as const)
@@ -274,8 +300,29 @@ export function AddProviderInstanceDialog({
     });
   };
   const selectDriver = (value: string) => {
+    if (value === AIWORK_OPTION) {
+      if (!aiWorkAllowed) return;
+      setDriver(ACP_REGISTRY_DRIVER_KIND);
+      setAcpMode("aiwork");
+      setSelectedAcp(null);
+      setLocalEnvironment([]);
+      setIdentityByDriver((existing) => ({
+        ...existing,
+        [ACP_REGISTRY_DRIVER_KIND]: {
+          label: AIWORK_LABEL,
+          accentColor: "",
+          instanceIdOverride: null,
+        },
+      }));
+      setConfigByDriver((existing) => ({
+        ...existing,
+        [ACP_REGISTRY_DRIVER_KIND]: { ...AIWORK_CONFIG },
+      }));
+      setHasAttemptedSubmit(false);
+      return;
+    }
     setDriver(ProviderDriverKind.make(value));
-    setIsManualAcpConfiguration(false);
+    setAcpMode("registry");
     setHasAttemptedSubmit(false);
   };
   const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
@@ -303,7 +350,7 @@ export function AddProviderInstanceDialog({
         ? isLocalAcp
           ? resolveWizardNavigation(wizardStep, requestedStep, LOCAL_ACP_WIZARD_STEPS.length, {
               instanceIdError,
-              prerequisite: { step: 0, error: acpSelectionError },
+              prerequisite: { step: 0, error: isAiWork ? null : acpSelectionError },
             })
           : resolveAcpRegistryWizardNavigation(wizardStep, requestedStep, {
               instanceIdError,
@@ -317,6 +364,7 @@ export function AddProviderInstanceDialog({
 
   const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
     setDriver(ACP_REGISTRY_DRIVER_KIND);
+    setAcpMode("registry");
     const nextLabel = agent.name;
     const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     const nextInstanceId = deriveAvailableInstanceId(
@@ -325,7 +373,6 @@ export function AddProviderInstanceDialog({
       existingIds,
     );
     setSelectedAcp(agent);
-    setIsManualAcpConfiguration(false);
     setIdentityByDriver((existing) =>
       updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
         label: nextLabel,
@@ -346,8 +393,8 @@ export function AddProviderInstanceDialog({
 
   const handleManualAcpConfiguration = () => {
     setDriver(ACP_REGISTRY_DRIVER_KIND);
+    setAcpMode("manual");
     setSelectedAcp(null);
-    setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => {
       const next = { ...existing };
       delete next[ACP_REGISTRY_DRIVER_KIND];
@@ -364,8 +411,8 @@ export function AddProviderInstanceDialog({
 
   const handleLocalAcpConfiguration = () => {
     setDriver(ACP_REGISTRY_DRIVER_KIND);
+    setAcpMode("manual");
     setSelectedAcp(null);
-    setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => ({
       ...existing,
       [ACP_REGISTRY_DRIVER_KIND]: { source: "local", commandArgs: [] },
@@ -388,7 +435,12 @@ export function AddProviderInstanceDialog({
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
-    if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
+    if (
+      instanceIdError !== null ||
+      (isAcpRegistry && acpSelectionError !== null) ||
+      (isAiWork && !aiWorkAllowed)
+    )
+      return;
 
     const config =
       driver === "codex"
@@ -435,7 +487,7 @@ export function AddProviderInstanceDialog({
     toastManager.add({
       type: "success",
       title: gt`Provider instance added`,
-      description: gt`${{ provider: driverOption.label }} instance '${{ instanceId }}' was added.`,
+      description: gt`${{ provider: isAiWork ? AIWORK_LABEL : driverOption.label }} instance '${{ instanceId }}' was added.`,
     });
     onOpenChange(false);
   };
@@ -476,7 +528,7 @@ export function AddProviderInstanceDialog({
               steps={isLocalAcp ? LOCAL_ACP_WIZARD_STEPS : ACP_REGISTRY_WIZARD_STEPS}
               disabled={isSaving || isPreparingRegistryAgent || createdInstanceId !== null}
               identityStep={1}
-              prerequisite={{ step: 0, error: acpSelectionError }}
+              prerequisite={{ step: 0, error: isAiWork ? null : acpSelectionError }}
               onNavigation={applyWizardNavigation}
             />
           ) : (
@@ -506,7 +558,8 @@ export function AddProviderInstanceDialog({
                 </div>
                 <ProviderOptionGrid
                   options={featuredDriverOptions}
-                  value={driver}
+                  value={isAiWork ? AIWORK_OPTION : driver}
+                  showAiWork={aiWorkAllowed}
                   disabled={isPreparingRegistryAgent}
                   onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
@@ -542,7 +595,7 @@ export function AddProviderInstanceDialog({
                     <div className="space-y-4 pt-4">
                       <ProviderOptionGrid
                         options={moreDriverOptions}
-                        value={driver}
+                        value={isAiWork ? AIWORK_OPTION : driver}
                         disabled={isPreparingRegistryAgent}
                         onValueChange={selectDriver}
                         aria-label={gt`More providers`}
@@ -571,7 +624,7 @@ export function AddProviderInstanceDialog({
                             </div>
                             <Button
                               onClick={() => {
-                                setIsManualAcpConfiguration(false);
+                                setAcpMode("registry");
                                 setHasAttemptedSubmit(false);
                               }}
                               size="xs"
@@ -687,6 +740,19 @@ export function AddProviderInstanceDialog({
                     />
                   }
                 />
+                {isAiWork ? (
+                  <AiWorkExecutableRow
+                    environmentLabel={environmentLabel}
+                    commandPath={
+                      typeof configDraft.commandPath === "string" ? configDraft.commandPath : ""
+                    }
+                    error={hasAttemptedSubmit ? acpSelectionError : null}
+                    onCommandPathChange={(commandPath) =>
+                      setConfigDraft({ ...configDraft, commandPath })
+                    }
+                    onKeyDown={handleIdentityKeyDown}
+                  />
+                ) : null}
                 <SettingsRow
                   title={
                     <label htmlFor="add-provider-instance-id">
@@ -805,7 +871,7 @@ export function AddProviderInstanceDialog({
               ) : (
                 <Button
                   size="sm"
-                  disabled={isSaving || !canManageProviders}
+                  disabled={isSaving || !canManageProviders || (isAiWork && !aiWorkAllowed)}
                   onClick={() => void handleSave()}
                 >
                   {isSaving

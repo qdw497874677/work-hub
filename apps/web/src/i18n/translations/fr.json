@@ -16478,6 +16478,51 @@
   "b35256ca61016104": "Ajouter une source",
   "52814dd6f7d0a15c": "Ajouter le hub",
   "27b770d3402abfa2": "Avancé",
+  "7fb21b372f627651": "Exécutable",
+  "cee91d2460dd96c1": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": [
+        "Installez ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " sur ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " et exécutez ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": {
+        "i": 5,
+        "v": "v"
+      }
+    },
+    ". Work Hub exécute ",
+    {
+      "t": "code",
+      "i": 6,
+      "c": {
+        "i": 7,
+        "v": "v"
+      }
+    },
+    " pour démarrer la passerelle locale et l’agent de programmation."
+  ],
+  "dba2d3bb0b2bde58": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " peut écrire des fichiers en dehors du projet sans demander d’autorisation. Utilisez un compte distinct ou un environnement isolé."
+  ],
   "2f0c483a5aea8b35": "Illustration",
   "e1ade8e1d15f6e0d": "Illustration Nightly",
   "e37677a15b1dc4dc": "Illustration Dev",

@@ -16214,6 +16214,55 @@
   "b35256ca61016104": "Add source",
   "52814dd6f7d0a15c": "Add hub",
   "27b770d3402abfa2": "Advanced",
+  "7fb21b372f627651": "Executable",
+  "cee91d2460dd96c1": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": [
+        "Install ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "on ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " and run",
+    " ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": {
+        "i": 5,
+        "v": "v"
+      }
+    },
+    ". Work Hub runs",
+    " ",
+    {
+      "t": "code",
+      "i": 6,
+      "c": {
+        "i": 7,
+        "v": "v"
+      }
+    },
+    " ",
+    "to start the local gateway and coding agent."
+  ],
+  "dba2d3bb0b2bde58": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " can write files outside the project without asking for approval. Use an isolated account or environment."
+  ],
   "2f0c483a5aea8b35": "Artwork",
   "e1ade8e1d15f6e0d": "Nightly artwork",
   "e37677a15b1dc4dc": "Dev artwork",

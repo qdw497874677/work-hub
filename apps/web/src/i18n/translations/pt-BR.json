@@ -16437,6 +16437,51 @@
   "b35256ca61016104": "Adicionar fonte",
   "52814dd6f7d0a15c": "Adicionar hub",
   "27b770d3402abfa2": "Avançado",
+  "7fb21b372f627651": "Executável",
+  "cee91d2460dd96c1": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": [
+        "Instale o ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " em ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " e execute ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": {
+        "i": 5,
+        "v": "v"
+      }
+    },
+    ". O Work Hub executa ",
+    {
+      "t": "code",
+      "i": 6,
+      "c": {
+        "i": 7,
+        "v": "v"
+      }
+    },
+    " para iniciar o gateway local e o agente de programação."
+  ],
+  "dba2d3bb0b2bde58": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pode gravar arquivos fora do projeto sem pedir permissão. Use uma conta separada ou um ambiente isolado."
+  ],
   "2f0c483a5aea8b35": "Arte",
   "e1ade8e1d15f6e0d": "Arte do Nightly",
   "e37677a15b1dc4dc": "Arte do Dev",

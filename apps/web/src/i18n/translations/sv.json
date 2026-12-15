@@ -16327,6 +16327,51 @@
   "b35256ca61016104": "Lägg till källa",
   "52814dd6f7d0a15c": "Lägg till hubb",
   "27b770d3402abfa2": "Avancerat",
+  "7fb21b372f627651": "Körbar fil",
+  "cee91d2460dd96c1": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": [
+        "Installera ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " på ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " och kör ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": {
+        "i": 5,
+        "v": "v"
+      }
+    },
+    ". Work Hub kör ",
+    {
+      "t": "code",
+      "i": 6,
+      "c": {
+        "i": 7,
+        "v": "v"
+      }
+    },
+    " för att starta den lokala gatewayen och kodningsagenten."
+  ],
+  "dba2d3bb0b2bde58": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan skriva filer utanför projektet utan att be om godkännande. Använd ett separat konto eller en isolerad miljö."
+  ],
   "2f0c483a5aea8b35": "Grafik",
   "e1ade8e1d15f6e0d": "Nightly-grafik",
   "e37677a15b1dc4dc": "Dev-grafik",

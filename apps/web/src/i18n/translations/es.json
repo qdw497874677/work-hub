@@ -16410,6 +16410,51 @@
   "b35256ca61016104": "Añadir origen",
   "52814dd6f7d0a15c": "Añadir hub",
   "27b770d3402abfa2": "Avanzado",
+  "7fb21b372f627651": "Ejecutable",
+  "cee91d2460dd96c1": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": [
+        "Instala ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " en ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " y ejecuta ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": {
+        "i": 5,
+        "v": "v"
+      }
+    },
+    ". Work Hub ejecuta ",
+    {
+      "t": "code",
+      "i": 6,
+      "c": {
+        "i": 7,
+        "v": "v"
+      }
+    },
+    " para iniciar la puerta de enlace local y el agente de programación."
+  ],
+  "dba2d3bb0b2bde58": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " puede escribir archivos fuera del proyecto sin pedir permiso. Usa una cuenta independiente o un entorno aislado."
+  ],
   "2f0c483a5aea8b35": "Ilustración",
   "e1ade8e1d15f6e0d": "Ilustración de Nightly",
   "e37677a15b1dc4dc": "Ilustración de Dev",

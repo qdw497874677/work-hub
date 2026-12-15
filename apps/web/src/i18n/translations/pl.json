@@ -17751,6 +17751,51 @@
   "b35256ca61016104": "Dodaj źródło",
   "52814dd6f7d0a15c": "Dodaj hub",
   "27b770d3402abfa2": "Zaawansowane",
+  "7fb21b372f627651": "Plik wykonywalny",
+  "cee91d2460dd96c1": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": [
+        "Zainstaluj ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " na urządzeniu ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " i uruchom ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": {
+        "i": 5,
+        "v": "v"
+      }
+    },
+    ". Work Hub uruchamia lokalną bramę i agenta programistycznego poleceniem ",
+    {
+      "t": "code",
+      "i": 6,
+      "c": {
+        "i": 7,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "dba2d3bb0b2bde58": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " może zapisywać pliki poza projektem bez pytania o zgodę. Użyj osobnego konta lub odizolowanego środowiska."
+  ],
   "2f0c483a5aea8b35": "Grafika",
   "e1ade8e1d15f6e0d": "Grafika Nightly",
   "e37677a15b1dc4dc": "Grafika deweloperska",

@@ -16472,6 +16472,51 @@
   "b35256ca61016104": "Quelle hinzufügen",
   "52814dd6f7d0a15c": "Hub hinzufügen",
   "27b770d3402abfa2": "Erweitert",
+  "7fb21b372f627651": "Programm",
+  "cee91d2460dd96c1": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": [
+        "Installieren Sie ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " auf ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " und führen Sie ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": {
+        "i": 5,
+        "v": "v"
+      }
+    },
+    " aus. Work Hub startet mit ",
+    {
+      "t": "code",
+      "i": 6,
+      "c": {
+        "i": 7,
+        "v": "v"
+      }
+    },
+    " das lokale Gateway und den Coding-Agenten."
+  ],
+  "dba2d3bb0b2bde58": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann ohne Rückfrage Dateien außerhalb des Projekts schreiben. Verwenden Sie ein separates Konto oder eine isolierte Umgebung."
+  ],
   "2f0c483a5aea8b35": "Artwork",
   "e1ade8e1d15f6e0d": "Nightly-Artwork",
   "e37677a15b1dc4dc": "Dev-Artwork",

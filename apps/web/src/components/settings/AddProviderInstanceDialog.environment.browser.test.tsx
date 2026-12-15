@@ -1,5 +1,5 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -188,6 +188,36 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
     await click("Finish sign-in");
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("does not carry another local command's environment into the AiWork preset", async () => {
+    setup();
+    settingsHooks.read.mockReturnValue({
+      providerInstances: { acpRegistry_aiwork: { driver: "acpRegistry", enabled: false } },
+    });
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use local command");
+    await type("#add-provider-acpRegistry-manual-commandPath", "other-agent");
+    await click("Add variable");
+    await type('input[aria-label="Environment variable name 1"]', "OTHER_TOKEN");
+    await type('input[aria-label="Environment variable value 1"]', "other-agent-only");
+    await userEvent.click(page.getByRole("radio", { name: "AiWork" }));
+    await click("Next");
+    expect(input("#add-aiwork-executable").value).toBe("aiworkcn");
+    await click("Add instance");
+    expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
+      operation: "create",
+      instanceId: "acpRegistry_aiwork_2",
+      instance: {
+        driver: "acpRegistry",
+        enabled: true,
+        displayName: "AiWork",
+        config: { source: "local", commandPath: "aiworkcn", commandArgs: ["coder"] },
+      },
+    });
+    expect(signInStep()).toBeNull();
   });
 
   it("creates a local command in the selected environment without a sign-in step", async () => {
