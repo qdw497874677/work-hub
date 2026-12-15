@@ -1,5 +1,19 @@
 # Work Hub
 
+## 在这个 fork 中工作
+
+新会话先读 [WorkHub 产品方向与架构边界](docs/internals/workhub-product-direction.md)，再按任务查下面的上游工程指南。**这里是基于 T3 Code 的 WorkHub，不是旧 `agent-hub` 的重命名。** 下文关于 T3 Code 用户、服务和维护者的表述来自上游，不是 WorkHub 的上线声明。
+
+- **为持续合并 T3 主干而设计。** 所有设计与实现都要考虑后续合并成本：优先复用上游接口和执行路径，把 WorkHub 特有逻辑与配置集中在独立模块，上游文件只保留必要的接入改动。必须改动上游核心逻辑时，说明现有接口为何不够，以及合并后如何验证该路径。
+- **页面沿用 T3 的组件和风格。** 先找同一客户端中最接近的现有页面，复用它的布局、控件、主题和交互习惯。需要新界面时优先组合现有组件，而不是复制样式或另建一套设计系统。
+- **对话是工作入口。** 写代码、生成图片、制作音视频都通过 Agent 对话完成。优先复用 T3 已有的输入框、时间线、审批、子代理与客户端交互，不再复制一套“类似 T3”的页面。
+- **画布是关系视图。** 它回答“这个项目有哪些任务、任务关联哪些会话、会话如何派生”。点节点打开同一条 Thread，不复制历史、不另起执行；不做多媒体编辑器或节点式工作流。
+- **按需引入 AgentHub 能力。** 项目/任务、团队授权、Bot、Worker 是业务来源，不是整仓移植清单。本机同级 `../agent-hub` 可作只读参考，不是构建依赖，也不共享数据库、凭据或部署配置。对话发送、停止和审批各自只能有一个权威执行入口。
+- **先验证一条真实路径。** 从无 Git 的测试项目，经任务打开 Thread，在对话中请求生成一张图，再由画布回到原会话。用临时数据、受控工具和独立端口；不要接现网，不默认调用付费服务。未实现和未验证的能力要分开说明。
+- **协作边界。** 法律、商标和署名相关内容目前由仓库主人另行处理，除非明确要求，不编辑或覆盖这些文件。进入仓库先看 `git status`，保留已有改动；不要把旧仓库的提交、推送或部署授权当成本仓库的授权。
+
+## 上游工程指南：T3 Code
+
 Work Hub is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of Work Hub as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
