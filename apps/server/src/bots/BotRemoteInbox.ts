@@ -66,6 +66,7 @@ type Row = {
   project_id: string | null;
   state:
     | "pending"
+    | "consented"
     | "transferring"
     | "running"
     | "completed"
@@ -296,7 +297,11 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
                 threadId: null,
               };
             }
-            if (prior.state === "pending" || prior.state === "transferring")
+            const unlaunched =
+              prior.state === "pending" ||
+              prior.state === "transferring" ||
+              prior.state === "consented";
+            if (unlaunched)
               yield* sql`UPDATE bot_remote_inbox SET state = 'stopped', stop_requested = 1 WHERE authority = ${peer.authority} AND request_id = ${packet.requestId}`;
             else if (
               (prior.state === "running" || prior.state === "revoked-running") &&
@@ -306,8 +311,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
             )
               yield* sql`UPDATE bot_remote_inbox SET stop_requested = 1 WHERE authority = ${peer.authority} AND request_id = ${packet.requestId}`;
             if (
-              prior.state === "pending" ||
-              prior.state === "transferring" ||
+              unlaunched ||
               ((prior.state === "running" || prior.state === "revoked-running") &&
                 prior.stop_requested === 0)
             )
@@ -390,7 +394,8 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           if (
             remoteDigest(payload) !== packet.digest ||
             (payload.file !== undefined && (!deps.files || !validManifest(payload.file))) ||
-            (payload.operation === "delegate" && !payload.acceptance?.trim())
+            (payload.operation !== "consult" && !payload.acceptance?.trim()) ||
+            (payload.operation === "handoff" && payload.file !== undefined)
           )
             return yield* error("invalid", "Invalid remote request.");
           const [pub] =
@@ -406,7 +411,8 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           const [grant] = yield* sql<{
             id: string;
           }>`SELECT id FROM bot_remote_grants WHERE publication_id = ${pub.id} AND authority = ${peer.authority} AND peer_id = ${peer.peerId} AND source_bot_id = ${payload.sourceBotId} AND source_label = ${payload.sourceLabel} AND operation = ${payload.operation} AND active = 1 LIMIT 1`;
-          const effectiveGrant = payload.file ? undefined : grant;
+          const effectiveGrant =
+            payload.file || payload.operation === "handoff" ? undefined : grant;
           const command = effectiveGrant
             ? CommandId.make(`bot-remote-dispatch:${hash(peer.authority, packet.requestId)}`)
             : null;
@@ -473,6 +479,18 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
                 (payload.file && (!deps.files || !validManifest(payload.file)))
               )
                 return yield* error("invalid", "Invalid remote request.");
+              if (payload.operation === "handoff" || action.decision === "handoff-once") {
+                if (
+                  payload.operation !== "handoff" ||
+                  action.decision !== "handoff-once" ||
+                  payload.file ||
+                  !payload.acceptance?.trim()
+                )
+                  return yield* error("forbidden", "Handoff requires explicit one-time consent.");
+                yield* sql`UPDATE bot_remote_inbox SET state = 'consented'
+                  WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state = 'pending'`;
+                return yield* deps.notify;
+              }
               if (
                 (payload.file && action.decision !== "file-once") ||
                 (!payload.file && action.decision === "file-once")
@@ -772,6 +790,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           yield* sql`UPDATE bot_remote_inbox SET dispatch_attempts = dispatch_attempts + 1 WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state = 'running'`;
           const payload = yield* Schema.decodeEffect(payloadJson)(row.payload_json);
           if (
+            payload.operation === "handoff" ||
             remoteDigest(payload) !== row.digest ||
             (payload.file &&
               (!deps.files ||

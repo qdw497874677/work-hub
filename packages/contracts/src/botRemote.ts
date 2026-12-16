@@ -8,7 +8,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { BotId } from "./bot.ts";
+import { BotId, BotRoomId } from "./bot.ts";
 import { ChatFileAttachment } from "./chatAttachment.ts";
 
 export const BOT_REMOTE_FILE_BYTES = 256 * 1024;
@@ -79,7 +79,7 @@ const RequestFields = {
   sourceBotId: BotId,
   sourceLabel: Label,
   publicationId: Token,
-  operation: Operation,
+  operation: Schema.Literals(["consult", "delegate", "handoff"]),
   text: Text,
   acceptance: Schema.NullOr(Criteria),
   file: Schema.optionalKey(BotRemoteFile),
@@ -88,6 +88,7 @@ export const BotRemotePayload = Schema.Struct(RequestFields);
 export type BotRemotePayload = typeof BotRemotePayload.Type;
 const State = Schema.Literals([
   "pending",
+  "consented",
   "transferring",
   "running",
   "completed",
@@ -150,8 +151,13 @@ export const BotRemoteIncoming = Schema.Struct({
 export type BotRemoteIncoming = typeof BotRemoteIncoming.Type;
 export const BotRemoteOutgoing = Schema.Struct({
   ...Entry,
+  originThreadId: Schema.optionalKey(ThreadId),
+  originRoomId: Schema.optionalKey(BotRoomId),
   canRetry: Schema.Boolean,
-  state: Schema.Union([State, Schema.Literals(["queued", "uncertain", "stopping", "accepted"])]),
+  state: Schema.Union([
+    State,
+    Schema.Literals(["queued", "uncertain", "stopping", "accepted", "transferred"]),
+  ]),
 });
 export type BotRemoteOutgoing = typeof BotRemoteOutgoing.Type;
 export const BotRemoteSnapshot = Schema.Struct({
@@ -163,6 +169,14 @@ export const BotRemoteSnapshot = Schema.Struct({
   outgoing: Schema.Array(BotRemoteOutgoing),
 });
 export type BotRemoteSnapshot = typeof BotRemoteSnapshot.Type;
+const SendFields = {
+  ...Peer,
+  commandId: CommandId,
+  sourceBotId: BotId,
+  publicationId: Token,
+  text: Text,
+  queueIfOffline: Schema.Boolean,
+};
 export const BotRemoteAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("read"), pendingOnly: Schema.optional(Schema.Boolean) }),
   Schema.Struct({ type: Schema.Literal("refresh"), ...Peer }),
@@ -173,19 +187,30 @@ export const BotRemoteAction = Schema.Union([
     type: Schema.Literal("decide"),
     ...Peer,
     ...RequestRef,
-    decision: Schema.Literals(["deny", "once", "always", "file-once"]),
+    decision: Schema.Literals(["deny", "once", "always", "file-once", "handoff-once"]),
   }),
   Schema.Struct({
     type: Schema.Literals(["send", "send-file"]),
-    ...Peer,
-    commandId: CommandId,
-    sourceBotId: BotId,
-    publicationId: Token,
+    ...SendFields,
     operation: Operation,
-    text: Text,
     acceptance: Schema.NullOr(Criteria),
-    queueIfOffline: Schema.Boolean,
     attachment: Schema.optionalKey(ChatFileAttachment),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("room-consult"),
+    ...SendFields,
+    roomId: BotRoomId,
+    operation: Schema.Literal("consult"),
+    acceptance: Schema.Null,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("offer-handoff"),
+    ...SendFields,
+    threadId: ThreadId,
+    expectedProjectId: ProjectId,
+    expectedRevision: NonNegativeInt,
+    operation: Schema.Literal("handoff"),
+    acceptance: Criteria,
   }),
   Schema.Struct({ type: Schema.Literals(["stop", "accept", "retry"]), ...RequestRef }),
 ]);

@@ -114,7 +114,8 @@ export function RoomDetail({
           {result.value.posts.map((item) => (
             <View key={item.id} className="gap-1 rounded-xl bg-grouped-card p-4">
               <Text className="font-t3-medium text-foreground">
-                {item.author.kind === "bot" ? item.author.name : gt`You`}
+                {item.author.kind === "owner" ? gt`You` : item.author.name}
+                {item.author.kind === "remote" ? ` · ${item.author.peerId}` : null}
               </Text>
               <Text className="text-foreground">{item.text}</Text>
               {item.attachments.map((attachment) => (

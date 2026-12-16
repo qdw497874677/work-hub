@@ -199,6 +199,8 @@ const make = Effect.gen(function* () {
     ),
   });
   const remote = yield* makeBotRemote({ profiles, native, work, notify });
+  const changedLinked = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    changed(effect).pipe(Effect.tap(() => remote.wakeOutbox));
   const emergencyStop = yield* makeBotEmergencyStop({
     profiles,
     expireWaitingLocked: rooms.expireWaitingLocked,
@@ -389,7 +391,7 @@ const make = Effect.gen(function* () {
     archived: profiles.archived,
     archive: (input: BotArchiveInput) => changed(safe(archive(input))),
     coordination: coordination.read,
-    coordinate: (input: BotCoordinateInput) => changed(coordination.assign(input)),
+    coordinate: (input: BotCoordinateInput) => changedLinked(coordination.assign(input)),
     attentionFailures: safe(
       profiles.requireEnabled.pipe(
         Effect.andThen(readBotAttentionFailures()),
@@ -438,17 +440,17 @@ const make = Effect.gen(function* () {
     chat: (input: Parameters<typeof profiles.openChat>[0]) => changed(profiles.openChat(input)),
     readHome: profiles.readHome,
     saveHome: (input: Parameters<typeof profiles.saveHome>[0]) => changed(profiles.saveHome(input)),
-    setGrant: (input: BotSetGrantInput) => changed(profiles.setGrant(input)),
+    setGrant: (input: BotSetGrantInput) => changedLinked(profiles.setGrant(input)),
     rooms: safe(rooms.snapshot),
     room: (input: Parameters<typeof rooms.room>[0]) => safe(rooms.room(input)),
     saveGroup: (input: Parameters<typeof rooms.saveGroup>[0]) =>
-      changed(safe(rooms.saveGroup(input))),
+      changedLinked(safe(rooms.saveGroup(input))),
     createRoom: (input: Parameters<typeof rooms.createRoom>[0]) =>
       changed(safe(rooms.createRoom(input))),
     post: (input: Parameters<typeof rooms.post>[0]) => changed(safe(rooms.post(input))),
-    stopRoom: (input: Parameters<typeof rooms.stop>[0]) => changed(safe(rooms.stop(input))),
+    stopRoom: (input: Parameters<typeof rooms.stop>[0]) => changedLinked(safe(rooms.stop(input))),
     resolveRoot: (input: Parameters<typeof rooms.resolveRoot>[0]) =>
-      changed(safe(rooms.resolveRoot(input))),
+      changedLinked(safe(rooms.resolveRoot(input))),
     listWork: ({ botId }: BotLookupInput) => safe(work.list(botId)),
     getWork: ({ workId }: BotWorkLookupInput) => safe(work.get(workId)),
     activeWorkers: ({ botId, projectId }: BotLookupInput & { readonly projectId?: ProjectId }) =>

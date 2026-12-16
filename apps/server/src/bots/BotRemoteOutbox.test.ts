@@ -13,15 +13,21 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { outboxFilesMigration } from "../persistence/Migrations/156_BotRemoteFiles.ts";
+import { remoteOriginMigration } from "../persistence/Migrations/157_BotRemoteLinks.ts";
 import { remoteOutboxMigration } from "../persistence/Migrations/BotRemoteOutboxSchema.ts";
 import type { BotCarrier } from "../personalCluster/botCarrier.ts";
 import type { BotProfiles } from "./BotProfiles.ts";
 import { makeRemoteOutbox } from "./BotRemoteOutbox.ts";
 
+const prepareOutbox = Effect.gen(function* () {
+  yield* remoteOutboxMigration;
+  yield* outboxFilesMigration;
+  yield* remoteOriginMigration;
+});
+
 it.effect("reconciles a lost final chunk acknowledgement after staged bytes expire", () =>
   Effect.gen(function* () {
-    yield* remoteOutboxMigration;
-    yield* outboxFilesMigration;
+    yield* prepareOutbox;
     const sql = yield* SqlClient.SqlClient;
     const bytes = Buffer.alloc(7000, 65);
     const file = {
@@ -125,8 +131,7 @@ it.effect("reconciles a lost final chunk acknowledgement after staged bytes expi
 
 it.effect("expires offline staged files and revokes only an explicitly replaced pin", () =>
   Effect.gen(function* () {
-    yield* remoteOutboxMigration;
-    yield* outboxFilesMigration;
+    yield* prepareOutbox;
     const sql = yield* SqlClient.SqlClient;
     for (const [id, attempted, deadline] of [
       ["expired", 1, 0],
@@ -181,8 +186,7 @@ it.effect("expires offline staged files and revokes only an explicitly replaced 
 
 it.effect("rechecks late stop, pin and source before each file chunk", () =>
   Effect.gen(function* () {
-    yield* remoteOutboxMigration;
-    yield* outboxFilesMigration;
+    yield* prepareOutbox;
     const sql = yield* SqlClient.SqlClient;
     const bytes = Buffer.alloc(7000, 65);
     const file = {
@@ -293,8 +297,7 @@ it.effect("rechecks late stop, pin and source before each file chunk", () =>
 
 it.effect("stages once and resumes approved transfers after lost chunk acknowledgements", () =>
   Effect.gen(function* () {
-    yield* remoteOutboxMigration;
-    yield* outboxFilesMigration;
+    yield* prepareOutbox;
     const bytes = Buffer.alloc(7000, 65);
     const file = {
       name: "note.txt",
@@ -443,8 +446,7 @@ it.effect("stages once and resumes approved transfers after lost chunk acknowled
 
 it.effect("recovers revoked-running requests and keeps old active requests visible", () =>
   Effect.gen(function* () {
-    yield* remoteOutboxMigration;
-    yield* outboxFilesMigration;
+    yield* prepareOutbox;
     const sql = yield* SqlClient.SqlClient;
     for (let i = 0; i < 503; i++) {
       const id = `request-${i}`;
@@ -506,8 +508,7 @@ it.effect("recovers revoked-running requests and keeps old active requests visib
 
 it.effect("advances fairly past stalled requests to stop intents with bounded work", () =>
   Effect.gen(function* () {
-    yield* remoteOutboxMigration;
-    yield* outboxFilesMigration;
+    yield* prepareOutbox;
     const sql = yield* SqlClient.SqlClient;
     for (let i = 0; i < 105; i++) {
       const id = `request-${i}`;
@@ -541,8 +542,7 @@ it.effect("advances fairly past stalled requests to stop intents with bounded wo
 
 it.effect("only explicit retry after missing status resends the original identifier", () =>
   Effect.gen(function* () {
-    yield* remoteOutboxMigration;
-    yield* outboxFilesMigration;
+    yield* prepareOutbox;
     const sourceBotId = BotId.make("source");
     const peer = { peerId: "device", authority: "pin", connected: true };
     const ids: string[] = [];
@@ -616,8 +616,7 @@ it.effect(
   "persists uncertain delivery across restart, reconciles without resubmission, and requires acceptance",
   () =>
     Effect.gen(function* () {
-      yield* remoteOutboxMigration;
-      yield* outboxFilesMigration;
+      yield* prepareOutbox;
       const sourceBotId = BotId.make("source");
       const peer = { peerId: "device", authority: "pin", connected: true };
       let peers = [peer];
@@ -726,8 +725,7 @@ it.effect(
   "requires offline opt-in and emergency stop persists local cancellation or remote stop intent",
   () =>
     Effect.gen(function* () {
-      yield* remoteOutboxMigration;
-      yield* outboxFilesMigration;
+      yield* prepareOutbox;
       const sourceBotId = BotId.make("source");
       let peer = { peerId: "device", authority: "pin", connected: true };
       let submits = 0;

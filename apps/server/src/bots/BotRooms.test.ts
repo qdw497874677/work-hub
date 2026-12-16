@@ -12,7 +12,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as SqlClient from "effect/sql/SqlClient";
+import profileMigration from "../persistence/Migrations/132_BotProfiles.ts";
 import migration from "../persistence/Migrations/133_BotRooms.ts";
+import { remoteOutboxMigration } from "../persistence/Migrations/BotRemoteOutboxSchema.ts";
+import { remoteRoomMigration } from "../persistence/Migrations/BotRemoteRoomSchema.ts";
+import { finishRemoteRoom, reserveRemoteRoom } from "./BotRemoteRoom.ts";
 import { makeBotRooms as makeRooms } from "./BotRooms.ts";
 
 const makeBotRooms = (deps: Omit<Parameters<typeof makeRooms>[0], "attachments">) =>
@@ -26,6 +31,124 @@ const makeBotRooms = (deps: Omit<Parameters<typeof makeRooms>[0], "attachments">
       copyForDelivery: ({ attachments }) => Effect.succeed([...attachments]),
     },
   });
+
+it.effect("relays one remote result and invalidates stopped or replaced member generations", () =>
+  Effect.gen(function* () {
+    yield* profileMigration;
+    yield* migration;
+    yield* remoteOutboxMigration;
+    yield* remoteRoomMigration;
+    const sql = yield* SqlClient.SqlClient;
+    const id = BotId.make("source");
+    const bot = { id, handle: "source", displayName: "Source", paused: false } as BotProfile;
+    yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${id}, 'bot', 'source', 'Source', '', '', '{}', 'default', 'now')`;
+    let sends = 0;
+    const rooms = yield* makeBotRooms({
+      requireEnabled: Effect.void,
+      getBot: () => Effect.succeed(bot),
+      prepare: (_bot, _room, thread) => Effect.succeed(thread),
+      send: () =>
+        Effect.sync(() => {
+          sends++;
+          return RunId.make("unexpected");
+        }),
+      findRun: () => Effect.succeed(null),
+      cancel: () => Effect.void,
+      hasReceipt: () => Effect.succeed(false),
+      admit: (effect) => effect,
+    });
+    const group = yield* rooms.saveGroup({
+      commandId: CommandId.make("remote-group"),
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 2,
+      maxReplies: 2,
+    });
+    const room = yield* rooms.createRoom({
+      commandId: CommandId.make("remote-room"),
+      groupId: group.id,
+      name: "Room",
+    });
+    const insert = (request: string, attempted: number) =>
+      sql`INSERT INTO bot_remote_outbox (command_id, request_id, digest, peer_id, authority, source_bot_id, source_label, publication_id, target_bot_id, target_label, operation, text, acceptance, queue_if_offline, attempted, created_at, state) VALUES (${request}, ${request}, 'digest', 'peer', 'authority', ${id}, 'Source', 'publication', 'source', 'Remote', 'consult', '@source question', NULL, 1, ${attempted}, 'now', 'queued')`;
+    yield* insert("success", 1);
+    yield* reserveRemoteRoom(sql, "success", room.id);
+    yield* reserveRemoteRoom(sql, "success", room.id);
+    yield* sql`UPDATE bot_remote_outbox SET state = 'completed', reply = '@source reply' WHERE request_id = 'success'`;
+    yield* finishRemoteRoom(sql, "success");
+    yield* finishRemoteRoom(sql, "success");
+    let detail = yield* rooms.room({ roomId: room.id });
+    expect(detail.posts.map((post) => post.text)).toEqual(["@source question", "@source reply"]);
+    expect(detail.posts[1]?.author).toEqual({
+      kind: "remote",
+      name: "Remote",
+      botId: id,
+      peerId: "peer",
+      publicationId: "publication",
+      requestId: "success",
+    });
+    expect(sends).toBe(0);
+
+    yield* insert("removed", 1);
+    yield* reserveRemoteRoom(sql, "removed", room.id);
+    yield* rooms.saveGroup({
+      commandId: CommandId.make("remote-remove"),
+      groupId: group.id,
+      name: "Group",
+      botIds: [],
+      defaultReply: { mode: "mention-only" },
+      maxRounds: 2,
+      maxReplies: 2,
+    });
+    expect(
+      (yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_remote_outbox WHERE request_id = 'removed'`)[0]?.state,
+    ).toBe("stopping");
+    yield* rooms.saveGroup({
+      commandId: CommandId.make("remote-readd"),
+      groupId: group.id,
+      name: "Group",
+      botIds: [id],
+      defaultReply: { mode: "everyone" },
+      maxRounds: 2,
+      maxReplies: 2,
+    });
+    yield* insert("stopped", 0);
+    yield* reserveRemoteRoom(sql, "stopped", room.id);
+    yield* sql`UPDATE bot_remote_outbox SET state = 'completed', reply = 'late' WHERE request_id = 'removed'`;
+    yield* finishRemoteRoom(sql, "removed");
+    expect((yield* rooms.room({ roomId: room.id })).posts).toHaveLength(4);
+    yield* insert("ended", 1);
+    yield* reserveRemoteRoom(sql, "ended", room.id);
+    const endedRoot = (yield* rooms.room({ roomId: room.id })).posts.at(-1)!.rootId;
+    yield* rooms.resolveRoot({ roomId: room.id, rootId: endedRoot, action: "end" });
+    expect(
+      (yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_remote_outbox WHERE request_id = 'ended'`)[0]?.state,
+    ).toBe("stopping");
+    yield* rooms.stop({ roomId: room.id });
+    expect(
+      (yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_remote_outbox WHERE request_id = 'stopped'`)[0]?.state,
+    ).toBe("stopped");
+    yield* sql`UPDATE bot_remote_outbox SET state = 'completed', reply = 'late' WHERE request_id IN ('ended', 'stopped')`;
+    yield* finishRemoteRoom(sql, "ended");
+    yield* finishRemoteRoom(sql, "stopped");
+    detail = yield* rooms.room({ roomId: room.id });
+    expect(detail.posts.map((post) => post.text)).toEqual([
+      "@source question",
+      "@source reply",
+      "@source question",
+      "@source question",
+      "@source question",
+    ]);
+    expect(sends).toBe(0);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
 
 it.effect("persists room delivery across retries and suppresses late replies after stop", () =>
   Effect.gen(function* () {

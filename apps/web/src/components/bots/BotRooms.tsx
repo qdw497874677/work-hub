@@ -78,6 +78,7 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { BotAvatarBadge } from "./BotProfileForm";
+import { BotRoomRemoteDialog } from "./BotRoomRemoteDialog";
 import { useBotCommands } from "./botCommands";
 import { findRoomMentionQuery, insertRoomMention, type RoomMentionQuery } from "./botPresentation";
 import { createRetryableItemCommand } from "./retryableItemCommand";
@@ -286,8 +287,8 @@ export function BotRooms({
 
   const group = snapshot?.groups.find((g) => g.id === detail?.room.groupId);
   const groupMembers = group
-    ? bots.filter((bot) => group.botIds.includes(bot.id) && !bot.paused)
-    : bots.filter((bot) => !bot.paused);
+    ? bots.filter((bot) => group.botIds.includes(bot.id) && !bot.paused && !bot.archivedAt)
+    : [];
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 md:grid-cols-[16rem_minmax(0,1fr)]">
@@ -591,6 +592,11 @@ export function BotRooms({
                           <strong className="font-medium">
                             {item.author.kind === "owner" ? gt`You` : item.author.name}
                           </strong>
+                          {item.author.kind === "remote" ? (
+                            <span className="min-w-0 break-all text-xs text-muted-foreground">
+                              <T>Device</T>: {item.author.peerId}
+                            </span>
+                          ) : null}
                           <time className="text-xs text-muted-foreground">
                             {new Date(item.createdAt).toLocaleString()}
                           </time>
@@ -824,6 +830,8 @@ function RoomComposer({
   const [error, setError] = useState<string | null>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const [postCommand] = useState(createRetryableItemCommand);
+  const [remoteCommand] = useState(createRetryableItemCommand);
+  const [remoteText, setRemoteText] = useState<string | null>(null);
 
   useImperativeHandle(ref, () => ({
     reply(handle) {
@@ -1191,6 +1199,22 @@ function RoomComposer({
               onOpenPicker={() => attachInputRef.current?.click()}
             />
             <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={
+                !commands.canWrite ||
+                !commands.canRemote ||
+                busy ||
+                !text.trim() ||
+                text.trim().length > 2000 ||
+                members.length === 0
+              }
+              onClick={() => setRemoteText(text.trim())}
+            >
+              <T>Ask a remote bot</T>
+            </Button>
+            <Button
               type="submit"
               size="sm"
               disabled={!commands.canWrite || busy || (!text.trim() && !attachments.length)}
@@ -1200,6 +1224,16 @@ function RoomComposer({
           </div>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
+      {remoteText !== null ? (
+        <BotRoomRemoteDialog
+          roomId={roomId}
+          text={remoteText}
+          members={members}
+          commands={commands}
+          command={remoteCommand}
+          onClose={() => setRemoteText(null)}
+        />
+      ) : null}
     </form>
   );
 }

@@ -53,9 +53,10 @@ export function BotThreadActivity({
     <>
       {shell && !shell.archivedAt && !classifyBotThread({ id: threadId, projectId }) ? (
         <BotCoordinator
-          key={`${environmentId}:${threadId}`}
+          key={JSON.stringify([environmentId, threadId, projectId])}
           environmentId={environmentId}
           threadId={threadId}
+          projectId={projectId}
         />
       ) : null}
       <BotThreadActivityContent

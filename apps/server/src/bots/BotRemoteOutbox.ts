@@ -7,6 +7,10 @@ import {
   BotRemoteFile,
   BotRemoteOutgoing,
   BotRemotePacket,
+  BotRoomId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
   type BotId,
   type BotRemoteAction,
   type BotRemoteListing,
@@ -21,8 +25,14 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { BotCarrier } from "../personalCluster/botCarrier.ts";
+import {
+  canSendRemoteHandoff,
+  finishRemoteHandoff,
+  reserveRemoteHandoff,
+} from "./BotCoordination.ts";
 import type { BotProfiles } from "./BotProfiles.ts";
 import { remoteDigest } from "./BotRemoteDigest.ts";
+import { finishRemoteRoom, reserveRemoteRoom } from "./BotRemoteRoom.ts";
 import {
   REMOTE_FILE_TTL_MS,
   validManifest,
@@ -30,10 +40,16 @@ import {
   type RemoteFiles,
 } from "./BotRemoteFile.ts";
 
-type Action = Extract<
-  BotRemoteAction,
-  { type: "refresh" | "send" | "send-file" | "stop" | "accept" | "retry" }
->;
+type Send = Extract<BotRemoteAction, { commandId: string }>;
+type Action = Send | Extract<BotRemoteAction, { type: "refresh" | "stop" | "accept" | "retry" }>;
+const originJson = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({ originRoomId: BotRoomId }),
+    Schema.Struct({ originThreadId: ThreadId, revision: NonNegativeInt, projectId: ProjectId }),
+  ]),
+);
+const decodeOrigin = Schema.decodeEffect(originJson);
+const encodeOrigin = Schema.encodeEffect(originJson);
 type Row = {
   command_id: string;
   request_id: string;
@@ -45,7 +61,8 @@ type Row = {
   publication_id: string;
   target_bot_id: BotId;
   target_label: string;
-  operation: "consult" | "delegate";
+  operation: BotRemotePayload["operation"];
+  origin_json: string | null;
   text: string;
   acceptance: string | null;
   queue_if_offline: number;
@@ -69,6 +86,7 @@ type DirectoryRow = {
 };
 const error = (reason: BotError["reason"], detail: string) => new BotError({ reason, detail });
 const unavailable = error("unavailable", "Remote Bot storage is unavailable.");
+const isBotError = Schema.is(BotError);
 const conflict = error("conflict", "Remote Bot request does not match the original.");
 const missing = error("not-found", "Remote Bot request not found.");
 const peerUnavailable = error("unavailable", "The pinned remote device is unavailable.");
@@ -95,7 +113,10 @@ const decodeOutgoing = Schema.decodeUnknownEffect(BotRemoteOutgoing);
 const encodePacket = Schema.encodeEffect(Schema.fromJsonString(BotRemotePacket));
 const outgoing = Effect.fn("BotRemoteOutbox.outgoing")(function* (row: Row) {
   const payload = yield* payloadOf(row);
+  const origin = row.origin_json === null ? null : yield* decodeOrigin(row.origin_json);
   return yield* decodeOutgoing({
+    ...(origin && "originThreadId" in origin ? { originThreadId: origin.originThreadId } : {}),
+    ...(origin && "originRoomId" in origin ? { originRoomId: origin.originRoomId } : {}),
     peerId: row.peer_id,
     authority: row.authority,
     requestId: row.request_id,
@@ -216,25 +237,45 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
     );
     if (changed) yield* deps.notify;
   });
-  const send = Effect.fn("BotRemoteOutbox.send")(function* (
-    action: Extract<Action, { type: "send" | "send-file" }>,
-  ) {
-    if ((action.type === "send-file") !== Boolean(action.attachment))
+  const send = Effect.fn("BotRemoteOutbox.send")(function* (action: Send) {
+    const attachment = "attachment" in action ? action.attachment : undefined;
+    const origin =
+      action.type === "room-consult"
+        ? { originRoomId: action.roomId }
+        : action.type === "offer-handoff"
+          ? {
+              originThreadId: action.threadId,
+              revision: action.expectedRevision,
+              projectId: action.expectedProjectId,
+            }
+          : null;
+    const originData = origin ? yield* database(encodeOrigin(origin)) : null;
+    const matches = (row: Row) =>
+      row.origin_json === originData &&
+      row.peer_id === action.peerId &&
+      row.authority === action.authority &&
+      row.source_bot_id === action.sourceBotId &&
+      row.publication_id === action.publicationId &&
+      row.operation === action.operation &&
+      row.text === action.text &&
+      row.acceptance === action.acceptance &&
+      Boolean(row.queue_if_offline) === action.queueIfOffline;
+    if ((action.type === "send-file") !== Boolean(attachment))
       return yield* error("invalid", "File action and attachment must match.");
-    if (action.operation === "delegate" && !action.acceptance?.trim())
-      return yield* error("invalid", "Delegation requires acceptance criteria.");
+    if (action.operation !== "consult" && !action.acceptance?.trim())
+      return yield* error("invalid", "Acceptance criteria are required.");
     const sameFile = Effect.fn("BotRemoteOutbox.sameFile")(function* (row: Row) {
-      if (!action.attachment) return row.upload_id === null && row.file_json === null;
+      if (!attachment) return row.upload_id === null && row.file_json === null;
       if (!row.file_json) return false;
       const file = yield* decodeFile(row.file_json).pipe(Effect.mapError(() => unavailable));
       const metadataMatches =
-        file.name === action.attachment.name &&
-        file.mimeType === botRemoteFileMimeType(action.attachment.name) &&
-        file.sizeBytes === action.attachment.sizeBytes;
+        file.name === attachment.name &&
+        file.mimeType === botRemoteFileMimeType(attachment.name) &&
+        file.sizeBytes === attachment.sizeBytes;
       if (!metadataMatches) return false;
-      if (row.upload_id === action.attachment.id) return true;
+      if (row.upload_id === attachment.id) return true;
       if (!deps.files) return yield* error("unavailable", "Remote file staging is unavailable.");
-      const refreshed = yield* deps.files.stage(action.attachment);
+      const refreshed = yield* deps.files.stage(attachment);
       return (
         validRemoteContent(refreshed.file, refreshed.base64) &&
         refreshed.file.name === file.name &&
@@ -247,35 +288,22 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
       sql<Row>`SELECT * FROM bot_remote_outbox WHERE command_id = ${action.commandId}`,
     );
     if (existing[0]) {
-      const row = existing[0];
-      if (
-        row.peer_id !== action.peerId ||
-        row.authority !== action.authority ||
-        row.source_bot_id !== action.sourceBotId ||
-        row.publication_id !== action.publicationId ||
-        row.operation !== action.operation ||
-        row.text !== action.text ||
-        row.acceptance !== action.acceptance ||
-        Boolean(row.queue_if_offline) !== action.queueIfOffline ||
-        !(yield* sameFile(row))
-      )
-        return yield* conflict;
+      if (!matches(existing[0]) || !(yield* sameFile(existing[0]))) return yield* conflict;
       return;
     }
     const peer = findPeer(action.peerId, action.authority);
     if (!peer || (!peer.connected && !action.queueIfOffline)) return yield* peerUnavailable;
-    if (action.attachment && !deps.files)
+    if (attachment && !deps.files)
       return yield* error("unavailable", "Remote file staging is unavailable.");
-    const staged =
-      action.attachment && deps.files ? yield* deps.files.stage(action.attachment) : undefined;
+    const staged = attachment && deps.files ? yield* deps.files.stage(attachment) : undefined;
     if (
       staged &&
-      (!action.attachment ||
+      (!attachment ||
         !validManifest(staged.file) ||
         !validRemoteContent(staged.file, staged.base64) ||
-        staged.file.name !== action.attachment.name ||
-        staged.file.mimeType !== botRemoteFileMimeType(action.attachment.name) ||
-        staged.file.sizeBytes !== action.attachment.sizeBytes)
+        staged.file.name !== attachment.name ||
+        staged.file.mimeType !== botRemoteFileMimeType(attachment.name) ||
+        staged.file.sizeBytes !== attachment.sizeBytes)
     )
       return yield* error("invalid", "Invalid remote file.");
     const fileJson = staged
@@ -289,22 +317,7 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
           sql<Row>`SELECT * FROM bot_remote_outbox WHERE command_id = ${action.commandId}`,
         );
         if (raced) {
-          if (
-            raced.peer_id !== action.peerId ||
-            raced.authority !== action.authority ||
-            raced.source_bot_id !== action.sourceBotId ||
-            raced.publication_id !== action.publicationId ||
-            raced.operation !== action.operation ||
-            raced.text !== action.text ||
-            raced.acceptance !== action.acceptance ||
-            Boolean(raced.queue_if_offline) !== action.queueIfOffline ||
-            (staged
-              ? !raced.file_json ||
-                (yield* encodeFile(staged.file).pipe(Effect.mapError(() => conflict))) !==
-                  raced.file_json
-              : raced.file_json !== null)
-          )
-            return yield* conflict;
+          if (!matches(raced) || raced.file_json !== fileJson) return yield* conflict;
           return false;
         }
         const currentPeer = findPeer(action.peerId, action.authority);
@@ -334,11 +347,30 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
           return yield* error("invalid", "Remote Bot request is too large.");
         const nowMillis = yield* Clock.currentTimeMillis;
         const now = DateTime.formatIso(yield* DateTime.now);
-        yield* database(sql`INSERT INTO bot_remote_outbox (command_id, request_id, digest, peer_id, authority, source_bot_id,
-        source_label, publication_id, target_bot_id, target_label, operation, text, acceptance, queue_if_offline, created_at, state, file_json, file_base64, upload_id, file_deadline)
+        const insert = sql`INSERT INTO bot_remote_outbox (command_id, request_id, digest, peer_id, authority, source_bot_id,
+        source_label, publication_id, target_bot_id, target_label, operation, text, acceptance, queue_if_offline, created_at, state, file_json, file_base64, upload_id, file_deadline, origin_json)
         VALUES (${action.commandId}, ${requestId}, ${digest}, ${action.peerId}, ${action.authority}, ${bot.id}, ${bot.displayName},
           ${action.publicationId}, ${listing.bot_id}, ${listing.label}, ${action.operation}, ${action.text}, ${action.acceptance},
-          ${action.queueIfOffline ? 1 : 0}, ${now}, 'queued', ${fileJson}, ${staged?.base64 ?? null}, ${action.attachment?.id ?? null}, ${staged ? nowMillis + REMOTE_FILE_TTL_MS : null})`);
+          ${action.queueIfOffline ? 1 : 0}, ${now}, 'queued', ${fileJson}, ${staged?.base64 ?? null}, ${attachment?.id ?? null}, ${staged ? nowMillis + REMOTE_FILE_TTL_MS : null}, ${originData})`;
+        if (origin) {
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* insert;
+                if ("originRoomId" in origin)
+                  yield* reserveRemoteRoom(sql, requestId, origin.originRoomId);
+                else
+                  yield* reserveRemoteHandoff(
+                    sql,
+                    requestId,
+                    origin.originThreadId,
+                    origin.revision,
+                    origin.projectId,
+                  );
+              }),
+            )
+            .pipe(Effect.mapError((cause) => (isBotError(cause) ? cause : unavailable)));
+        } else yield* database(insert);
         return true;
       }),
     );
@@ -397,12 +429,12 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
     const active =
       yield* database(sql<Row>`SELECT command_id, request_id, digest, peer_id, authority, source_bot_id, source_label,
       publication_id, target_bot_id, target_label, operation, text, acceptance, queue_if_offline, attempted, missing,
-      created_at, state, thread_id, reply, file_json, upload_id, file_deadline FROM bot_remote_outbox
+      created_at, state, thread_id, reply, file_json, upload_id, file_deadline, origin_json FROM bot_remote_outbox
       WHERE state IN ('queued', 'uncertain', 'pending', 'transferring', 'running', 'revoked-running', 'stopping') ORDER BY created_at DESC, request_id DESC`);
     const closed =
       yield* database(sql<Row>`SELECT command_id, request_id, digest, peer_id, authority, source_bot_id, source_label,
       publication_id, target_bot_id, target_label, operation, text, acceptance, queue_if_offline, attempted, missing,
-      created_at, state, thread_id, reply, file_json, upload_id, file_deadline FROM bot_remote_outbox
+      created_at, state, thread_id, reply, file_json, upload_id, file_deadline, origin_json FROM bot_remote_outbox
       WHERE state NOT IN ('queued', 'uncertain', 'pending', 'transferring', 'running', 'revoked-running', 'stopping') ORDER BY created_at DESC, request_id DESC LIMIT 500`);
     return {
       directory: directory
@@ -487,7 +519,8 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
         response.type !== "receipt" ||
         response.requestId !== row.request_id ||
         response.digest !== row.digest ||
-        response.state === "missing"
+        response.state === "missing" ||
+        response.state === "consented"
       )
         return;
       if (response.state !== "transferring") {
@@ -509,6 +542,15 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
       offset = response.nextOffset;
     }
   });
+  const checkHandoff = Effect.fn("BotRemoteOutbox.checkHandoff")(function* (row: Row) {
+    if (row.operation !== "handoff" || (yield* database(canSendRemoteHandoff(sql, row.request_id))))
+      return true;
+    const changed = yield* database(sql`UPDATE bot_remote_outbox
+      SET state = CASE WHEN attempted = 0 THEN 'stopped' ELSE 'stopping' END
+      WHERE request_id = ${row.request_id} AND state IN ('queued', 'uncertain', 'pending') RETURNING request_id`);
+    if (changed.length > 0) yield* deps.notify;
+    return false;
+  });
   const process = Effect.fn("BotRemoteOutbox.process")(function* (row: Row, peer: BotRemotePeer) {
     yield* expireFiles();
     yield* revokeReplaced();
@@ -527,6 +569,7 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
             }
             return false;
           }
+          if (!(yield* checkHandoff(row))) return false;
           const updated = yield* database(sql<{
             request_id: string;
           }>`UPDATE bot_remote_outbox SET state = 'uncertain', attempted = 1
@@ -561,7 +604,7 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
           request_id: string;
         }>`SELECT request_id FROM bot_remote_outbox WHERE request_id = ${row.request_id} AND state = 'uncertain' AND (file_json IS NULL OR (file_base64 IS NOT NULL AND file_deadline IS NOT NULL))`,
       );
-      if (!current) return;
+      if (!current || !(yield* checkHandoff(row))) return;
     }
     const result = yield* deps.carrier.call(peer, packet).pipe(Effect.result);
     if (result._tag === "Failure") return;
@@ -583,9 +626,19 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
       }
       return;
     }
+    if (row.operation === "handoff") {
+      if (
+        response.state === "completed" ||
+        response.state === "running" ||
+        response.state === "revoked-running" ||
+        response.state === "transferring"
+      )
+        return;
+    } else if (response.state === "consented") return;
     const state =
       row.state === "stopping" &&
       (response.state === "pending" ||
+        response.state === "consented" ||
         response.state === "running" ||
         response.state === "transferring" ||
         response.state === "revoked-running")
@@ -593,11 +646,33 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
         : response.state;
     const reply = response.state === "completed" ? response.reply : null;
     const threadId = response.state === "revoked-running" ? null : response.threadId;
-    const updated = yield* database(sql<{
+    const update = sql<{
       request_id: string;
     }>`UPDATE bot_remote_outbox SET state = ${state}, missing = 0, reply = ${reply}, thread_id = ${threadId}
       WHERE request_id = ${row.request_id} AND state = ${row.state === "queued" ? "uncertain" : row.state}
-        AND (state IS NOT ${state} OR missing != 0 OR reply IS NOT ${reply} OR thread_id IS NOT ${threadId}) RETURNING request_id`);
+        AND (state IS NOT ${state} OR missing != 0 OR reply IS NOT ${reply} OR thread_id IS NOT ${threadId}) RETURNING request_id`;
+    const updated =
+      row.origin_json && (state === "consented" || state === "completed")
+        ? yield* deps.profiles.withAdmission(
+            database(
+              sql.withTransaction(
+                Effect.gen(function* () {
+                  if (!connected(row.peer_id, row.authority)) return [];
+                  const changed = yield* update;
+                  if (changed.length === 0) return changed;
+                  if (state === "consented") {
+                    const transferred = yield* finishRemoteHandoff(sql, row.request_id);
+                    yield* sql`UPDATE bot_remote_outbox SET state = ${transferred ? "transferred" : "failed"}
+              WHERE request_id = ${row.request_id} AND state = 'consented'`;
+                  } else if (row.state !== "stopping") {
+                    yield* finishRemoteRoom(sql, row.request_id);
+                  }
+                  return changed;
+                }),
+              ),
+            ),
+          )
+        : yield* database(update);
     if (updated.length > 0) yield* deps.notify;
     if (
       packet.type === "status" &&
@@ -615,14 +690,14 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
       let rows =
         yield* database(sql<TickRow>`SELECT rowid AS row_id, command_id, request_id, digest, peer_id, authority, source_bot_id, source_label,
         publication_id, target_bot_id, target_label, operation, text, acceptance, queue_if_offline, attempted, missing,
-        created_at, state, thread_id, reply, file_json, upload_id, file_deadline FROM bot_remote_outbox
+        created_at, state, thread_id, reply, file_json, upload_id, file_deadline, origin_json FROM bot_remote_outbox
         WHERE state IN ('queued', 'uncertain', 'pending', 'transferring', 'running', 'revoked-running', 'stopping') AND rowid > ${cursor} ORDER BY rowid LIMIT 8`);
       if (rows.length === 0 && cursor !== 0) {
         cursor = 0;
         rows =
           yield* database(sql<TickRow>`SELECT rowid AS row_id, command_id, request_id, digest, peer_id, authority, source_bot_id, source_label,
           publication_id, target_bot_id, target_label, operation, text, acceptance, queue_if_offline, attempted, missing,
-          created_at, state, thread_id, reply, file_json, upload_id, file_deadline FROM bot_remote_outbox
+          created_at, state, thread_id, reply, file_json, upload_id, file_deadline, origin_json FROM bot_remote_outbox
           WHERE state IN ('queued', 'uncertain', 'pending', 'transferring', 'running', 'revoked-running', 'stopping') ORDER BY rowid LIMIT 8`);
       }
       yield* Effect.forEach(

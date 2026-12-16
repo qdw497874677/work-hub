@@ -755,7 +755,16 @@ function Room(props: WorkspaceProps & { readonly roomId: BotRoomId }) {
       ) : null}
       {detail.value.posts.map((item) => (
         <View key={item.id} layout={{ gap: 4, paddingTop: 6, paddingBottom: 6 }}>
-          <Line muted text={item.author.kind === "bot" ? item.author.name : m(msg("You"))} />
+          <Line
+            muted
+            text={
+              item.author.kind === "owner"
+                ? m(msg("You"))
+                : item.author.kind === "remote"
+                  ? `${item.author.name} · ${item.author.peerId}`
+                  : item.author.name
+            }
+          />
           <Line text={item.text} />
           {item.attachments.map((attachment) => (
             <RoomAttachment

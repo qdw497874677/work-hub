@@ -35,6 +35,15 @@ export const BotCoordination = Schema.Struct({
   botId: Schema.NullOr(BotId),
   revision: NonNegativeInt,
   eligibleBotIds: Schema.optionalKey(Schema.Array(BotId)),
+  remote: Schema.optionalKey(
+    Schema.Struct({
+      peerId: TrimmedNonEmptyString,
+      botId: BotId,
+      label: TrimmedNonEmptyString,
+      publicationId: TrimmedNonEmptyString,
+      requestId: TrimmedNonEmptyString,
+    }),
+  ),
 });
 export type BotCoordination = typeof BotCoordination.Type;
 export const BotCoordinateInput = Schema.Struct({
@@ -250,6 +259,14 @@ export const BotRoomPost = Schema.Struct({
   rootId: BotPostId,
   author: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("owner") }),
+    Schema.Struct({
+      kind: Schema.Literal("remote"),
+      name: TrimmedNonEmptyString,
+      botId: BotId,
+      peerId: TrimmedNonEmptyString,
+      publicationId: TrimmedNonEmptyString,
+      requestId: TrimmedNonEmptyString,
+    }),
     Schema.Struct({
       kind: Schema.Literal("bot"),
       botId: BotId,

@@ -79,6 +79,21 @@ const encodePost = Schema.encodeEffect(postJson);
 const missing = (thing: string) =>
   new BotError({ reason: "not-found", detail: `${thing} not found.` });
 const invalid = (detail: string) => new BotError({ reason: "invalid", detail });
+export const bindRoomMember = Effect.fn("BotRooms.bindRoomMember")(function* (
+  sql: SqlClient.SqlClient,
+  roomId: BotRoomId,
+  botId: BotId,
+) {
+  const rows = yield* sql<{
+    generation: string;
+    thread_id: string;
+  }>`SELECT generation, thread_id FROM bot_room_members WHERE room_id = ${roomId} AND bot_id = ${botId} AND active = 1`;
+  if (rows[0]) return rows[0];
+  const generation = NodeCrypto.randomUUID();
+  const thread_id = `bot-room:${key(roomId, botId, generation)}`;
+  yield* sql`INSERT INTO bot_room_members (room_id, bot_id, generation, thread_id, active) VALUES (${roomId}, ${botId}, ${generation}, ${thread_id}, 1)`;
+  return { generation, thread_id };
+});
 type Delivery = {
   id: string;
   root_id: string;
@@ -118,17 +133,6 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
   const members = Effect.fn("BotRooms.members")(function* (group: BotGroup) {
     return yield* Effect.forEach(group.botIds, (id) => deps.getBot(id));
   });
-  const bind = Effect.fn("BotRooms.bind")(function* (room: BotRoom, botId: BotId) {
-    const rows = yield* sql<{
-      generation: string;
-      thread_id: string;
-    }>`SELECT generation, thread_id FROM bot_room_members WHERE room_id = ${room.id} AND bot_id = ${botId} AND active = 1`;
-    if (rows[0]) return rows[0];
-    const generation = NodeCrypto.randomUUID();
-    const thread_id = `bot-room:${key(room.id, botId, generation)}`;
-    yield* sql`INSERT INTO bot_room_members (room_id, bot_id, generation, thread_id, active) VALUES (${room.id}, ${botId}, ${generation}, ${thread_id}, 1)`;
-    return { generation, thread_id };
-  });
   const enqueue = Effect.fn("BotRooms.enqueue")(function* (
     room: BotRoom,
     rootId: string,
@@ -138,7 +142,7 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
     senderBotId: string | null,
   ) {
     for (const id of recipients) {
-      const binding = yield* bind(room, BotId.make(id));
+      const binding = yield* bindRoomMember(sql, room.id, BotId.make(id));
       const delivery = key(rootId, postId, id, binding.generation);
       const message = `bot-room-message:${delivery}`;
       const command = `bot-room-send:${delivery}`;
@@ -415,7 +419,7 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
             .filter((p) => p.id !== original.id)
             .map(
               (p) =>
-                `${p.id.startsWith("bot-room-answer:") ? "System (owner answer)" : p.author.kind === "owner" ? "Owner" : `${p.author.name} (${p.author.threadId})`}: ${p.text}`,
+                `${p.id.startsWith("bot-room-answer:") ? "System (owner answer)" : p.author.kind === "owner" ? "Owner" : p.author.kind === "bot" ? `${p.author.name} (${p.author.threadId})` : `${p.author.name} (${p.author.peerId})`}: ${p.text}`,
             )
             .join("\n")
             .slice(-20000);
@@ -441,7 +445,7 @@ export const makeBotRooms = Effect.fn("BotRooms.make")(function* (deps: Dependen
                 threadId,
                 commandId,
                 messageId,
-                text: `Room history (published posts only):\n${context}\n\nAddressed post from ${original.id.startsWith("bot-room-answer:") ? "System (owner answer)" : original.author.kind === "owner" ? "Owner" : `${original.author.name} (${original.author.threadId})`}:\n${original.text}\n\nRespond to the addressed post above. Reply exactly NO_REPLY to remain silent.`,
+                text: `Room history (published posts only):\n${context}\n\nAddressed post from ${original.id.startsWith("bot-room-answer:") ? "System (owner answer)" : original.author.kind === "owner" ? "Owner" : original.author.kind === "bot" ? `${original.author.name} (${original.author.threadId})` : `${original.author.name} (${original.author.peerId})`}:\n${original.text}\n\nRespond to the addressed post above. Reply exactly NO_REPLY to remain silent.`,
                 attachments,
                 createdBy: original.id.startsWith("bot-room-answer:")
                   ? "system"

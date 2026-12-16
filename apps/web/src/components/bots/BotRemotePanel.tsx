@@ -63,6 +63,17 @@ function remoteLabel(label: string, botId: string, publicationId: string) {
   return `${shortId(botId)} / ${shortId(publicationId)} · ${label}`;
 }
 
+function RemoteOperation({ operation }: { operation: BotRemoteIncoming["operation"] }) {
+  switch (operation) {
+    case "consult":
+      return <T>Ask a question</T>;
+    case "delegate":
+      return <T>Delegate work</T>;
+    case "handoff":
+      return <T>Coordination handoff</T>;
+  }
+}
+
 async function confirm(prompt: string) {
   return (await requestConfirmDialog(prompt)) ?? window.confirm(prompt);
 }
@@ -561,7 +572,23 @@ function BotRemotePanelContent({
                     {entry.sourceBotId} → {entry.targetBotId} / {entry.publicationId}
                   </p>
                   <p className="break-all text-xs text-muted-foreground">{entry.peerId}</p>
+                  <p className="text-xs font-medium">
+                    <RemoteOperation operation={entry.operation} />
+                  </p>
                   <p className="whitespace-pre-wrap break-words text-sm">{entry.text}</p>
+                  {entry.acceptance ? (
+                    <p className="whitespace-pre-wrap break-words text-sm">
+                      <T>Acceptance criteria</T>: {entry.acceptance}
+                    </p>
+                  ) : null}
+                  {entry.operation === "handoff" ? (
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        Consent is not a transfer. Coordination changes only when the source device
+                        confirms it.
+                      </T>
+                    </p>
+                  ) : null}
                   {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
                   {entry.reply ? (
                     <div className="space-y-1">
@@ -684,7 +711,20 @@ function BotRemotePanelContent({
                     {entry.sourceBotId} → {entry.targetBotId} / {entry.publicationId}
                   </p>
                   <p className="break-all text-xs text-muted-foreground">{entry.peerId}</p>
+                  <p className="text-xs font-medium">
+                    <RemoteOperation operation={entry.operation} />
+                  </p>
                   <p className="whitespace-pre-wrap break-words text-sm">{entry.text}</p>
+                  {entry.acceptance ? (
+                    <p className="whitespace-pre-wrap break-words text-sm">
+                      <T>Acceptance criteria</T>: {entry.acceptance}
+                    </p>
+                  ) : null}
+                  {entry.operation === "handoff" ? (
+                    <p className="text-xs text-muted-foreground">
+                      <T>Consent does not start a worker or transfer conversation history.</T>
+                    </p>
+                  ) : null}
                   {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
                   {entry.reply ? (
                     <div>
@@ -929,6 +969,10 @@ function RemoteState({ state }: { state: BotRemoteSnapshot["outgoing"][number]["
       return <T>Running</T>;
     case "completed":
       return <T>Result ready for review</T>;
+    case "consented":
+      return <T>Consent given · transfer not confirmed</T>;
+    case "transferred":
+      return <T>Coordination transferred</T>;
     case "accepted":
       return <T>Accepted</T>;
     case "stopped":
@@ -1018,8 +1062,8 @@ function BotRemoteApproval({
     };
   }, [detail, entry.targetBotId]);
   const grant = profile?.grants.find((g) => g.projectId === entry.projectId);
-  async function decide(decision: "deny" | "once" | "file-once" | "always") {
-    if (decision === "always" && entry.file) return;
+  async function decide(decision: "deny" | "once" | "file-once" | "handoff-once" | "always") {
+    if (decision === "always" && (entry.file || entry.operation === "handoff")) return;
     setBusy(true);
     setError(null);
     try {
@@ -1079,7 +1123,9 @@ function BotRemoteApproval({
           <dt className="text-muted-foreground">
             <T>Request type</T>
           </dt>
-          <dd>{entry.operation === "consult" ? <T>Ask a question</T> : <T>Delegate work</T>}</dd>
+          <dd>
+            <RemoteOperation operation={entry.operation} />
+          </dd>
           <dt className="text-muted-foreground">
             <T>Model</T>
           </dt>
@@ -1126,7 +1172,12 @@ function BotRemoteApproval({
         ) : null}
         {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
         <p className="text-xs text-muted-foreground">
-          {entry.file ? (
+          {entry.operation === "handoff" ? (
+            <T>
+              Accepting once gives consent only. No worker starts and no conversation history is
+              sent. The source device decides whether the transfer can still be completed.
+            </T>
+          ) : entry.file ? (
             <T>
               Allow once approves this file transfer and request only. Each file transfer requires
               approval.
@@ -1155,11 +1206,15 @@ function BotRemoteApproval({
           <Button
             size="sm"
             disabled={!canRemote || busy || !profile || !grant}
-            onClick={() => void decide(entry.file ? "file-once" : "once")}
+            onClick={() =>
+              void decide(
+                entry.operation === "handoff" ? "handoff-once" : entry.file ? "file-once" : "once",
+              )
+            }
           >
-            <T>Allow once</T>
+            {entry.operation === "handoff" ? <T>Accept handoff once</T> : <T>Allow once</T>}
           </Button>
-          {!entry.file ? (
+          {!entry.file && entry.operation !== "handoff" ? (
             <Button
               size="sm"
               variant="outline"
