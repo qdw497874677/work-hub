@@ -37,9 +37,11 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
-describe("Bots Labs setting", () => {
+describe("Bot settings", () => {
   it("defaults off for existing settings and accepts enable and disable patches", () => {
-    expect(decodeServerSettings({})).toMatchObject({ botsEnabled: false });
+    expect(decodeServerSettings({})).toMatchObject({ botsEnabled: false, botWorkerLimit: 3 });
+    expect(decodeServerSettingsPatch({ botWorkerLimit: 1 })).toEqual({ botWorkerLimit: 1 });
+    expect(() => decodeServerSettingsPatch({ botWorkerLimit: 0 })).toThrow();
     expect(encodeServerSettings(decodeServerSettings({ botsEnabled: true }))).toMatchObject({
       botsEnabled: true,
     });

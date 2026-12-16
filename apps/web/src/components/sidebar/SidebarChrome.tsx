@@ -1,7 +1,6 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  BotIcon,
   ChartNoAxesColumnIcon,
   LibraryIcon,
   SettingsIcon,
@@ -51,8 +50,6 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useBotAttentionCount } from "../bots/useBotAttentionCount";
-import { useBotEnvironmentIds } from "../bots/useBotEnvironmentIds";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -261,10 +258,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
-  const botEnvironmentIds = useBotEnvironmentIds();
-  const botAttentionCount = useBotAttentionCount(botEnvironmentIds);
-  const botsLabel =
-    botAttentionCount > 0 ? gt`Bots (${{ count: botAttentionCount }} need attention)` : gt`Bots`;
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -285,11 +278,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
-  };
-
-  const handleBotsClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/bots", search: { env: undefined } });
   };
 
   const handleAssetsClick = () => {
@@ -327,14 +315,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
-          {botEnvironmentIds.length > 0 ? (
-            <SidebarUtilityItem
-              icon={<BotIcon />}
-              label={botsLabel}
-              badgeCount={botAttentionCount}
-              onClick={handleBotsClick}
-            />
-          ) : null}
           <SidebarUtilityItem
             icon={<LibraryIcon />}
             label={gt`Asset center`}

@@ -48,10 +48,13 @@ export const BotProfile = Schema.Struct({
 });
 export type BotProfile = typeof BotProfile.Type;
 
-export const BotCreateInput = Schema.Struct({
-  commandId: CommandId,
+export const BotDraft = Schema.Struct({
   handle: BotHandle,
   ...BotIdentityFields,
+});
+export const BotCreateInput = Schema.Struct({
+  commandId: CommandId,
+  ...BotDraft.fields,
 });
 export type BotCreateInput = typeof BotCreateInput.Type;
 

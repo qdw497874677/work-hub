@@ -26,6 +26,7 @@ export function BotActiveWorkers({
   const [workers, setWorkers] = useState<readonly BotActiveWorker[] | null>(null);
   const [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false);
+  const [stopRequested, setStopRequested] = useState<ReadonlySet<string>>(new Set());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep active run impact synced to server revisions
   useEffect(() => {
     let active = true,
@@ -124,18 +125,29 @@ export function BotActiveWorkers({
                       threadId: worker.threadId,
                       runId: worker.runId!,
                     })
-                    .then(async () => setWorkers(await commands.activeWorkers({ botId })))
+                    .then(async () => {
+                      setStopRequested((previous) => new Set(previous).add(worker.runId!));
+                      setWorkers(await commands.activeWorkers({ botId }));
+                    })
                     .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                     .finally(() => setBusy(false));
                 }}
               >
-                <T>Stop worker</T>
+                {stopRequested.has(worker.runId) ? <T>Request stop again</T> : <T>Request stop</T>}
               </Button>
             ) : (
               <span className="text-muted-foreground">
                 <T>Starting; open the worker for details.</T>
               </span>
             )}
+            {worker.runId && stopRequested.has(worker.runId) ? (
+              <span role="status" className="text-xs text-muted-foreground">
+                <T>
+                  Stop requested; the worker may still be running. Check the worker for its final
+                  state.
+                </T>
+              </span>
+            ) : null}
           </div>
         ))
       )}

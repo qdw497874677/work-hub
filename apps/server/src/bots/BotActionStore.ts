@@ -28,6 +28,7 @@ type ActionRow = {
   run_id: string;
   request: string;
   completed_at: number | null;
+  created_at: number;
 };
 
 const action = (row: ActionRow) => ({
@@ -35,6 +36,7 @@ const action = (row: ActionRow) => ({
   threadId: row.thread_id,
   runId: row.run_id,
   request: row.request,
+  createdAt: row.created_at,
 });
 
 export const makeBotActionStore = Effect.gen(function* () {
@@ -95,7 +97,7 @@ export const makeBotActionStore = Effect.gen(function* () {
               AND provider_session_id = ${input.providerSessionId} AND request_sha256 = ${entry.requestSha256}
               AND run_id IS NULL AND created_at > ${now - RESERVATION_TTL_MS}`;
           const rows =
-            yield* sql<ActionRow>`SELECT rowid, receipt, thread_id, run_id, request, completed_at FROM bot_action_store
+            yield* sql<ActionRow>`SELECT rowid, receipt, thread_id, run_id, request, completed_at, created_at FROM bot_action_store
             WHERE receipt = ${entry.receipt} AND thread_id = ${input.threadId}
               AND provider_session_id = ${input.providerSessionId} AND request_sha256 = ${entry.requestSha256}
               AND run_id = ${input.runId}`;
@@ -113,7 +115,7 @@ export const makeBotActionStore = Effect.gen(function* () {
     readonly afterRowId?: number;
   }) {
     const rows =
-      yield* sql<ActionRow>`SELECT rowid, receipt, thread_id, run_id, request, completed_at FROM bot_action_store
+      yield* sql<ActionRow>`SELECT rowid, receipt, thread_id, run_id, request, completed_at, created_at FROM bot_action_store
       WHERE run_id IS NOT NULL AND completed_at IS NULL AND (${input.threadId ?? null} IS NULL OR thread_id = ${input.threadId ?? null})
         AND rowid > ${input.afterRowId ?? 0}
       ORDER BY rowid LIMIT ${MAX_PENDING}`;

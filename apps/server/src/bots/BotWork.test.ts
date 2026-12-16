@@ -5,6 +5,7 @@ import {
   BotError,
   BotId,
   CommandId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -14,11 +15,13 @@ import {
   type BotWork,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import migration from "../persistence/Migrations/134_BotWork.ts";
 import answerMigration from "../persistence/Migrations/138_BotWorkOwnerAnswers.ts";
+import reservationMigration from "../persistence/Migrations/148_BotWorkerReservations.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -47,6 +50,7 @@ it.effect(
       };
       let grant: BotGrantMode | null = null;
       let launched = 0;
+      let selectedModel: BotProfile["modelSelection"] | undefined;
       let supported = true;
       let messageId = "";
       let completed = false;
@@ -70,6 +74,7 @@ it.effect(
           launch: (input) =>
             Effect.sync(() => {
               launched++;
+              selectedModel = input.modelSelection;
               expect(input.workspaceStrategy.type).toBe("worktree");
               messageId = input.initialMessage?.messageId ?? "";
               return {} as ThreadLaunch.ThreadLaunchResult;
@@ -133,6 +138,7 @@ it.effect(
       const exercise = Effect.gen(function* () {
         yield* migration;
         yield* answerMigration;
+        yield* reservationMigration;
         const admission = yield* Semaphore.make(1);
         let admissionCalls = 0;
         const withAdmission: typeof admission.withPermit = (effect) => {
@@ -192,7 +198,13 @@ it.effect(
         expect(admissionCalls).toBe(4);
         expect((yield* withAdmission(service.get(work.id))).work).toEqual(work);
         expect(admissionCalls).toBe(5);
-        const input = { workId: work.id, commandId: CommandId.make("dispatch"), text: "Implement" };
+        const modelSelection = { instanceId: ProviderInstanceId.make("chosen"), model: "chosen" };
+        const input = {
+          workId: work.id,
+          commandId: CommandId.make("dispatch"),
+          text: "Implement",
+          modelSelection,
+        };
         expect((yield* service.dispatch(input).pipe(Effect.result))._tag).toBe("Failure");
         grant = "worktree";
         expect(
@@ -202,12 +214,24 @@ it.effect(
         expect((yield* service.dispatch(input).pipe(Effect.result))._tag).toBe("Failure");
         expect(launched).toBe(0);
         supported = true;
+        expect(
+          yield* service
+            .dispatch({ ...input, expectedRuntimeMode: "approval-required" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "conflict" });
+        expect(launched).toBe(0);
         const beforeDispatch = admissionCalls;
-        const dispatched = yield* withAdmission(service.dispatchLocked(input));
-        expect(admissionCalls).toBe(beforeDispatch + 1);
-        grant = null;
-        expect(yield* service.dispatch(input)).toEqual(dispatched);
+        expect((yield* withAdmission(service.dispatchLocked(input)).pipe(Effect.result))._tag).toBe(
+          "Failure",
+        );
+        const dispatched = yield* service.dispatch(input);
+        expect(selectedModel).toEqual(modelSelection);
         expect(admissionCalls).toBe(beforeDispatch + 2);
+        grant = null;
+        expect((yield* service.dispatch(input).pipe(Effect.result))._tag).toBe("Failure");
+        grant = "worktree";
+        expect(yield* service.dispatch(input)).toEqual(dispatched);
+        expect(admissionCalls).toBe(beforeDispatch + 4);
         expect(launched).toBe(1);
         completed = true;
         yield* service.reconcile();
@@ -292,10 +316,11 @@ it.effect(
         stopped = false;
         grant = "worktree";
         yield* service.dispatch({
-          ...input,
+          text: input.text,
           workId: second.id,
           commandId: CommandId.make("dispatch-stopped"),
         });
+        expect(selectedModel).toEqual(bot.modelSelection);
         stopped = true;
         yield* service.reconcile();
         const stoppedDetail = yield* service.get(second.id);
@@ -308,4 +333,246 @@ it.effect(
       });
       yield* exercise.pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "counts live workers across projects and reserves idle instructions without counting retries twice",
+  () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("limited");
+      const bot: BotProfile = {
+        id: botId,
+        handle: "limited",
+        displayName: "Limited",
+        avatar: "",
+        purpose: "",
+        paused: false,
+        modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
+        runtimeMode: "full-access",
+        homeThreadId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+      const runs = new Map<string, Array<{ id: RunId; userMessageId: string; status: string }>>();
+      let failReads = false;
+      let failSend = false;
+      let limit = 3;
+      let sends = 0;
+      let launchOutcome: "success" | "disabled" | "uncertain" = "success";
+      let launchAttempts = 0;
+      const layer = Layer.mergeAll(
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          launch: (input) =>
+            Effect.gen(function* () {
+              launchAttempts++;
+              if (launchOutcome === "disabled")
+                return yield* new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+                  projectId: input.projectId,
+                  instanceId: input.modelSelection.instanceId,
+                });
+              if (launchOutcome === "uncertain")
+                return yield* new ThreadLaunch.ThreadLaunchError({
+                  operation: "create-thread",
+                  projectId: input.projectId,
+                  commandId: input.commandId,
+                  cause: "unknown outcome",
+                });
+              if (input.threadId === undefined || input.initialMessage?.messageId === undefined)
+                throw new Error("Worker launch requires a thread and initial message");
+              runs.set(input.threadId, [
+                {
+                  id: RunId.make(`run:${input.threadId}`),
+                  userMessageId: input.initialMessage.messageId,
+                  status: "running",
+                },
+              ]);
+              return {} as ThreadLaunch.ThreadLaunchResult;
+            }),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(null),
+          getThreadRecords: (id) =>
+            failReads
+              ? Effect.die("read failure")
+              : Effect.succeed({ runs: runs.get(id) ?? [] } as never),
+          hasReceipt: () => Effect.succeed(false),
+          sendToThread: (input) =>
+            Effect.sync(() => {
+              sends++;
+              if (failSend) throw new Error("uncertain send");
+              const run = {
+                id: RunId.make(`run:${input.commandId}`),
+                userMessageId: input.messageId,
+                status: "queued",
+              };
+              runs.set(input.threadId, [...(runs.get(input.threadId) ?? []), run]);
+              return { run } as never;
+            }),
+          interruptThread: (input) =>
+            Effect.sync(() => {
+              const run = runs.get(input.threadId)?.find((item) => item.id === input.runId);
+              if (run === undefined) throw new Error("Worker run not found");
+              return {
+                type: "interrupt_requested" as const,
+                run: {
+                  id: run.id,
+                  threadId: input.threadId,
+                  ordinal: 1,
+                  providerInstanceId: bot.modelSelection.instanceId,
+                  modelSelection: bot.modelSelection,
+                  providerThreadId: null,
+                  userMessageId: MessageId.make(run.userMessageId),
+                  rootNodeId: null,
+                  activeAttemptId: null,
+                  status: "running" as const,
+                  requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                  startedAt: null,
+                  completedAt: null,
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
+                dispatch: { sequence: 1, storedEvents: [] },
+              };
+            }),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(WorkspacePaths.WorkspacePaths)({}),
+        NodeCrypto.layerDigest,
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+      );
+      yield* Effect.gen(function* () {
+        yield* migration;
+        yield* answerMigration;
+        yield* reservationMigration;
+        const admission = yield* Semaphore.make(1);
+        const service = yield* makeBotWork({
+          requireEnabled: Effect.void,
+          requireActive: () => Effect.succeed(bot),
+          getGrant: () => Effect.succeed("direct" as const),
+          withAdmission: admission.withPermit,
+          workerLimit: () => Effect.succeed(limit),
+          deliverResult: () => Effect.succeed({ ok: true as const }),
+        });
+        const work = yield* Effect.forEach(["a", "b", "c", "d"], (id) =>
+          service.create({
+            commandId: CommandId.make(`create:${id}`),
+            botId,
+            projectId: ProjectId.make(`project:${id}`),
+            title: "Task",
+            acceptance: "Done",
+            source: null,
+          }),
+        );
+        const input = (index: number) => ({
+          workId: work[index]!.id,
+          commandId: CommandId.make(`dispatch:${index}`),
+          text: "Run",
+          mode: "direct" as const,
+        });
+        launchOutcome = "disabled";
+        const rejected = { ...input(0), commandId: CommandId.make("disabled") };
+        expect((yield* service.dispatch(rejected).pipe(Effect.result))._tag).toBe("Failure");
+        const sql = yield* SqlClient.SqlClient;
+        expect(
+          yield* sql`SELECT state FROM bot_work_workers WHERE command_id = ${rejected.commandId}`,
+        ).toEqual([{ state: "failed" }]);
+        launchOutcome = "success";
+        const attemptsAfterRejection = launchAttempts;
+        expect((yield* service.dispatch(rejected).pipe(Effect.result))._tag).toBe("Failure");
+        const rejectedWorker = (yield* service.get(work[0]!.id)).workers[0]!;
+        expect(
+          (yield* service
+            .instruct({
+              workId: work[0]!.id,
+              threadId: rejectedWorker.threadId,
+              commandId: CommandId.make("rejected-instruction"),
+              text: "Resume",
+            })
+            .pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        yield* service.reconcile();
+        expect(launchAttempts).toBe(attemptsAfterRejection);
+        expect(yield* service.activeWorkers(botId)).toEqual([]);
+
+        launchOutcome = "uncertain";
+        const uncertain = { ...input(0), commandId: CommandId.make("uncertain") };
+        expect((yield* service.dispatch(uncertain).pipe(Effect.result))._tag).toBe("Failure");
+        expect(yield* service.activeWorkers(botId)).toHaveLength(1);
+        launchOutcome = "disabled";
+        expect((yield* service.dispatch(uncertain).pipe(Effect.result))._tag).toBe("Failure");
+        expect(
+          yield* sql`SELECT state FROM bot_work_workers WHERE command_id = ${uncertain.commandId}`,
+        ).toEqual([{ state: "pending" }]);
+        expect(yield* service.activeWorkers(botId)).toHaveLength(1);
+        yield* sql`UPDATE bot_work_workers SET model_selection = NULL, runtime_mode = NULL WHERE command_id = ${uncertain.commandId}`;
+        expect((yield* service.dispatch(uncertain).pipe(Effect.result))._tag).toBe("Failure");
+        expect(
+          yield* sql`SELECT state FROM bot_work_workers WHERE command_id = ${uncertain.commandId}`,
+        ).toEqual([{ state: "pending" }]);
+        launchOutcome = "success";
+        const resumed = yield* service.dispatch(uncertain);
+        runs.get(resumed.threadId)![0]!.status = "completed";
+        const first = yield* service.dispatch(input(0));
+        yield* service.dispatch(input(1));
+        yield* service.dispatch(input(2));
+        yield* service.update({
+          commandId: CommandId.make("done-work"),
+          workId: work[0]!.id,
+          status: "done",
+          waitingReason: null,
+          comment: "",
+        });
+        expect((yield* service.dispatch(input(3)).pipe(Effect.result))._tag).toBe("Failure");
+        expect(yield* service.dispatch(input(0))).toEqual(first);
+        const projection = runs.get(first.threadId)!;
+        runs.set(first.threadId, []);
+        expect((yield* service.dispatch(input(3)).pipe(Effect.result))._tag).toBe("Failure");
+        runs.set(first.threadId, projection);
+        yield* service.stop({
+          workId: work[0]!.id,
+          threadId: first.threadId,
+          runId: first.runId!,
+          commandId: CommandId.make("stop"),
+        });
+        expect((yield* service.dispatch(input(3)).pipe(Effect.result))._tag).toBe("Failure");
+        limit = 4;
+        const fourth = yield* service.dispatch(input(3));
+        limit = 3;
+        runs.get(first.threadId)![0]!.status = "completed";
+        const instruction = {
+          workId: work[0]!.id,
+          threadId: first.threadId,
+          commandId: CommandId.make("instruction"),
+          text: "Continue",
+        };
+        expect((yield* service.instruct(instruction).pipe(Effect.result))._tag).toBe("Failure");
+        const active = yield* service.activeWorkers(botId);
+        runs.get(active.find((w) => w.threadId !== first.threadId)!.threadId)![0]!.status =
+          "completed";
+        failSend = true;
+        expect((yield* service.instruct(instruction).pipe(Effect.exit))._tag).toBe("Failure");
+        expect(
+          (yield* service
+            .dispatch({ ...input(0), commandId: CommandId.make("another") })
+            .pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        failSend = false;
+        yield* service.instruct(instruction);
+        yield* service.instruct(instruction);
+        expect(sends).toBe(3);
+        expect(
+          (yield* service.instruct({ ...instruction, text: "Different" }).pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        runs.get(first.threadId)![1]!.status = "completed";
+        runs.get(first.threadId)![2]!.status = "completed";
+        runs.get(fourth.threadId)![0]!.status = "completed";
+        yield* service.dispatch({ ...input(0), commandId: CommandId.make("terminal-release") });
+        failReads = true;
+        expect(
+          (yield* service
+            .dispatch({ ...input(0), commandId: CommandId.make("read-failure") })
+            .pipe(Effect.exit))._tag,
+        ).toBe("Failure");
+      }).pipe(Effect.provide(layer));
+    }),
 );

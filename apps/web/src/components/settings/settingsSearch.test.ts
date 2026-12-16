@@ -55,10 +55,11 @@ describe("searchSettings", () => {
     expect(movedSettingsPath("/settings/connections", "remote-environments")).toBeNull();
   });
   it("finds bot conversations and sidebar thread groups as separate settings", () => {
+    expect(movedSettingsPath("/settings/labs", "bots-beta")).toBe("/settings/general");
     expect(searchSettings("bots")).toContainEqual(
       expect.objectContaining({
         id: "bots-beta",
-        to: "/settings/labs",
+        to: "/settings/general",
         scope: "environment-defaults",
       }),
     );

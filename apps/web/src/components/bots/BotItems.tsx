@@ -5,6 +5,7 @@ import {
   type BotWorkId,
   type BotWorkStatus,
   type EnvironmentId,
+  type ModelSelection,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -12,9 +13,18 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ChevronRightIcon, ClipboardListIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { pickModelSelection } from "@t3tools/shared/model";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { useEnvironmentProviders } from "../../state/environments";
+import { useManagedPolicy } from "../../state/managedPolicy";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { resolveRuntimeModeOptions, runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { SettingsSection } from "../settings/settingsLayout";
@@ -96,7 +106,12 @@ export function BotItems({
 }) {
   const commands = useBotCommands(environmentId);
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
+  const settings = useEnvironmentSettings(environmentId);
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(providers, settings, null);
+  const policy = useManagedPolicy(environmentId);
   const projects = useProjects().filter((p) => p.environmentId === environmentId);
   const [items, setItems] = useState<readonly BotWork[] | null>(null);
   const [selected, setSelected] = useState<BotWorkId | null>(initialWorkId);
@@ -113,6 +128,9 @@ export function BotItems({
   const [instruction, setInstruction] = useState("");
   const [mode, setMode] = useState<"worktree" | "direct">("worktree");
   const [baseRef, setBaseRef] = useState("");
+  const [workerModel, setWorkerModel] = useState<ModelSelection | null>(null);
+  const [retryModel, setRetryModel] = useState<ModelSelection | null>(null);
+  const [retryPermission, setRetryPermission] = useState(bot.bot.runtimeMode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [initializedWork, setInitializedWork] = useState<BotWorkId | null>(null);
@@ -184,12 +202,35 @@ export function BotItems({
   }, [commands, bot.bot.id, selected, initialWorkId, initializedWork]);
 
   const selectedWork = detail?.work.id === selected ? detail : null;
+  const selectedModel = retryModel ?? workerModel ?? bot.bot.modelSelection;
+  const selectedProvider = entries.find((entry) => entry.instanceId === selectedModel.instanceId);
+  const modelOptions = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    selectedModel.instanceId,
+    selectedModel.model,
+  );
+  const modes = selectedProvider?.snapshot.supportedRuntimeModes;
+  const runtimeSupported = !modes?.length || modes.includes(bot.bot.runtimeMode);
+  const permission = resolveRuntimeModeOptions([bot.bot.runtimeMode], policy, messages)[0];
+  const canLaunchModel = Boolean(
+    selectedProvider?.enabled &&
+    selectedProvider.isAvailable &&
+    runtimeSupported &&
+    !permission?.disabledReason &&
+    (!workerModel || commands.canChooseWorkerModel) &&
+    (!retryModel || retryPermission === bot.bot.runtimeMode),
+  );
+  const resetDispatch = () => {
+    dispatchCommand.current.invalidate();
+    setRetryModel(null);
+  };
   const grant = selectedWork && bot.grants.find((g) => g.projectId === selectedWork.work.projectId);
   const projectLabel = (id: ProjectId) => projects.find((p) => p.id === id)?.title ?? id;
 
   const openCreateDialog = () => {
     updateCommand.current.invalidate();
-    dispatchCommand.current.invalidate();
+    resetDispatch();
     createCommand.current.invalidate();
     if (!projectId) {
       setProjectId(bot.grants[0]?.projectId ?? projects[0]?.id ?? null);
@@ -229,7 +270,7 @@ export function BotItems({
               disabled={busy}
               onClick={() => {
                 updateCommand.current.invalidate();
-                dispatchCommand.current.invalidate();
+                resetDispatch();
                 setSelected(null);
                 setDetail(null);
               }}
@@ -311,6 +352,12 @@ export function BotItems({
                   });
                 }}
               >
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    Review the result against the completion criteria before marking this item done.
+                    A worker reply or stop request does not accept the work.
+                  </T>
+                </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>
@@ -408,7 +455,7 @@ export function BotItems({
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (acting.current) return;
+                  if (acting.current || !canLaunchModel) return;
                   void act(async () => {
                     if (mode === "direct") {
                       const prompt = gt`Start this worker in the original project directory?`;
@@ -417,17 +464,22 @@ export function BotItems({
                       }) ?? Promise.resolve(window.confirm(prompt)));
                       if (!confirmed) return;
                     }
+                    setRetryModel(selectedModel);
+                    setRetryPermission(bot.bot.runtimeMode);
                     const result = await dispatchCommand.current.run(
                       {
                         workId: selectedWork.work.id,
                         text: instruction.trim(),
                         mode,
+                        ...(workerModel ? { modelSelection: selectedModel } : {}),
+                        expectedRuntimeMode: retryModel ? retryPermission : bot.bot.runtimeMode,
                         ...(baseRef.trim() && mode === "worktree"
                           ? { baseRef: baseRef.trim() }
                           : {}),
                       },
                       commands.dispatchWork,
                     );
+                    setRetryModel(null);
                     setInstruction("");
                     await refresh();
                     openThread(result.threadId);
@@ -452,10 +504,80 @@ export function BotItems({
                   placeholder={gt`Give the worker clear instructions for this item...`}
                   value={instruction}
                   onChange={(e) => {
-                    dispatchCommand.current.invalidate();
+                    resetDispatch();
                     setInstruction(e.target.value);
                   }}
                 />
+                <div className="space-y-2">
+                  <Label>
+                    <T>Worker agent and model</T>
+                  </Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ProviderModelPicker
+                      environmentId={environmentId}
+                      disabled={busy || !commands.canChooseWorkerModel}
+                      activeInstanceId={selectedModel.instanceId}
+                      model={selectedModel.model}
+                      lockedProvider={null}
+                      instanceEntries={entries}
+                      modelOptionsByInstance={modelOptions}
+                      isComposerOwned={false}
+                      onInstanceModelChange={(instanceId, model) => {
+                        resetDispatch();
+                        setWorkerModel(pickModelSelection(selectedModel, instanceId, model));
+                      }}
+                    />
+                    {workerModel || retryModel ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          resetDispatch();
+                          setWorkerModel(null);
+                        }}
+                      >
+                        <T>Use bot default</T>
+                      </Button>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {workerModel || retryModel ? (
+                      <T>Selected for this worker.</T>
+                    ) : (
+                      <T>Using this bot's model by default.</T>
+                    )}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{gt`Worker permission: ${{ permission: messages(runtimeModeConfig[bot.bot.runtimeMode].label) }}`}</p>
+                  {!canLaunchModel ? (
+                    <p role="alert" className="text-xs text-destructive">
+                      <T>
+                        The selected provider or the bot's saved permission is unavailable. Choose a
+                        compatible provider or update the bot's permissions before starting.
+                      </T>
+                    </p>
+                  ) : null}
+                  {retryModel && retryPermission !== bot.bot.runtimeMode ? (
+                    <div className="space-y-2">
+                      <p role="alert" className="text-xs text-destructive">
+                        <T>
+                          The bot's permission changed after the previous attempt. Check the worker
+                          before starting a new request; the previous request may have succeeded.
+                        </T>
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={resetDispatch}
+                      >
+                        <T>Start a new request with current permission</T>
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>
@@ -466,7 +588,7 @@ export function BotItems({
                       disabled={busy}
                       onValueChange={(v) => {
                         if (v === "direct" || v === "worktree") {
-                          if (v !== mode) dispatchCommand.current.invalidate();
+                          if (v !== mode) resetDispatch();
                           setMode(v);
                         }
                       }}
@@ -499,7 +621,7 @@ export function BotItems({
                         placeholder={gt`HEAD`}
                         value={baseRef}
                         onChange={(e) => {
-                          dispatchCommand.current.invalidate();
+                          resetDispatch();
                           setBaseRef(e.target.value);
                         }}
                       />
@@ -514,6 +636,7 @@ export function BotItems({
                     busy ||
                     bot.bot.paused ||
                     !grant ||
+                    !canLaunchModel ||
                     (mode === "direct" && grant.mode !== "direct") ||
                     !instruction.trim()
                   }
@@ -569,7 +692,7 @@ export function BotItems({
                   className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   onClick={() => {
                     updateCommand.current.invalidate();
-                    dispatchCommand.current.invalidate();
+                    resetDispatch();
                     setStatus(item.status);
                     setReason(item.waitingReason ?? "");
                     setComment("");

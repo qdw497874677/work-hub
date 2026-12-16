@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { subscribe } from "@t3tools/client-runtime/rpc";
 import {
   createEnvironmentRpcCommand,
@@ -91,6 +91,10 @@ const attentionFailures = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "bots:attention-failures",
   tag: WS_METHODS.botsAttentionFailures,
 });
+const decideOffer = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:decide-offer",
+  tag: WS_METHODS.botsDecideOffer,
+});
 const getWork = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "bots:get-work",
   tag: WS_METHODS.botsGetWork,
@@ -122,25 +126,27 @@ const watchAtom = Atom.family((environmentId: EnvironmentId) =>
   ),
 );
 
-export function fetchBotAttentionFailures(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-) {
-  return Effect.runPromise(attentionFailures.run(registry, { environmentId, input: {} }));
-}
+const attentionAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  connectionAtomRuntime.atom((get) =>
+    Effect.gen(function* () {
+      if (!environmentId) return null;
+      const revision = get(watchAtom(environmentId));
+      if (revision._tag === "Failure") return yield* Effect.failCause(revision.cause);
+      if (!AsyncResult.isSuccess(revision)) return yield* Effect.never;
+      return yield* attentionFailures.run(get.registry, { environmentId, input: {} });
+    }),
+  ),
+);
 
-export function subscribeBotEnvironmentWatch(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  onChange: () => void,
-) {
-  return registry.subscribe(
-    watchAtom(environmentId),
-    (result) => {
-      if (AsyncResult.isSuccess(result)) onChange();
-    },
-    { immediate: true },
-  );
+export function useBotAttention(environmentId: EnvironmentId | null) {
+  const atom = attentionAtom(environmentId);
+  const value = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
+  return {
+    attention: AsyncResult.isSuccess(value) ? value.value : null,
+    attentionError: value._tag === "Failure",
+    refresh,
+  };
 }
 
 function invoke<Input, A, E>(
@@ -157,10 +163,19 @@ function invoke<Input, A, E>(
 export function useBotCommands(environmentId: EnvironmentId | null) {
   const registry = useContext(RegistryContext);
   const canWrite = useAtomValue(create.permissionAtom(environmentId));
+  const canChat = useAtomValue(chat.permissionAtom(environmentId));
+  const canDecideOffer = useAtomValue(decideOffer.permissionAtom(environmentId));
+  const canChooseWorkerModel = useAtomValue(
+    dispatchWork.permissionAtom(environmentId, { modelSelection: true }),
+  );
   const canReadHome = useAtomValue(readHome.permissionAtom(environmentId));
   const canSaveHome = useAtomValue(saveHome.permissionAtom(environmentId));
   return {
     canWrite,
+    canChat,
+    canDecideOffer,
+    canChooseWorkerModel,
+    decideOffer: invoke(registry, environmentId, decideOffer),
     canReadHome,
     canSaveHome,
     list: () => invoke(registry, environmentId, list)({}),
@@ -182,7 +197,6 @@ export function useBotCommands(environmentId: EnvironmentId | null) {
     listWork: invoke(registry, environmentId, listWork),
     activeWorkers: invoke(registry, environmentId, activeWorkers),
     threadBindings: invoke(registry, environmentId, threadBindings),
-    attentionFailures: () => invoke(registry, environmentId, attentionFailures)({}),
     getWork: invoke(registry, environmentId, getWork),
     createWork: invoke(registry, environmentId, createWork),
     updateWork: invoke(registry, environmentId, updateWork),

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { MessageId, RunId, ScheduledTaskId, ThreadId } from "./baseSchemas.ts";
-import { BotId, BotPostId, BotRoomId } from "./bot.ts";
+import { BotDraft, BotHandle, BotId, BotPostId, BotRoomId } from "./bot.ts";
 import { BotWorkId } from "./botWork.ts";
 
 export const BotAttentionFailure = Schema.Union([
@@ -39,7 +39,46 @@ export const BotAttentionFailure = Schema.Union([
 ]);
 export type BotAttentionFailure = typeof BotAttentionFailure.Type;
 
+const offerIdentity = {
+  receipt: Schema.String.check(Schema.isMaxLength(128)),
+  sourceThreadId: ThreadId,
+};
+const offerFields = { ...offerIdentity, runId: RunId, expiresAt: Schema.Int };
+
+export const BotOffer = Schema.Union([
+  Schema.Struct({
+    ...offerFields,
+    type: Schema.Literal("ask_bot"),
+    botId: BotId,
+    handle: BotHandle,
+    text: Schema.String.check(Schema.isMaxLength(24_000)),
+  }),
+  Schema.Struct({
+    ...offerFields,
+    type: Schema.Literal("propose_bot"),
+    handle: BotHandle,
+    displayName: BotDraft.fields.displayName,
+    purpose: BotDraft.fields.purpose,
+  }),
+]);
+export type BotOffer = typeof BotOffer.Type;
+
+export const BotOfferDecision = Schema.Union([
+  Schema.Struct({ ...offerIdentity, decision: Schema.Literal("reject") }),
+  Schema.Struct({ ...offerIdentity, decision: Schema.Literal("send"), botId: BotId }),
+  Schema.Struct({ ...offerIdentity, decision: Schema.Literal("create"), profile: BotDraft }),
+]);
+export type BotOfferDecision = typeof BotOfferDecision.Type;
+
+export const BotOfferResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("rejected") }),
+  Schema.Struct({ status: Schema.Literal("sent"), threadId: ThreadId }),
+  Schema.Struct({ status: Schema.Literal("created"), botId: BotId }),
+]);
+export type BotOfferResult = typeof BotOfferResult.Type;
+
 export const BotAttentionSnapshot = Schema.Struct({
+  offers: Schema.optionalKey(Schema.Array(BotOffer)),
   failures: Schema.Array(BotAttentionFailure),
   rootParticipants: Schema.Array(Schema.Struct({ rootId: BotPostId, botId: BotId })),
   waitingItems: Schema.Array(

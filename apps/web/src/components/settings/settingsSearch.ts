@@ -642,9 +642,16 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "bots-beta",
     title: msg("Bots"),
-    to: "/settings/labs",
+    to: "/settings/general",
     scope: "environment-defaults",
-    searchTerms: [msg("beta bots group conversations")],
+    searchTerms: [msg("bots group conversations")],
+  },
+  {
+    id: "bot-worker-limit",
+    title: msg("Concurrent workers per bot"),
+    to: "/settings/general",
+    scope: "environment-defaults",
+    searchTerms: [msg("bots workers parallel limit")],
   },
   {
     id: "workflows-beta",
@@ -1704,6 +1711,7 @@ const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
   ["/settings/beta", "/settings/labs"],
 ]);
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+  "/settings/labs",
   "/settings/general",
   "/settings/appearance",
   "/settings/source-control",

@@ -22,6 +22,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useBotCommands } from "./botCommands";
 import { BotRequestCard } from "./BotRequestCard";
+import { BotOfferReview } from "./BotOfferReview";
 import { groupAttentionRequests } from "./botAttentionRequests";
 import { loadBotRequestBindings } from "./botRequestBindings";
 
@@ -106,6 +107,7 @@ export function BotAttention({
     id === null ? gt`Conversation` : (bots.find((bot) => bot.id === id)?.displayName ?? id);
   const failures =
     attention?.failures.filter((failure) => filter === "all" || failure.botId === filter) ?? [];
+  const offers = filter === "all" ? (attention?.offers ?? []) : [];
   const currentBindings = bindings?.environmentId === environmentId && bindings.key === pendingKey;
   const pending = groupAttentionRequests(
     pendingIds,
@@ -119,6 +121,7 @@ export function BotAttention({
     failures.length === 0 &&
     visibleItems.length === 0 &&
     held.length === 0 &&
+    offers.length === 0 &&
     !bindingError &&
     !attentionError;
 
@@ -184,6 +187,11 @@ export function BotAttention({
         </SettingsGroup>
       ) : (
         <div className="space-y-6">
+          {offers.length > 0 ? (
+            <SettingsSection title={gt`Suggestions to review`} variant="plain">
+              <BotOfferReview environmentId={environmentId} offers={offers} onRefresh={onRefresh} />
+            </SettingsSection>
+          ) : null}
           {pending.size > 0 || (filter !== "all" && (bindingError || !currentBindings)) ? (
             <SettingsSection title={gt`Conversation requests`} variant="plain">
               {bindingError && filter !== "all" ? (

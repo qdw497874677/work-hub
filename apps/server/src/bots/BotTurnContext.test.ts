@@ -65,6 +65,10 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
         expect(first).not.toContain("workhub_bot_stage");
         expect(first).not.toContain("Allowed project");
         const staged = yield* service.read({ ...owned, botToolsAvailable: true });
+        expect(staged).toContain('"type":"propose_bot"');
+        expect(
+          yield* service.read({ ...owned, botToolsAvailable: true, scheduledTaskId: "daily" }),
+        ).not.toContain("propose_bot");
         expect(staged).toContain('"type":"create_work"');
         expect(staged).toContain('"type":"create_and_dispatch_work"');
         expect(staged).toContain('"type":"create_schedule"');
@@ -85,6 +89,7 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
         });
         expect(room).toContain('workId="own-open"');
         expect(room).toContain("In a room respond");
+        expect(room).not.toContain("propose_bot");
         expect(room).not.toContain("other-work");
         expect(
           yield* service.read({

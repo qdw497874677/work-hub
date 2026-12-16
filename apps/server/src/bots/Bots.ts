@@ -6,6 +6,7 @@ import {
   ThreadId,
   type BotCreateInput,
   type BotLookupInput,
+  type BotOfferDecision,
   type BotSetGrantInput,
   type BotThreadBindingsInput,
   type ProjectId,
@@ -33,7 +34,10 @@ import { readBotThreadBindings } from "./BotThreadBindings.ts";
 import { makeBotThreads } from "./BotThreads.ts";
 import { makeBotWork } from "./BotWork.ts";
 
-const disabled = new BotError({ reason: "disabled", detail: "Enable Bots in Labs first." });
+const disabled = new BotError({
+  reason: "disabled",
+  detail: "Enable Bots in General settings first.",
+});
 const storageError = () =>
   new BotError({ reason: "unavailable", detail: "Bot state is unavailable." });
 const isBotError = Schema.is(BotError);
@@ -88,6 +92,11 @@ const make = Effect.gen(function* () {
     admit: profiles.withAdmission,
   });
   const work = yield* makeBotWork({
+    workerLimit: () =>
+      settings.getSettings.pipe(
+        Effect.map((value) => value.botWorkerLimit),
+        Effect.mapError(storageError),
+      ),
     requireEnabled: profiles.requireEnabled,
     requireActive: profiles.requireActive,
     getGrant: profiles.getGrant,
@@ -301,9 +310,13 @@ const make = Effect.gen(function* () {
     attentionFailures: safe(
       profiles.requireEnabled.pipe(
         Effect.andThen(readBotAttentionFailures()),
+        Effect.flatMap((snapshot) =>
+          actions.offers.pipe(Effect.map((offers) => ({ ...snapshot, offers }))),
+        ),
         Effect.provideService(SqlClient.SqlClient, sql),
       ),
     ),
+    decideOffer: (input: BotOfferDecision) => changed(safe(actions.decideOffer(input))),
     threadBindings: (input: BotThreadBindingsInput) =>
       safe(readBotThreadBindings(input).pipe(Effect.provideService(SqlClient.SqlClient, sql))),
     detail: ({ botId }: BotLookupInput) => profiles.detail(botId),

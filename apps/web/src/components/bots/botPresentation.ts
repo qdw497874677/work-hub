@@ -41,13 +41,22 @@ export function botAvatarGlyph(bot: Pick<BotProfile, "avatar" | "displayName" | 
   return first ? first.toUpperCase() : "✦";
 }
 
-export function suggestBotHandle(displayName: string): string {
+export function suggestBotHandle(
+  displayName: string,
+  existingHandles: readonly string[] = [],
+): string {
+  if (!displayName.trim()) return "";
   const normalized = displayName
     .toLowerCase()
     .replaceAll(/[^a-z0-9_-]+/g, "-")
     .replaceAll(/^-+|-+$/g, "");
   const trimmed = normalized.replace(/^[^a-z]+/, "").slice(0, 32);
-  return trimmed.length >= 2 ? trimmed : "";
+  const base = trimmed.length >= 2 ? trimmed : "bot";
+  const taken = new Set(["everyone", ...existingHandles.map((handle) => handle.toLowerCase())]);
+  if (!taken.has(base)) return base;
+  let suffix = 2;
+  while (taken.has(`${base.slice(0, 32 - String(suffix).length - 1)}-${suffix}`)) suffix += 1;
+  return `${base.slice(0, 32 - String(suffix).length - 1)}-${suffix}`;
 }
 
 export function resolveBotModelSelection(input: {
@@ -56,12 +65,7 @@ export function resolveBotModelSelection(input: {
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
   readonly current: ModelSelection | null;
 }): ModelSelection | null {
-  if (
-    input.current &&
-    input.entries.some((entry) => entry.instanceId === input.current?.instanceId)
-  ) {
-    return input.current;
-  }
+  if (input.current) return input.current;
   const scheduledDefault = scheduledTaskDefaultModel(input.settings, null, input.entries);
   if (scheduledDefault) {
     return resolveEffectiveDefaultModelSelection(input.settings, input.providers, scheduledDefault);

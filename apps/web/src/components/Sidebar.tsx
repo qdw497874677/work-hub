@@ -308,6 +308,7 @@ import {
   useShowBotBackgroundThreads,
 } from "./bots/botSidebar";
 import { useBotEnvironmentIds } from "./bots/useBotEnvironmentIds";
+import { BotSidebarSection } from "./bots/BotSidebarSection";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import { PersonalDeviceTree } from "./sidebar/PersonalDeviceTree";
@@ -3887,6 +3888,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {!isSearchingThreads ? <BotSidebarSection /> : null}
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (

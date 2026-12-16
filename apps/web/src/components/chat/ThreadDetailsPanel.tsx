@@ -54,6 +54,8 @@ import {
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
 import { useClusterThreadRoute } from "./useClusterThreadRoute";
+import { BotThreadActivity } from "../bots/BotThreadActivity";
+import { classifyBotThread } from "../bots/botSidebar";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -327,6 +329,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
+              {props.isServerThread &&
+              !props.draftId &&
+              !clusterRoute &&
+              classifyBotThread({ id: props.threadId, projectId: props.projectId }) ? (
+                <BotThreadActivity
+                  key={`${props.environmentId}:${props.threadId}`}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              ) : null}
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}

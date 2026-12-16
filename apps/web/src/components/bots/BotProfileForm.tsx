@@ -14,7 +14,7 @@ import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { cn } from "../../lib/utils";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import {
   runtimeModeLimitsTarget,
@@ -65,6 +65,7 @@ export type BotProfileValues = {
   modelSelection: ModelSelection;
   runtimeMode: RuntimeMode;
 };
+export type BotProfileChanges = Partial<Omit<BotProfileValues, "handle">>;
 
 const AVATAR_SIZE_CLASS = {
   xs: "size-6 rounded-md text-xs",
@@ -101,12 +102,16 @@ export function NewBotDialog({
   open,
   environmentId,
   canWrite,
+  existingBots = [],
+  initialProfile,
   onOpenChange,
   onCreate,
 }: {
   open: boolean;
   environmentId: EnvironmentId;
   canWrite: boolean;
+  existingBots?: readonly BotProfile[];
+  initialProfile?: Pick<BotProfileValues, "handle" | "displayName" | "purpose">;
   onOpenChange: (open: boolean) => void;
   onCreate: (values: BotProfileValues) => Promise<void>;
 }) {
@@ -119,10 +124,16 @@ export function NewBotDialog({
             <T>New bot</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Give this bot a name, purpose, and model runtime. You can open a chat or grant project
-              access right after creating it.
-            </T>
+            {initialProfile ? (
+              <T>
+                Review this untrusted suggestion and choose the model and permissions before
+                creating the bot.
+              </T>
+            ) : (
+              <T>
+                Choose a starting point, then adjust the profile and runtime for this environment.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <BotProfileForm
@@ -130,6 +141,8 @@ export function NewBotDialog({
           variant="dialog"
           environmentId={environmentId}
           canWrite={canWrite}
+          existingBots={existingBots}
+          {...(initialProfile === undefined ? {} : { initialProfile })}
           submitLabel={gt`Create bot`}
           onCancel={() => onOpenChange(false)}
           onSave={onCreate}
@@ -139,42 +152,61 @@ export function NewBotDialog({
   );
 }
 
-export function BotProfileForm({
-  environmentId,
-  bot,
-  canWrite,
-  variant = "settings",
-  submitLabel,
-  onSave,
-  onCancel,
-}: {
-  environmentId: EnvironmentId;
-  bot?: BotProfile;
-  canWrite: boolean;
-  variant?: "dialog" | "settings";
-  submitLabel?: string;
-  onSave: (values: BotProfileValues) => Promise<void>;
-  onCancel?: () => void;
-}) {
+export function BotProfileForm(
+  props: {
+    environmentId: EnvironmentId;
+    canWrite: boolean;
+    existingBots?: readonly BotProfile[];
+    initialProfile?: Pick<BotProfileValues, "handle" | "displayName" | "purpose">;
+    submitLabel?: string;
+    onCancel?: () => void;
+  } & (
+    | { variant: "dialog"; bot?: never; onSave: (values: BotProfileValues) => Promise<void> }
+    | {
+        variant?: "settings";
+        bot: BotProfile;
+        onSave: (values: BotProfileChanges) => Promise<void>;
+      }
+  ),
+) {
+  const {
+    environmentId,
+    bot,
+    existingBots = [],
+    initialProfile,
+    canWrite,
+    variant = "settings",
+    submitLabel,
+    onCancel,
+  } = props;
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const { environments } = useEnvironments();
+  const environmentLabel =
+    environments.find((entry) => entry.environmentId === environmentId)?.label ?? environmentId;
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const entries = providerInstanceEntriesFor(providers, settings, null);
   const managedPolicy = useManagedPolicy(environmentId);
 
-  const [displayName, setDisplayName] = useState(bot?.displayName ?? "");
-  const [handle, setHandle] = useState(bot?.handle ?? "");
-  const [handleEdited, setHandleEdited] = useState(Boolean(bot));
-  const [avatar, setAvatar] = useState(bot?.avatar ?? "");
-  const [purpose, setPurpose] = useState(bot?.purpose ?? "");
+  const [displayNameDraft, setDisplayName] = useState<string | null>(
+    initialProfile?.displayName ?? null,
+  );
+  const [handle, setHandle] = useState(bot?.handle ?? initialProfile?.handle ?? "");
+  const [handleEdited, setHandleEdited] = useState(Boolean(bot || initialProfile));
+  const [avatarDraft, setAvatar] = useState<string | null>(null);
+  const [purposeDraft, setPurpose] = useState<string | null>(initialProfile?.purpose ?? null);
+  const displayName = displayNameDraft ?? bot?.displayName ?? "";
+  const avatar = avatarDraft ?? bot?.avatar ?? "";
+  const purpose = purposeDraft ?? bot?.purpose ?? "";
   const [pickedModelSelection, setPickedModelSelection] = useState<ModelSelection | null>(
     bot?.modelSelection ?? null,
   );
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(
-    bot?.runtimeMode ?? settings.defaultRuntimeMode ?? "approval-required",
-  );
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(bot?.runtimeMode ?? "full-access");
+  const [modelEdited, setModelEdited] = useState(false);
+  const [permissionEdited, setPermissionEdited] = useState(false);
+  const [template, setTemplate] = useState("blank");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -204,7 +236,7 @@ export function BotProfileForm({
           ? gt`This provider is not available on this environment.`
           : null;
 
-  const { mode: effectiveRuntimeMode, modes: supportedModes } = resolveCompatibleRuntimeMode(
+  const { mode: compatibleRuntimeMode, modes: supportedModes } = resolveCompatibleRuntimeMode(
     runtimeMode,
     activeEntry?.snapshot.supportedRuntimeModes,
   );
@@ -216,29 +248,67 @@ export function BotProfileForm({
     messages,
     runtimeLimits,
   );
+  const effectiveRuntimeMode =
+    permissionOptions.find(
+      (option) => option.mode === compatibleRuntimeMode && !option.disabledReason,
+    )?.mode ??
+    permissionOptions.find((option) => !option.disabledReason)?.mode ??
+    compatibleRuntimeMode;
   const activePermissionOption =
     permissionOptions.find((option) => option.mode === effectiveRuntimeMode) ??
     permissionOptions[0];
   const ActivePermissionIcon = runtimeModeConfig[effectiveRuntimeMode].icon;
 
   const trimmedHandle = handle.trim();
-  const handleValid = /^[a-z][a-z0-9_-]{1,31}$/.test(trimmedHandle);
+  const handleValid =
+    /^[a-z][a-z0-9_-]{1,31}$/.test(trimmedHandle) &&
+    (Boolean(bot) ||
+      (trimmedHandle !== "everyone" &&
+        !existingBots.some((existing) => existing.handle.toLowerCase() === trimmedHandle)));
+  const permissionAllowed = permissionOptions.some(
+    (option) => option.mode === effectiveRuntimeMode && !option.disabledReason,
+  );
   const canSubmit =
-    canWrite && !busy && displayName.trim().length > 0 && handleValid && modelSelection !== null;
+    canWrite &&
+    !busy &&
+    displayName.trim().length > 0 &&
+    handleValid &&
+    (Boolean(bot) ||
+      (modelSelection !== null &&
+        Boolean(activeEntry?.enabled && activeEntry.isAvailable) &&
+        permissionAllowed)) &&
+    (!permissionEdited || (permissionAllowed && runtimeMode === effectiveRuntimeMode));
 
   async function submit() {
-    if (!modelSelection || !displayName.trim() || !handleValid) return;
+    if (!canSubmit) return;
     setBusy(true);
     setError(null);
     try {
-      await onSave({
-        handle: trimmedHandle,
-        displayName: displayName.trim(),
-        avatar: avatar.trim(),
-        purpose: purpose.trim(),
-        modelSelection,
-        runtimeMode: effectiveRuntimeMode,
-      });
+      if (props.variant === "dialog") {
+        if (!modelSelection) {
+          setBusy(false);
+          return;
+        }
+        await props.onSave({
+          handle: trimmedHandle,
+          displayName: displayName.trim(),
+          avatar: avatar.trim(),
+          purpose: purpose.trim(),
+          modelSelection,
+          runtimeMode: effectiveRuntimeMode,
+        });
+      } else {
+        const changes: BotProfileChanges = {};
+        if (displayNameDraft !== null && displayName.trim() !== props.bot.displayName)
+          changes.displayName = displayName.trim();
+        if (avatarDraft !== null && avatar.trim() !== props.bot.avatar)
+          changes.avatar = avatar.trim();
+        if (purposeDraft !== null && purpose.trim() !== props.bot.purpose)
+          changes.purpose = purpose.trim();
+        if (modelEdited && modelSelection) changes.modelSelection = modelSelection;
+        if (permissionEdited) changes.runtimeMode = effectiveRuntimeMode;
+        await props.onSave(changes);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -270,9 +340,10 @@ export function BotProfileForm({
             isComposerOwned={false}
             triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
             onOpenProviderSetup={(instanceId) => openProviderSetup(instanceId)}
-            onInstanceModelChange={(instanceId, model) =>
-              setPickedModelSelection(pickModelSelection(modelSelection, instanceId, model))
-            }
+            onInstanceModelChange={(instanceId, model) => {
+              setModelEdited(true);
+              setPickedModelSelection(pickModelSelection(modelSelection, instanceId, model));
+            }}
           />
           {modelSelection && activeEntry && !providerStatusNote ? (
             <TraitsPicker
@@ -284,11 +355,12 @@ export function BotProfileForm({
               includePlanAgent={selectsPlanAgent(modelSelection.options)}
               disabled={busy}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              onModelOptionsChange={(options) =>
+              onModelOptionsChange={(options) => {
+                setModelEdited(true);
                 setPickedModelSelection(
                   createModelSelection(modelSelection.instanceId, modelSelection.model, options),
-                )
-              }
+                );
+              }}
             />
           ) : null}
         </div>
@@ -308,47 +380,65 @@ export function BotProfileForm({
     );
 
   const permissionControl = (
-    <Select<RuntimeMode>
-      value={effectiveRuntimeMode}
-      disabled={busy}
-      onValueChange={(value) => {
-        if (value) setRuntimeMode(value);
-      }}
-    >
-      <SelectTrigger size="sm" aria-label={gt`Runtime permissions`}>
-        <SelectValue>
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <ActivePermissionIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-80" />
-            <span className="truncate">{activePermissionOption?.label}</span>
-          </span>
-        </SelectValue>
-      </SelectTrigger>
-      <SelectPopup>
-        {permissionOptions.map((option) => {
-          const OptionIcon = option.icon;
-          return (
-            <SelectItem
-              key={option.mode}
-              value={option.mode}
-              disabled={option.disabledReason !== undefined}
-            >
-              <div className="flex items-start gap-2 py-0.5">
-                <OptionIcon
-                  aria-hidden="true"
-                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                />
-                <div className="min-w-0">
-                  <div className="text-sm font-medium">{option.label}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {option.disabledReason ?? option.description}
+    <div className="space-y-1.5">
+      <Select<RuntimeMode>
+        value={effectiveRuntimeMode}
+        disabled={busy}
+        onValueChange={(value) => {
+          if (value) {
+            setPermissionEdited(true);
+            setRuntimeMode(value);
+          }
+        }}
+      >
+        <SelectTrigger size="sm" aria-label={gt`Runtime permissions`}>
+          <SelectValue>
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <ActivePermissionIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-80" />
+              <span className="truncate">{activePermissionOption?.label}</span>
+            </span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          {permissionOptions.map((option) => {
+            const OptionIcon = option.icon;
+            return (
+              <SelectItem
+                key={option.mode}
+                value={option.mode}
+                disabled={option.disabledReason !== undefined}
+              >
+                <div className="flex items-start gap-2 py-0.5">
+                  <OptionIcon
+                    aria-hidden="true"
+                    className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">{option.label}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {option.disabledReason ?? option.description}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </SelectItem>
-          );
-        })}
-      </SelectPopup>
-    </Select>
+              </SelectItem>
+            );
+          })}
+        </SelectPopup>
+      </Select>
+      {bot && !permissionEdited && runtimeMode !== effectiveRuntimeMode ? (
+        <p className="text-xs text-muted-foreground">
+          <T>
+            The saved permission is unavailable for this provider or policy. It will not be changed
+            unless you choose a new permission.
+          </T>
+        </p>
+      ) : null}
+      {permissionEdited && runtimeMode !== effectiveRuntimeMode ? (
+        <p role="alert" className="text-xs text-destructive">
+          <T>Choose an available permission for the selected provider.</T>
+        </p>
+      ) : null}
+    </div>
   );
 
   const avatarPicker = (
@@ -390,8 +480,64 @@ export function BotProfileForm({
   if (variant === "dialog") {
     return (
       <>
-        <DialogPanel>
+        <DialogPanel scrollFade={false}>
           <fieldset disabled={busy} className="min-w-0 space-y-5">
+            {!initialProfile ? (
+              <div className="space-y-2">
+                <Label>
+                  <T>Start from a template</T>
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: "blank", name: gt`Blank`, purpose: "" },
+                    {
+                      id: "product",
+                      name: gt`Product manager`,
+                      purpose: gt`Clarify product needs and priorities.`,
+                    },
+                    {
+                      id: "developer",
+                      name: gt`Software engineer`,
+                      purpose: gt`Build and improve software.`,
+                    },
+                    {
+                      id: "review",
+                      name: gt`Project review`,
+                      purpose: gt`Summarize project progress, risks, and next steps.`,
+                    },
+                  ].map((item) => (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      variant={template === item.id ? "secondary" : "outline"}
+                      aria-pressed={template === item.id}
+                      onClick={() => {
+                        setTemplate(item.id);
+                        setDisplayName(item.id === "blank" ? "" : item.name);
+                        setPurpose(item.purpose);
+                        setHandleEdited(false);
+                        setHandle(
+                          item.id === "blank"
+                            ? ""
+                            : suggestBotHandle(
+                                item.name,
+                                existingBots.map((existing) => existing.handle),
+                              ),
+                        );
+                      }}
+                    >
+                      {item.name}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <div className="space-y-1.5">
+              <Label>
+                <T>Environment</T>
+              </Label>
+              <p className="text-sm">{environmentLabel}</p>
+            </div>
             <div className="space-y-1.5">
               <Label>
                 <T>Icon</T>
@@ -412,7 +558,13 @@ export function BotProfileForm({
                   onChange={(event) => {
                     const nextName = event.target.value;
                     setDisplayName(nextName);
-                    if (!handleEdited) setHandle(suggestBotHandle(nextName));
+                    if (!handleEdited)
+                      setHandle(
+                        suggestBotHandle(
+                          nextName,
+                          existingBots.map((existing) => existing.handle),
+                        ),
+                      );
                   }}
                 />
               </div>
@@ -437,6 +589,11 @@ export function BotProfileForm({
                     <T>Lowercase letters, numbers, - or _. Used for @mentions.</T>
                   </p>
                 ) : null}
+                {trimmedHandle && !handleValid ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    <T>Choose a valid handle that is not already in use or reserved.</T>
+                  </p>
+                ) : null}
               </div>
             </div>
             <div className="space-y-1.5">
@@ -451,6 +608,12 @@ export function BotProfileForm({
                 value={purpose}
                 onChange={(event) => setPurpose(event.target.value)}
               />
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  This profile description initializes SOUL.md when the bot is created. Edit its
+                  actual instructions later in Home.
+                </T>
+              </p>
             </div>
             <SettingsGroup className="p-3.5" divided={false}>
               <div className="space-y-4">
@@ -465,6 +628,12 @@ export function BotProfileForm({
                     <T>Permissions</T>
                   </Label>
                   {permissionControl}
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      You can change this permission. Full access allows commands and edits without
+                      prompts and does not replace environment authorization.
+                    </T>
+                  </p>
                 </div>
               </div>
             </SettingsGroup>
@@ -476,6 +645,17 @@ export function BotProfileForm({
           </fieldset>
         </DialogPanel>
         <DialogFooter>
+          {initialProfile ? (
+            <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+              <p>
+                <T>Runtime for this bot</T>
+              </p>
+              <p className="break-words font-medium text-foreground">
+                {activeEntry?.displayName ?? gt`No provider`} · {shownModel || gt`No model`} ·{" "}
+                {activePermissionOption?.label}
+              </p>
+            </div>
+          ) : null}
           {onCancel ? (
             <DialogClose
               render={<Button type="button" variant="outline" size="sm" disabled={busy} />}
@@ -535,7 +715,7 @@ export function BotProfileForm({
         />
         <SettingsRow
           title={gt`Purpose`}
-          description={gt`Shared in the bot's context on every conversation turn.`}
+          description={gt`This is the profile description, not the bot's current instructions. Edit SOUL.md in Home to change its actual responsibilities; saving here does not overwrite that file.`}
         >
           <Textarea
             aria-label={gt`Purpose`}

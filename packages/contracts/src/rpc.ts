@@ -96,7 +96,7 @@ import {
   BotRoomRootInput,
   BotError,
 } from "./bot.ts";
-import { BotAttentionSnapshot } from "./botAttention.ts";
+import { BotAttentionSnapshot, BotOfferDecision, BotOfferResult } from "./botAttention.ts";
 import {
   BotWork,
   BotWorkDetail,
@@ -786,6 +786,7 @@ export const WS_METHODS = {
   botsActiveWorkers: "bots.activeWorkers",
   botsThreadBindings: "bots.threadBindings",
   botsAttentionFailures: "bots.attentionFailures",
+  botsDecideOffer: "bots.decideOffer",
   botsGetWork: "bots.getWork",
   botsCreateWork: "bots.createWork",
   botsUpdateWork: "bots.updateWork",
@@ -2889,6 +2890,11 @@ const WsBotsAttentionFailuresRpc = Rpc.make(WS_METHODS.botsAttentionFailures, {
   success: BotAttentionSnapshot,
   error: botRpcError,
 });
+const WsBotsDecideOfferRpc = Rpc.make(WS_METHODS.botsDecideOffer, {
+  payload: BotOfferDecision,
+  success: BotOfferResult,
+  error: botRpcError,
+});
 const WsBotsGetWorkRpc = Rpc.make(WS_METHODS.botsGetWork, {
   payload: BotWorkLookupInput,
   success: BotWorkDetail,
@@ -3034,6 +3040,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsActiveWorkersRpc,
   WsBotsThreadBindingsRpc,
   WsBotsAttentionFailuresRpc,
+  WsBotsDecideOfferRpc,
   WsBotsGetWorkRpc,
   WsBotsCreateWorkRpc,
   WsBotsUpdateWorkRpc,

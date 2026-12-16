@@ -1,5 +1,6 @@
 import {
   BotWorkDispatchInput,
+  BotCreateInput,
   BotWorkStatus,
   BotWorkId,
   ProjectId,
@@ -18,6 +19,12 @@ export const decodeBotActionRequest = Schema.decodeUnknownEffect(
         type: Schema.Literal("ask_bot"),
         handle: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
         text: RequestText,
+      }),
+      Schema.Struct({
+        type: Schema.Literal("propose_bot"),
+        handle: BotCreateInput.fields.handle,
+        displayName: BotCreateInput.fields.displayName,
+        purpose: BotCreateInput.fields.purpose,
       }),
       Schema.Struct({ type: Schema.Literal("reply_to_source"), text: RequestText }),
       Schema.Struct({

@@ -14,21 +14,27 @@ export function BotHomeEditor({
   save,
   reload,
   canWrite,
+  purpose,
 }: {
   file: BotHomeFileName;
   initial: BotHomeFile;
   save: (file: BotHomeFileName, value: BotHomeFile) => Promise<BotHomeFile>;
   reload: (file: BotHomeFileName) => Promise<BotHomeFile>;
   canWrite: boolean;
+  purpose?: string;
 }) {
   const gt = useGT();
   const [content, setContent] = useState(initial.content);
   const [revision, setRevision] = useState(initial.revision);
+  const [diskContent, setDiskContent] = useState(initial.content);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const soulBody = diskContent.replace(/^# Soul\r?\n\r?\n/, "").replace(/\r?\n$/, "");
+  const showComparison = file === "SOUL.md" && purpose !== undefined && soulBody !== purpose;
 
   async function saveFile() {
+    if (!canWrite || busy) return;
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -36,6 +42,7 @@ export function BotHomeEditor({
       const next = await save(file, { content, revision });
       setRevision(next.revision);
       setContent(next.content);
+      setDiskContent(next.content);
       setSaved(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -53,12 +60,24 @@ export function BotHomeEditor({
     try {
       const next = await reload(file);
       setContent(next.content);
+      setDiskContent(next.content);
       setRevision(next.revision);
       setSaved(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
     setBusy(false);
+  }
+
+  async function replaceDraft() {
+    if (!canWrite || busy || purpose === undefined) return;
+    const prompt = gt`Replace your entire draft with the profile description? This discards unsaved draft changes. The file will not change until you save.`;
+    const confirmed = await (requestConfirmDialog(prompt, { variant: "destructive" }) ??
+      Promise.resolve(window.confirm(prompt)));
+    if (!confirmed || !canWrite) return;
+    setContent(`# Soul\n\n${purpose}\n`);
+    setSaved(false);
+    setError(null);
   }
 
   return (
@@ -95,10 +114,61 @@ export function BotHomeEditor({
             {error} <T>Your draft is still here. Reloading will discard it.</T>
           </p>
         ) : null}
+        {showComparison ? (
+          <div className="space-y-3 rounded-lg border p-3">
+            <p className="text-sm">
+              <T>
+                The profile description differs from the saved SOUL.md file. The file contains the
+                bot's actual instructions.
+              </T>
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="min-w-0 space-y-1">
+                <h4 className="text-xs font-medium">
+                  <T>Current profile description</T>
+                </h4>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-sans text-xs">
+                  {purpose || gt`Empty`}
+                </pre>
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h4 className="text-xs font-medium">
+                  <T>Saved SOUL.md</T>
+                </h4>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-sans text-xs">
+                  {diskContent.slice(0, 20_000) || gt`Empty`}
+                </pre>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !canWrite}
+              onClick={() => void replaceDraft()}
+            >
+              <T>Replace draft with profile description</T>
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              <T>
+                This replaces the entire draft, not the saved file. Review it and save separately.
+              </T>
+            </p>
+          </div>
+        ) : null}
+        {file === "SOUL.md" && (diskContent.length > 20_000 || content.length > 20_000) ? (
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Only the first 20,000 characters of SOUL.md are included in each turn. The saved file
+              comparison also shows at most 20,000 characters.
+            </T>
+          </p>
+        ) : null}
         <Textarea
           aria-label={file}
           rows={14}
           value={content}
+          readOnly={!canWrite}
           onChange={(event) => {
             setContent(event.target.value);
             setSaved(false);

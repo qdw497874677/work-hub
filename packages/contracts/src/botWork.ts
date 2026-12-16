@@ -9,6 +9,8 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { BotId, BotPostId, BotRoomId } from "./bot.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 import { ThreadPullRequestLink } from "./threadPullRequest.ts";
 
 export const BotWorkId = TrimmedNonEmptyString.pipe(Schema.brand("BotWorkId"));
@@ -74,6 +76,8 @@ export const BotWorkDispatchInput = Schema.Struct({
   text: TrimmedNonEmptyString,
   mode: Schema.optionalKey(Schema.Literals(["worktree", "direct"])),
   baseRef: Schema.optionalKey(TrimmedNonEmptyString),
+  modelSelection: Schema.optionalKey(ModelSelection),
+  expectedRuntimeMode: Schema.optionalKey(RuntimeMode),
 });
 export type BotWorkDispatchInput = typeof BotWorkDispatchInput.Type;
 export const BotWorkInstructInput = Schema.Struct({

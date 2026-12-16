@@ -13,7 +13,9 @@ describe("botPresentation", () => {
     expect(suggestBotHandle("测试bot")).toBe("bot");
     expect(suggestBotHandle("Code Reviewer")).toBe("code-reviewer");
     expect(suggestBotHandle("123_helper")).toBe("helper");
-    expect(suggestBotHandle("测试")).toBe("");
+    expect(suggestBotHandle("测试")).toBe("bot");
+    expect(suggestBotHandle("测试", ["bot", "bot-2"])).toBe("bot-3");
+    expect(suggestBotHandle("everyone")).toBe("everyone-2");
   });
 
   it("uses explicit avatar or display initial as glyph", () => {

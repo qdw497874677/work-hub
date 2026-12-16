@@ -51,4 +51,24 @@ describe("retryable item commands", () => {
     finish();
     await waiting;
   });
+
+  it("retries a room post with the same attachment intent and replaces it after edits", async () => {
+    const command = createRetryableItemCommand();
+    const seen: string[] = [];
+    const fail = async ({ commandId }: { commandId: string }) => {
+      seen.push(commandId);
+      throw new Error("lost");
+    };
+    const input = { roomId: "room", text: "hello", attachmentIds: ["file-1"] };
+    await expect(command.run(input, fail)).rejects.toThrow();
+    await expect(command.run({ ...input, attachmentIds: ["file-1"] }, fail)).rejects.toThrow();
+    expect(seen[1]).toBe(seen[0]);
+    await expect(command.run({ ...input, attachmentIds: ["file-2"] }, fail)).rejects.toThrow();
+    expect(seen[2]).not.toBe(seen[1]);
+    await expect(command.run({ ...input, text: "changed" }, fail)).rejects.toThrow();
+    expect(seen[3]).not.toBe(seen[2]);
+    command.invalidate();
+    await expect(command.run({ ...input, text: "changed" }, fail)).rejects.toThrow();
+    expect(seen[4]).not.toBe(seen[3]);
+  });
 });

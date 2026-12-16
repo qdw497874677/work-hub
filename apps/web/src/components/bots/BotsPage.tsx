@@ -1,15 +1,15 @@
 import {
+  AuthOrchestrationReadScope,
   BotId,
+  BotPostId,
+  BotRoomId,
+  BotWorkId,
   CommandId,
   EnvironmentId,
-  type BotAttentionSnapshot,
   type BotDetail,
   type BotHomeFile,
   type BotHomeFileName,
-  type BotPostId,
   type BotProfile,
-  type BotRoomId,
-  type BotWorkId,
   type EnvironmentId as EnvironmentIdType,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -42,6 +42,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -74,10 +75,11 @@ import { BotItems } from "./BotItems";
 import { BotAvatarBadge, BotProfileForm, NewBotDialog } from "./BotProfileForm";
 import { BotRooms } from "./BotRooms";
 import { BotSchedules } from "./BotSchedules";
-import { useBotCommands } from "./botCommands";
+import { useBotAttention, useBotCommands } from "./botCommands";
 import { botDirectoryAttentionCounts } from "./botPresentation";
 import { loadBotRequestBindings } from "./botRequestBindings";
 import { isBotHomeProjectId } from "./botSidebar";
+import { createRetryableItemCommand } from "./retryableItemCommand";
 import { useBotEnvironmentIds } from "./useBotEnvironmentIds";
 
 type Section = "directory" | "rooms" | "attention" | "home" | "items" | "schedules" | "settings";
@@ -90,11 +92,19 @@ export function BotsPage() {
   const primary = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const asked = search.env ? EnvironmentId.make(search.env) : null;
-  const environmentId = asked ?? (primary && ids.includes(primary) ? primary : (ids[0] ?? null));
+  const environmentId = asked ?? (primary && ids.includes(primary) ? primary : (ids[0] ?? primary));
+  const target = environments.find((env) => env.environmentId === environmentId);
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const available = environmentId !== null && ids.includes(environmentId);
 
   if (available && environmentId) {
-    return <BotsWorkspace key={environmentId} environmentId={environmentId} ids={ids} />;
+    return (
+      <BotsWorkspace
+        key={JSON.stringify([environmentId, search.bot])}
+        environmentId={environmentId}
+        ids={ids}
+      />
+    );
   }
 
   return (
@@ -107,7 +117,7 @@ export function BotsPage() {
             </h1>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
-        {ids.length > 1 ? (
+        {ids.length > 0 ? (
           <div className="ml-auto w-44">
             <Select
               value={environmentId}
@@ -144,9 +154,33 @@ export function BotsPage() {
                   <T>Bots are unavailable</T>
                 </EmptyTitle>
                 <EmptyDescription>
-                  <T>Connect an environment and enable Bots in Settings → Labs to get started.</T>
+                  <T>
+                    Connect to a device with access to its conversations and enable Bots in Settings
+                    → General.
+                  </T>
                 </EmptyDescription>
               </EmptyHeader>
+              {target &&
+              target.entry.target._tag !== "PersonalClusterConnectionTarget" &&
+              canRead ? (
+                <EmptyContent>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void navigate({
+                        to: "/settings/general",
+                        search: { machine: target.environmentId },
+                        hash: "bots-beta",
+                      })
+                    }
+                  >
+                    <T>
+                      Bot settings on <Var>{target.label}</Var>
+                    </T>
+                  </Button>
+                </EmptyContent>
+              ) : null}
             </Empty>
           </SettingsGroup>
         </WorkspacePageContainer>
@@ -164,6 +198,7 @@ function BotsWorkspace({
 }) {
   const commands = useBotCommands(environmentId);
   const navigate = useNavigate();
+  const search = useSearch({ from: "/_chat/bots" });
   const gt = useGT();
   const messages = useMessages();
   const { environments } = useEnvironments();
@@ -175,10 +210,8 @@ function BotsWorkspace({
   );
 
   const [bots, setBots] = useState<readonly BotProfile[]>([]);
-  const [attention, setAttention] = useState<BotAttentionSnapshot | null>(null);
-  const [attentionError, setAttentionError] = useState(false);
+  const { attention, attentionError, refresh: refreshAttention } = useBotAttention(environmentId);
   const [attentionReloadKey, setAttentionReloadKey] = useState(0);
-  const [createOpen, setCreateOpen] = useState(false);
   const shells = useQuietThreadShells();
   const pendingIds = shells
     .filter(
@@ -193,22 +226,25 @@ function BotsWorkspace({
   >([]);
 
   const [detail, setDetail] = useState<BotDetail | null>(null);
-  const [section, setSection] = useState<Section>("directory");
-  const [attentionWorkId, setAttentionWorkId] = useState<BotWorkId | null>(null);
-  const [attentionRoom, setAttentionRoom] = useState<{
-    roomId: BotRoomId;
-    rootId: BotPostId;
-  } | null>(null);
+  const section = !search.section || search.section === "create" ? "directory" : search.section;
+  const selectedBotId = search.bot ? BotId.make(search.bot) : undefined;
+  const attentionWorkId = search.work ? BotWorkId.make(search.work) : null;
+  const openSection = (next: Section | "create", botId?: BotId) =>
+    void navigate({ to: "/bots", search: { env: environmentId, section: next, bot: botId } });
+  const setCreateOpen = (open: boolean) => openSection(open ? "create" : "directory");
   const [activeHomeFile, setActiveHomeFile] = useState<BotHomeFileName | null>(null);
   const [file, setFile] = useState<{ name: BotHomeFileName; data: BotHomeFile } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [createCommand] = useState(createRetryableItemCommand);
+  const [chatCommand] = useState(createRetryableItemCommand);
 
   const pendingCount = new Set(pendingIds).size;
   const attentionCount =
     attention === null
       ? null
       : pendingCount +
+        (attention.offers?.length ?? 0) +
         attention.failures.length +
         attention.waitingItems.length +
         attention.pausedRoots.length;
@@ -216,16 +252,6 @@ function BotsWorkspace({
 
   async function refresh() {
     setBots(await commands.list());
-  }
-
-  async function openBot(
-    id: BotId,
-    targetSection: "home" | "items" | "schedules" | "settings" = "home",
-  ) {
-    setDetail(await commands.detail({ botId: id }));
-    setFile(null);
-    setActiveHomeFile(null);
-    setSection(targetSection);
   }
 
   async function act(action: () => Promise<void>) {
@@ -238,8 +264,6 @@ function BotsWorkspace({
     }
     setBusy(false);
   }
-
-  const selectedBotId = detail?.bot.id;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to server revisions for this environment
   useEffect(() => {
@@ -255,21 +279,7 @@ function BotsWorkspace({
           if (active && current === sequence) setBots(next);
         })
         .catch((e: unknown) => {
-          if (active) setError(e instanceof Error ? e.message : String(e));
-        });
-      void commands
-        .attentionFailures()
-        .then((next) => {
-          if (active && current === sequence) {
-            setAttention(next);
-            setAttentionError(false);
-          }
-        })
-        .catch(() => {
-          if (active && current === sequence) {
-            setAttention(null);
-            setAttentionError(true);
-          }
+          if (active && current === sequence) setError(e instanceof Error ? e.message : String(e));
         });
       void loadBotRequestBindings(idsForPending, commands.threadBindings)
         .then((next) => {
@@ -285,7 +295,10 @@ function BotsWorkspace({
             if (active && current === sequence) setDetail(next);
           })
           .catch((e: unknown) => {
-            if (active) setError(e instanceof Error ? e.message : String(e));
+            if (active && current === sequence) {
+              setDetail(null);
+              setError(e instanceof Error ? e.message : String(e));
+            }
           });
     };
     load();
@@ -297,12 +310,7 @@ function BotsWorkspace({
   }, [commands, selectedBotId, attentionReloadKey, pendingKey]);
 
   const bot = detail?.bot;
-  const inBotWorkspace =
-    Boolean(bot && detail) &&
-    (section === "home" ||
-      section === "items" ||
-      section === "schedules" ||
-      section === "settings");
+  const inBotWorkspace = Boolean(selectedBotId);
 
   const openThread = (threadId: ThreadId) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
@@ -314,6 +322,18 @@ function BotsWorkspace({
   }
 
   async function chat(targetBotId: BotId, target: "home" | "restart-home" | "new-chat") {
+    const existing = bots.find((candidate) => candidate.id === targetBotId)?.homeThreadId;
+    if (target === "home" && existing) {
+      const shell = shells.find(
+        (candidate) => candidate.environmentId === environmentId && candidate.id === existing,
+      );
+      if (!shell || shell.archivedAt != null || shell.deletedAt != null) {
+        setError(gt`This chat is unavailable. Restore it from the archive or start a new chat.`);
+        return;
+      }
+      openThread(existing);
+      return;
+    }
     if (
       target === "restart-home" &&
       !(await confirmDestructive(
@@ -321,11 +341,7 @@ function BotsWorkspace({
       ))
     )
       return;
-    const result = await commands.chat({
-      botId: targetBotId,
-      target,
-      commandId: CommandId.make(randomUUID()),
-    });
+    const result = await chatCommand.run({ botId: targetBotId, target }, commands.chat);
     openThread(result.threadId);
   }
 
@@ -345,7 +361,7 @@ function BotsWorkspace({
             {inBotWorkspace ? (
               <button
                 type="button"
-                onClick={() => setSection("directory")}
+                onClick={() => openSection("directory")}
                 className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <WorkspaceBreadcrumbText>
@@ -417,11 +433,8 @@ function BotsWorkspace({
                 value={[section]}
                 onValueChange={(values) => {
                   const next = values[0];
-                  if (next === "directory" || next === "attention") setSection(next);
-                  else if (next === "rooms") {
-                    setAttentionRoom(null);
-                    setSection("rooms");
-                  }
+                  if (next === "directory" || next === "attention" || next === "rooms")
+                    openSection(next);
                 }}
               >
                 <Toggle value="directory">
@@ -451,6 +464,11 @@ function BotsWorkspace({
             </p>
           ) : null}
 
+          {inBotWorkspace && !detail && !error ? (
+            <p role="status">
+              <T>Loading…</T>
+            </p>
+          ) : null}
           {section === "directory" ? (
             <div className="space-y-4">
               {bots.length === 0 ? (
@@ -493,7 +511,7 @@ function BotsWorkspace({
                       >
                         <button
                           type="button"
-                          onClick={() => void act(() => openBot(b.id))}
+                          onClick={() => openSection("home", b.id)}
                           className="flex min-w-0 flex-1 cursor-pointer items-start gap-3.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
                         >
                           <BotAvatarBadge bot={b} size="md" />
@@ -530,7 +548,7 @@ function BotsWorkspace({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={!commands.canWrite || b.paused || busy}
+                            disabled={(!b.homeThreadId && (!commands.canChat || b.paused)) || busy}
                             onClick={() => void act(() => chat(b.id, "home"))}
                           >
                             <MessageSquareIcon />
@@ -540,7 +558,7 @@ function BotsWorkspace({
                             size="icon-sm"
                             variant="ghost"
                             aria-label={gt`Open ${{ name: b.displayName }}`}
-                            onClick={() => void act(() => openBot(b.id))}
+                            onClick={() => openSection("home", b.id)}
                           >
                             <ChevronRightIcon />
                           </Button>
@@ -559,27 +577,32 @@ function BotsWorkspace({
               bots={bots}
               attention={attention}
               attentionError={attentionError}
-              onRefresh={() => setAttentionReloadKey((n) => n + 1)}
-              onItem={(botId, workId) =>
-                void act(async () => {
-                  setAttentionWorkId(workId);
-                  await openBot(botId, "items");
+              onRefresh={() => {
+                refreshAttention();
+                setAttentionReloadKey((n) => n + 1);
+              }}
+              onItem={(bot, work) =>
+                void navigate({
+                  to: "/bots",
+                  search: { env: environmentId, section: "items", bot, work },
                 })
               }
-              onRoom={(roomId, rootId) => {
-                setAttentionRoom({ roomId, rootId });
-                setSection("rooms");
-              }}
+              onRoom={(room, root) =>
+                void navigate({
+                  to: "/bots",
+                  search: { env: environmentId, section: "rooms", room, root },
+                })
+              }
             />
           ) : null}
 
           {section === "rooms" ? (
             <BotRooms
-              key={attentionRoom?.rootId ?? "rooms"}
+              key={JSON.stringify([search.room, search.root])}
               environmentId={environmentId}
               bots={bots}
-              initialRoomId={attentionRoom?.roomId ?? null}
-              initialRootId={attentionRoom?.rootId ?? null}
+              initialRoomId={search.room ? BotRoomId.make(search.room) : null}
+              initialRootId={search.root ? BotPostId.make(search.root) : null}
             />
           ) : null}
 
@@ -617,14 +640,14 @@ function BotsWorkspace({
                       size="sm"
                       variant="ghost"
                       className="sm:hidden"
-                      onClick={() => setSection("directory")}
+                      onClick={() => openSection("directory")}
                     >
                       <ArrowLeftIcon />
                       <T>All bots</T>
                     </Button>
                     <Button
                       size="sm"
-                      disabled={!commands.canWrite || bot.paused || busy}
+                      disabled={(!bot.homeThreadId && (!commands.canChat || bot.paused)) || busy}
                       onClick={() => void act(() => chat(bot.id, "home"))}
                     >
                       <MessageSquareIcon />
@@ -688,7 +711,7 @@ function BotsWorkspace({
                               await commands.remove({ botId: bot.id });
                               await refresh();
                               setDetail(null);
-                              setSection("directory");
+                              openSection("directory");
                             })
                           }
                         >
@@ -707,10 +730,9 @@ function BotsWorkspace({
                 onValueChange={(values) => {
                   const next = values[0];
                   if (next === "home" || next === "schedules" || next === "settings") {
-                    setSection(next);
+                    openSection(next, bot.id);
                   } else if (next === "items") {
-                    setAttentionWorkId(null);
-                    setSection("items");
+                    openSection("items", bot.id);
                   }
                 }}
               >
@@ -747,8 +769,11 @@ function BotsWorkspace({
                               aria-hidden="true"
                               className="size-4 shrink-0 text-muted-foreground"
                             />
-                            <span className="text-sm font-medium">
-                              {c.kind === "home" ? <T>Home chat</T> : <T>Chat</T>}
+                            <span className="truncate text-sm font-medium">
+                              {shells.find(
+                                (shell) =>
+                                  shell.environmentId === environmentId && shell.id === c.threadId,
+                              )?.title || (c.kind === "home" ? <T>Home chat</T> : <T>Chat</T>)}
                             </span>
                             {c.kind === "home" ? (
                               <Badge variant="info" size="sm">
@@ -811,6 +836,7 @@ function BotsWorkspace({
                       <BotHomeEditor
                         key={`${bot.id}:${file.name}:${file.data.revision}`}
                         file={file.name}
+                        purpose={bot.purpose}
                         initial={file.data}
                         canWrite={commands.canSaveHome}
                         save={(name, data) =>
@@ -852,11 +878,11 @@ function BotsWorkspace({
                     bot={bot}
                     canWrite={commands.canWrite}
                     submitLabel={gt`Save changes`}
-                    onSave={async ({ handle: _handle, ...values }) => {
+                    onSave={async (values) => {
                       await commands.update({ botId: bot.id, ...values });
                       await refresh();
                       setDetail(await commands.detail({ botId: bot.id }));
-                      setSection("home");
+                      openSection("home", bot.id);
                     }}
                   />
 
@@ -994,7 +1020,7 @@ function BotsWorkspace({
                               await commands.remove({ botId: bot.id });
                               await refresh();
                               setDetail(null);
-                              setSection("directory");
+                              openSection("directory");
                             })
                           }
                         >
@@ -1011,18 +1037,39 @@ function BotsWorkspace({
       </main>
 
       <NewBotDialog
-        open={createOpen}
+        open={search.section === "create" && commands.canWrite}
+        existingBots={bots}
         environmentId={environmentId}
         canWrite={commands.canWrite}
         onOpenChange={setCreateOpen}
         onCreate={async (values) => {
-          const created = await commands.create({
-            ...values,
-            commandId: CommandId.make(randomUUID()),
-          });
-          setCreateOpen(false);
-          await refresh();
-          await openBot(created.id);
+          const created = await createCommand.run(values, commands.create);
+          if (!commands.canChat) {
+            await navigate({
+              to: "/bots",
+              search: { env: environmentId, section: "home", bot: created.id },
+              replace: true,
+            });
+            return;
+          }
+          try {
+            const result = await commands.chat({
+              botId: created.id,
+              target: "home",
+              commandId: CommandId.make(randomUUID()),
+            });
+            await navigate({
+              to: "/$environmentId/$threadId",
+              params: { environmentId, threadId: result.threadId },
+              replace: true,
+            });
+          } catch {
+            await navigate({
+              to: "/bots",
+              search: { env: environmentId, section: "home", bot: created.id },
+              replace: true,
+            });
+          }
         }}
       />
     </SidebarInset>

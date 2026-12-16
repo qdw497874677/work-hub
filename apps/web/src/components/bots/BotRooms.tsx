@@ -25,7 +25,7 @@ import {
   SquareIcon,
 } from "lucide-react";
 import { part, plural, T, useGT } from "gt-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
@@ -80,6 +80,7 @@ import { Textarea } from "../ui/textarea";
 import { BotAvatarBadge } from "./BotProfileForm";
 import { useBotCommands } from "./botCommands";
 import { findRoomMentionQuery, insertRoomMention, type RoomMentionQuery } from "./botPresentation";
+import { createRetryableItemCommand } from "./retryableItemCommand";
 
 export function BotRooms({
   environmentId,
@@ -96,10 +97,8 @@ export function BotRooms({
   const gt = useGT();
   const navigate = useNavigate();
   const [snapshot, setSnapshot] = useState<BotRoomsSnapshot | null>(null);
-  const [selected, setSelected] = useState<BotRoomId | null>(initialRoomId);
-  const selectedRef = useRef<BotRoomId | null>(initialRoomId);
-  const [rootId, setRootId] = useState<BotPostId | null>(initialRootId);
-  const rootRef = useRef<BotPostId | null>(initialRootId);
+  const selected = initialRoomId;
+  const rootId = initialRootId;
   const [detail, setDetail] = useState<BotRoomDetail | null>(null);
   const [earlierCursor, setEarlierCursor] = useState<BotPostId | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -118,30 +117,19 @@ export function BotRooms({
   const [roomName, setRoomName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const composerRef = useRef<{ reply: (handle: string) => void }>(null);
 
   async function refresh() {
     setSnapshot(await commands.rooms());
   }
 
   function openRoom(roomId: BotRoomId) {
-    if (roomId === selectedRef.current && rootRef.current === null) return;
-    selectedRef.current = roomId;
-    rootRef.current = null;
-    setSelected(roomId);
-    setRootId(null);
-    setDetail(null);
-    setEarlierCursor(null);
-    setLoadingEarlier(false);
+    if (roomId === selected && rootId === null) return;
+    void navigate({ to: "/bots", search: { env: environmentId, section: "rooms", room: roomId } });
   }
 
   function clearRoom() {
-    selectedRef.current = null;
-    rootRef.current = null;
-    setSelected(null);
-    setRootId(null);
-    setDetail(null);
-    setEarlierCursor(null);
-    setLoadingEarlier(false);
+    void navigate({ to: "/bots", search: { env: environmentId, section: "rooms" } });
   }
 
   async function act(action: () => Promise<void>) {
@@ -164,7 +152,7 @@ export function BotRooms({
     let running = false;
     let pending = false;
     let loading = false;
-    const valid = () => active && selectedRef.current === selected && rootRef.current === rootId;
+    const valid = () => active;
     const scope = rootId ? { rootId } : {};
     const publish = () => {
       if (!valid()) return;
@@ -272,7 +260,7 @@ export function BotRooms({
       if (loadEarlierRef.current === loadEarlier) loadEarlierRef.current = null;
       unsubscribe();
     };
-  }, [commands, selected, rootId, selectedRef, rootRef, refreshRoomRef, loadEarlierRef]);
+  }, [commands, selected, rootId, refreshRoomRef, loadEarlierRef]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the history scroll position with appended and prepended posts
   useLayoutEffect(() => {
@@ -608,21 +596,34 @@ export function BotRooms({
                           </time>
                         </div>
                         {item.author.kind === "bot" ? (
-                          <Button
-                            variant="link"
-                            size="xs"
-                            onClick={() =>
-                              void navigate({
-                                to: "/$environmentId/$threadId",
-                                params: {
-                                  environmentId,
-                                  threadId: item.author.kind === "bot" ? item.author.threadId : "",
-                                },
-                              })
-                            }
-                          >
-                            <T>Open thread</T>
-                          </Button>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="link"
+                              size="xs"
+                              disabled={!commands.canWrite || !authorBot}
+                              onClick={() => {
+                                if (authorBot) composerRef.current?.reply(authorBot.handle);
+                              }}
+                            >
+                              <T>Mention</T>
+                            </Button>
+                            <Button
+                              variant="link"
+                              size="xs"
+                              onClick={() =>
+                                void navigate({
+                                  to: "/$environmentId/$threadId",
+                                  params: {
+                                    environmentId,
+                                    threadId:
+                                      item.author.kind === "bot" ? item.author.threadId : "",
+                                  },
+                                })
+                              }
+                            >
+                              <T>Open thread</T>
+                            </Button>
+                          </div>
                         ) : null}
                       </div>
                       <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
@@ -685,12 +686,12 @@ export function BotRooms({
 
             <RoomComposer
               key={`${environmentId}:${detail.room.id}`}
+              ref={composerRef}
               environmentId={environmentId}
               roomId={detail.room.id}
               members={groupMembers}
               commands={commands}
               onAccepted={async () => {
-                if (selectedRef.current !== detail.room.id || rootRef.current !== rootId) return;
                 if (rootId) openRoom(detail.room.id);
                 else {
                   followHistoryRef.current = true;
@@ -793,12 +794,14 @@ function RoomPostAttachments({
 }
 
 function RoomComposer({
+  ref,
   environmentId,
   roomId,
   members,
   commands,
   onAccepted,
 }: {
+  ref: Ref<{ reply: (handle: string) => void }>;
   environmentId: EnvironmentId;
   roomId: BotRoomId;
   members: readonly BotProfile[];
@@ -820,6 +823,34 @@ function RoomComposer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
+  const [postCommand] = useState(createRetryableItemCommand);
+
+  useImperativeHandle(ref, () => ({
+    reply(handle) {
+      if (busy || !commands.canWrite) return;
+      const mentionPattern = new RegExp(
+        `(^|[^\\p{L}\\p{N}_.@\\\\])@${handle}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_-])`,
+        "iu",
+      );
+      const existing = mentionPattern.exec(text);
+      const separator = text && !/\s$/u.test(text) ? " " : "";
+      const { nextText, nextCursor } = existing
+        ? { nextText: text, nextCursor: existing.index + existing[0].length }
+        : insertRoomMention(text, { start: text.length, end: text.length, query: "" }, handle);
+      const finalText = existing ? nextText : `${text}${separator}${nextText.slice(text.length)}`;
+      if (finalText !== text) postCommand.invalidate();
+      setText(finalText);
+      setMentionQuery(null);
+      setMentionIndex(0);
+      queueMicrotask(() => {
+        const node = textareaRef.current;
+        if (!node) return;
+        const cursor = nextCursor + (existing ? 0 : separator.length);
+        node.focus();
+        node.setSelectionRange(cursor, cursor);
+      });
+    },
+  }));
 
   const mentionCandidates = (() => {
     if (!mentionQuery) return [];
@@ -853,6 +884,7 @@ function RoomComposer({
     mentionCandidates.length === 0 ? 0 : Math.min(mentionIndex, mentionCandidates.length - 1);
 
   const updateAttachments = (next: RoomAttachment[]) => {
+    postCommand.invalidate();
     attachmentsRef.current = next;
     setAttachments(next);
   };
@@ -874,6 +906,7 @@ function RoomComposer({
   function pickMention(handle: string) {
     if (!mentionQuery) return;
     const { nextText, nextCursor } = insertRoomMention(text, mentionQuery, handle);
+    if (nextText !== text) postCommand.invalidate();
     setText(nextText);
     setMentionQuery(null);
     setMentionIndex(0);
@@ -968,12 +1001,10 @@ function RoomComposer({
       setError(gt`Retry or remove failed uploads before sending.`);
       return;
     }
-    await commands.post({
-      roomId,
-      commandId: CommandId.make(randomUUID()),
-      text,
-      attachments: uploaded,
-    });
+    await postCommand.run(
+      { roomId, text, attachmentIds: staged.map((item) => item.id) },
+      ({ commandId }) => commands.post({ roomId, commandId, text, attachments: uploaded }),
+    );
     releaseDraftAttachments(staged);
     for (const attachment of staged)
       if (attachment.type === "image") URL.revokeObjectURL(attachment.previewUrl);
@@ -1062,6 +1093,7 @@ function RoomComposer({
             onChange={(event) => {
               const nextValue = event.target.value;
               const cursor = event.target.selectionStart ?? nextValue.length;
+              if (nextValue !== text) postCommand.invalidate();
               setText(nextValue);
               setMentionQuery(findRoomMentionQuery(nextValue, cursor));
               setMentionIndex(0);
@@ -1185,7 +1217,7 @@ function GroupForm({
 }) {
   const [name, setName] = useState(group?.name ?? "");
   const [botIds, setBotIds] = useState<readonly BotId[]>(group?.botIds ?? []);
-  const [reply, setReply] = useState(group?.defaultReply.mode ?? "mention-only");
+  const [reply, setReply] = useState(group?.defaultReply.mode ?? "designated");
   const [designated, setDesignated] = useState<BotId | null>(
     group?.defaultReply.mode === "designated" ? group.defaultReply.botId : null,
   );
@@ -1267,11 +1299,21 @@ function GroupForm({
                       </span>
                       <Checkbox
                         checked={checked}
-                        onCheckedChange={(next) =>
-                          setBotIds(
-                            next ? [...botIds, bot.id] : botIds.filter((id) => id !== bot.id),
-                          )
-                        }
+                        onCheckedChange={(next) => {
+                          const nextIds = next
+                            ? [...botIds, bot.id]
+                            : botIds.filter((id) => id !== bot.id);
+                          setBotIds(nextIds);
+                          if (
+                            reply === "designated" &&
+                            (!designated || !nextIds.includes(designated))
+                          ) {
+                            setDesignated(
+                              nextIds.find((id) => bots.some((b) => b.id === id && !b.paused)) ??
+                                null,
+                            );
+                          }
+                        }}
                       />
                     </label>
                   );
@@ -1287,7 +1329,14 @@ function GroupForm({
             <Select
               value={reply}
               onValueChange={(value) => {
-                if (value) setReply(value);
+                if (value) {
+                  setReply(value);
+                  if (value === "designated" && (!designated || !botIds.includes(designated))) {
+                    setDesignated(
+                      botIds.find((id) => bots.some((b) => b.id === id && !b.paused)) ?? null,
+                    );
+                  }
+                }
               }}
             >
               <SelectTrigger size="sm">
@@ -1328,7 +1377,7 @@ function GroupForm({
                 </SelectTrigger>
                 <SelectPopup>
                   {bots
-                    .filter((b) => botIds.includes(b.id))
+                    .filter((b) => botIds.includes(b.id) && (!b.paused || b.id === designated))
                     .map((b) => (
                       <SelectItem key={b.id} value={b.id}>
                         {b.displayName}

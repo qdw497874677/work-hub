@@ -62,6 +62,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsThreadBindings]: "bots",
   [WS_METHODS.botsGetWork]: "bots",
   [WS_METHODS.botsAttentionFailures]: "bots",
+  [WS_METHODS.botsDecideOffer]: "bots",
   [WS_METHODS.botsCreateWork]: "bots",
   [WS_METHODS.botsUpdateWork]: "bots",
   [WS_METHODS.botsDispatchWork]: "bots",

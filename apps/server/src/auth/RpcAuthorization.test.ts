@@ -280,6 +280,21 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("reserves offer decisions and worker model overrides for full clients", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.botsDecideOffer, { decision: "send" })).toEqual(
+      AuthStandardClientScopes,
+    );
+    const dispatch = { workId: "item", commandId: "launch", text: "Check the change" };
+    expect(clientRpcRequiredScopes(WS_METHODS.botsDispatchWork, dispatch)).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.botsDispatchWork, {
+        ...dispatch,
+        modelSelection: { instanceId: "custom", model: "other" },
+      }),
+    ).toEqual(AuthStandardClientScopes);
+  });
   it("keeps Bot Home files behind filesystem and Bot permissions", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.botsReadHome)).toBe(AuthFilesystemReadScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.botsSaveHome)).toBe(AuthFilesystemWriteScope);

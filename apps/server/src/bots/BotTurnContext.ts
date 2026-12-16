@@ -149,6 +149,11 @@ const make = Effect.gen(function* () {
                 "If workhub_bot_stage (or any tool ending in workhub_bot_stage; via tool_search/tool_call when deferred) is available, it can stage actions; otherwise do not dispatch. Its request argument is a string containing one JSON object. Staged actions are not executed until the verified turn completes; do not promise a result or infer project IDs.",
                 'Available requests: {"type":"create_work","projectId":"…","title":"…","acceptance":"…"}; {"type":"create_and_dispatch_work","projectId":"…","title":"…","acceptance":"…","text":"…"}; {"type":"dispatch_work","workId":"…","text":"…"}. Dispatch requests accept optional mode ("worktree" by default, or "direct" with grant) and baseRef. {"type":"update_work","workId":"…","status":"…","waitingReason":null,"comment":"…"} (waitingReason may be a string or null).',
                 'To create a schedule: {"type":"create_schedule","title":"…","prompt":"…","enabled":true,"schedule":{"type":"interval","everyMs":60000},"target":{"type":"current_home"}}. Schedule may instead be {"type":"once","runAt":"ISO-8601 with offset"}, {"type":"fixed_time","timeOfDay":"HH:mm","weekdays":[1,2,3,4,5]}, or {"type":"webhook"} without credentials. Target may be {"type":"thread","threadId":"…"}; optional resultTarget is null or a thread target. source "template_import" forces the schedule paused. Do not include credentials or infer thread IDs.',
+                owner.kind === "chat" &&
+                source === "person" &&
+                (input.creationSource === "web" || input.creationSource === "mobile")
+                  ? 'Only when the owner asks to create a new Bot, propose a draft with {"type":"propose_bot","handle":"helper","displayName":"Helper","purpose":"…"}. Use a unique lowercase handle. This creates only a review card after the turn, never a Bot. The owner decides whether to create it.'
+                  : "",
                 owner.kind === "room"
                   ? "In a room respond using your native final answer or NO_REPLY, not reply_to_source."
                   : input.senderThreadId !== undefined || input.linkedSender !== undefined
@@ -181,7 +186,7 @@ const make = Effect.gen(function* () {
         input.senderThreadId !== undefined ||
         input.linkedSender !== undefined
           ? ""
-          : 'If workhub_bot_stage (or any tool ending in workhub_bot_stage; via tool_search/tool_call when deferred) is available, an explicit request may be staged using its request argument as a string containing one JSON object: {"type":"ask_bot","handle":"…","text":"…"}. Only use a canonical @handle in the original owner message; do not send automatically. Staged actions are not executed until the verified turn completes. Otherwise do not dispatch, and do not promise a result.',
+          : 'If workhub_bot_stage (or any tool ending in workhub_bot_stage; via tool_search/tool_call when deferred) is available, an explicit request to ask a Bot may be staged using its request argument as a string containing one JSON object: {"type":"ask_bot","handle":"…","text":"…"}. Only use a canonical @handle in the original owner message. This prepares a draft after the verified turn completes. Only the owner can confirm sending. Do not claim it was sent or promise a result.',
       ]
         .filter(Boolean)
         .join("\n\n");

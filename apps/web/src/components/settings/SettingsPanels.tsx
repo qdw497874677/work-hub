@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_UNIFIED_SETTINGS,
+  MAX_BOT_WORKER_LIMIT,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -100,6 +101,8 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -867,6 +870,7 @@ function AutoSettleDaysInput({
 }
 
 export function GeneralSettingsPanel() {
+  const mixedWorkerLimit = useScopedSettingsMixed(["botWorkerLimit"]);
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
@@ -901,6 +905,55 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
+      <SettingsSection id="bots" title={gt`Bots`}>
+        <SettingsRow
+          serverScoped
+          {...setting("bots-beta")}
+          settingKeys={["botsEnabled"]}
+          description={gt`Enable bots and group chats on this device. Turning this off keeps your data. Pause schedules and stop running workers separately.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["botsEnabled"]}
+              checked={settings.botsEnabled}
+              onCheckedChange={(checked) => updateSettings({ botsEnabled: Boolean(checked) })}
+              aria-label={gt`Bots`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("bot-worker-limit")}
+          settingKeys={["botWorkerLimit"]}
+          description={gt`Applies across all projects on this device. Lowering the limit does not stop running workers.`}
+          control={
+            <div className="w-24">
+              <NumberField
+                size="sm"
+                min={1}
+                max={MAX_BOT_WORKER_LIMIT}
+                value={mixedWorkerLimit ? null : settings.botWorkerLimit}
+                onValueCommitted={(value) => {
+                  if (
+                    value === null ||
+                    !Number.isInteger(value) ||
+                    (!mixedWorkerLimit && value === settings.botWorkerLimit)
+                  )
+                    return;
+                  updateSettings({ botWorkerLimit: value });
+                }}
+              >
+                <NumberFieldGroup>
+                  <NumberFieldInput
+                    aria-label={gt`Concurrent workers per bot`}
+                    placeholder={mixedWorkerLimit ? gt`Mixed` : undefined}
+                    onKeyDown={commitNumberFieldOnEnter}
+                  />
+                </NumberFieldGroup>
+              </NumberField>
+            </div>
+          }
+        />
+      </SettingsSection>
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />
         <SettingsRow

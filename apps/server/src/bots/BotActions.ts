@@ -1,11 +1,17 @@
+// @effect-diagnostics nodeBuiltinImport:off - approval commands require random identifiers.
+import * as NodeCrypto from "node:crypto";
 import {
   BotError,
+  type BotId,
   CommandId,
   MessageId,
   OrchestrationV2ConversationMessageJson,
   RunId,
   ThreadId,
+  BotOffer,
+  BotOfferResult,
   type BotWorkSource,
+  type BotOfferDecision,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -29,6 +35,15 @@ const decodeRequest = (request: string) =>
 const decodeMessage = Schema.decodeEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
 );
+const offerJson = Schema.fromJsonString(BotOffer);
+const resultJson = Schema.fromJsonString(BotOfferResult);
+const encodeOffer = Schema.encodeEffect(offerJson);
+const decodeOffer = Schema.decodeEffect(offerJson);
+const encodeResult = Schema.encodeEffect(resultJson);
+const decodeResult = Schema.decodeEffect(resultJson);
+const encodeDecision = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const invalidOfferData = () =>
+  new BotError({ reason: "unavailable", detail: "Cannot read or save Bot offer." });
 const terminalProofLifetimeMs = 24 * 60 * 60 * 1_000;
 
 export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
@@ -42,6 +57,99 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
   const store = yield* makeBotActionStore;
   const { profiles, rooms, native, work, scheduled } = deps;
 
+  const commandReceipt = (commandId: string) =>
+    sql<{
+      readonly aggregate_kind: string;
+      readonly aggregate_id: string;
+      readonly command_type: string;
+      readonly status: string;
+    }>`SELECT aggregate_kind, aggregate_id, command_type, status FROM orchestration_command_receipts WHERE command_id = ${commandId}`.pipe(
+      Effect.map(([receipt]) => receipt ?? null),
+    );
+
+  const sourceMessage = Effect.fn("BotActions.sourceMessage")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    receipt: string,
+  ) {
+    const [record] = yield* sql<{ payload: string; interaction_mode: string | null }>`
+      SELECT m.payload_json AS payload,
+        json_extract(a.payload_json, '$.startedModes.interactionMode') AS interaction_mode
+      FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_projection_threads th ON th.thread_id = r.thread_id
+        AND th.archived_at IS NULL AND th.deleted_at IS NULL
+        AND json_extract(th.payload_json, '$.linkOrigin') IS NULL
+      JOIN orchestration_v2_projection_run_attempts a
+        ON a.attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
+        AND a.run_id = r.run_id AND a.thread_id = r.thread_id AND a.status = 'completed'
+      JOIN orchestration_v2_projection_messages m
+        ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+        AND m.thread_id = r.thread_id AND m.role = 'user'
+      WHERE r.run_id = ${runId} AND r.thread_id = ${threadId} AND r.status = 'completed'
+        AND (SELECT count(*) FROM orchestration_v2_projection_run_attempts x WHERE x.run_id = r.run_id AND x.thread_id = r.thread_id) = 1
+        AND 1 = (
+          SELECT count(*) FROM bot_action_store s
+          JOIN orchestration_v2_projection_provider_turns t
+            ON t.thread_id = r.thread_id AND t.run_attempt_id = a.attempt_id
+            AND (a.provider_turn_id IS NULL OR t.provider_turn_id = a.provider_turn_id)
+            AND t.provider_thread_id = a.provider_thread_id AND t.node_id = a.root_node_id
+            AND t.status = 'completed'
+          WHERE s.receipt = ${receipt} AND s.thread_id = r.thread_id AND s.run_id = r.run_id
+            AND (s.staged_run_id = r.run_id OR (s.staged_run_id IS NULL
+              AND json_extract(t.payload_json, '$.botActionProviderSessionId') = s.provider_session_id
+              AND EXISTS (SELECT 1 FROM json_each(t.payload_json, '$.botActionReceipts') proof
+                WHERE json_extract(proof.value, '$.receipt') = s.receipt
+                  AND json_extract(proof.value, '$.requestSha256') = s.request_sha256)))
+        )
+    `;
+    if (record === undefined) return yield* actionError("The source run is no longer available.");
+    if (record.interaction_mode !== "default")
+      return yield* actionError("The source run does not allow Bot actions.");
+    const message = yield* decodeMessage(record.payload);
+    if (
+      message.createdBy !== "user" ||
+      (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+      message.senderThreadId !== undefined ||
+      message.linkedSender !== undefined ||
+      message.scheduledTaskId !== undefined ||
+      message.notification !== undefined ||
+      message.idleCompaction !== undefined ||
+      message.workflowScript === true ||
+      message.delegatedCompletion !== undefined
+    )
+      return yield* actionError("Only the original owner message permits this request.");
+    return message;
+  });
+
+  const validateOffer = Effect.fn("BotActions.validateOffer")(function* (
+    offer: BotOffer,
+    sourceBotId: string | null,
+  ) {
+    yield* profiles.requireEnabled;
+    const message = yield* sourceMessage(offer.sourceThreadId, offer.runId, offer.receipt);
+    const binding = yield* profiles.ownership.lookup(offer.sourceThreadId);
+    if (offer.type === "propose_bot") {
+      if (binding === null || binding.kind !== "chat" || binding.botId !== sourceBotId)
+        return yield* actionError("Only the original Bot chat can propose a Bot.");
+      yield* profiles.requireActive(binding.botId);
+      return;
+    }
+    if (binding !== null) return yield* actionError("Only an owner conversation can ask a Bot.");
+    const bot = yield* profiles.requireActive(offer.botId);
+    if (bot.handle !== offer.handle) return yield* actionError("The target Bot has changed.");
+    const members = (yield* profiles.list)
+      .filter((member) => !member.paused)
+      .map((member) => ({ botId: member.id, handle: member.handle, displayName: member.handle }));
+    const { recipientBotIds } = resolveRoomMentions({
+      text: message.text,
+      members,
+      senderBotId: "",
+      defaultReply: { mode: "mention-only" },
+    });
+    if (!recipientBotIds.includes(offer.botId))
+      return yield* actionError("The owner did not mention this Bot in the original message.");
+  });
+
   const stage = Effect.fn("BotActions.stage")(function* (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: string;
@@ -54,7 +162,11 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     if (binding === null && request.type !== "ask_bot")
       return yield* actionError("Only Bot chats and active room turns can manage Bot work.");
     if (binding !== null) {
-      if ((binding.kind !== "chat" && binding.kind !== "room") || request.type === "ask_bot")
+      if (
+        (binding.kind !== "chat" && binding.kind !== "room") ||
+        request.type === "ask_bot" ||
+        (request.type === "propose_bot" && binding.kind !== "chat")
+      )
         return yield* actionError("This action is not available in this thread.");
       yield* profiles.requireActive(binding.botId);
     }
@@ -72,6 +184,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     readonly threadId: string;
     readonly runId: string;
     readonly request: string;
+    readonly createdAt: number;
   }) {
     yield* profiles.requireEnabled;
     const threadId = ThreadId.make(action.threadId);
@@ -79,6 +192,57 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     const commandId = CommandId.make(action.receipt);
     const request = yield* decodeRequest(action.request);
     const binding = yield* profiles.ownership.lookup(threadId);
+    if (request.type === "ask_bot" || request.type === "propose_bot") {
+      if (request.type === "ask_bot") {
+        const receipt = yield* commandReceipt(action.receipt);
+        if (receipt !== null) {
+          const [target] = yield* sql<{ readonly thread_id: string }>`
+            SELECT c.thread_id FROM bot_chats c JOIN bot_profiles b ON b.id = c.bot_id
+            WHERE c.thread_id = ${receipt.aggregate_id} AND b.handle = ${request.handle}
+          `;
+          if (
+            receipt.aggregate_kind === "thread" &&
+            receipt.command_type === "message.dispatch" &&
+            receipt.status === "accepted" &&
+            target !== undefined
+          )
+            return;
+          return yield* actionError(
+            "The earlier Bot send was not accepted for the expected target.",
+          );
+        }
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const expiresAt = action.createdAt + terminalProofLifetimeMs;
+      if (now >= expiresAt) return yield* actionError("The offer has expired.");
+      let offer: BotOffer;
+      if (request.type === "ask_bot") {
+        const target = (yield* profiles.list).find(
+          (bot) => bot.handle === request.handle && !bot.paused,
+        );
+        if (target === undefined)
+          return yield* actionError("The target Bot is no longer available.");
+        offer = {
+          receipt: action.receipt,
+          sourceThreadId: threadId,
+          runId,
+          expiresAt,
+          ...request,
+          botId: target.id,
+        };
+      } else {
+        offer = { receipt: action.receipt, sourceThreadId: threadId, runId, expiresAt, ...request };
+      }
+      const sourceBotId =
+        request.type === "propose_bot" && binding?.kind === "chat" ? binding.botId : null;
+      yield* validateOffer(offer, sourceBotId);
+      const commandId = `workhub-bot-offer:${NodeCrypto.randomUUID()}`;
+      const encodedOffer = yield* encodeOffer(offer).pipe(Effect.mapError(invalidOfferData));
+      yield* sql`INSERT INTO bot_offers (receipt, thread_id, run_id, offer_json, expires_at, command_id, source_bot_id)
+        VALUES (${action.receipt}, ${threadId}, ${runId}, ${encodedOffer}, ${expiresAt}, ${commandId}, ${sourceBotId})
+        ON CONFLICT(receipt) DO NOTHING`;
+      return;
+    }
     // A recorded run may have been rolled back or removed before crash recovery.
     const [record] = yield* sql<{
       readonly payload: string;
@@ -99,47 +263,6 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     if (record.interaction_mode !== "default")
       return yield* actionError("The source run does not allow Bot actions.");
     const message = yield* decodeMessage(record.payload);
-    if (request.type === "ask_bot") {
-      if (
-        binding !== null ||
-        message.createdBy !== "user" ||
-        message.senderThreadId !== undefined ||
-        message.linkedSender !== undefined ||
-        message.scheduledTaskId !== undefined
-      )
-        return yield* actionError("Only the original owner mention permits this request.");
-      const members = (yield* profiles.list)
-        .filter((bot) => !bot.paused)
-        .map((bot) => ({
-          botId: bot.id,
-          handle: bot.handle,
-          displayName: bot.handle,
-        }));
-      const target = members.find((bot) => bot.handle === request.handle);
-      const { recipientBotIds } = resolveRoomMentions({
-        text: message.text,
-        members,
-        senderBotId: "",
-        defaultReply: { mode: "mention-only" },
-      });
-      if (target === undefined || !recipientBotIds.includes(target.botId))
-        return yield* actionError("The owner did not mention this Bot in the original message.");
-      const chat = yield* profiles.openChatLocked({
-        botId: target.botId,
-        target: "home",
-        commandId,
-      });
-      yield* native.send({
-        threadId: chat.threadId,
-        messageId: MessageId.make(commandId),
-        commandId,
-        senderThreadId: threadId,
-        createdBy: "agent",
-        text: request.text,
-        attachments: [],
-      });
-      return;
-    }
     if (binding === null || (binding.kind !== "chat" && binding.kind !== "room"))
       return yield* actionError("Only Bot chats and active room turns can manage Bot work.");
     yield* profiles.requireActive(binding.botId);
@@ -323,8 +446,8 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
           WHERE s.run_id IS NULL AND s.staged_run_id IS NOT NULL
             AND s.created_at > ${now - terminalProofLifetimeMs}
             ${threadId === undefined ? sql`` : sql`AND s.thread_id = ${threadId}`}
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_provider_turns t
+            AND 1 = (
+              SELECT count(*) FROM orchestration_v2_projection_provider_turns t
               WHERE t.thread_id = r.thread_id
                 AND t.run_attempt_id = a.attempt_id
                 AND (a.provider_turn_id IS NULL OR t.provider_turn_id = a.provider_turn_id)
@@ -390,5 +513,130 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     );
   });
 
-  return { stage, reconcile };
+  type OfferRow = {
+    readonly offer_json: string;
+    readonly source_bot_id: string | null;
+    readonly expires_at: number;
+    readonly command_id: string;
+    readonly target_thread_id: string | null;
+    readonly decision_json: string | null;
+    readonly result_json: string | null;
+  };
+  const offers = profiles.withAdmission(
+    Effect.gen(function* () {
+      yield* profiles.requireEnabled;
+      const now = yield* Clock.currentTimeMillis;
+      const rows =
+        yield* sql<OfferRow>`SELECT * FROM bot_offers WHERE result_json IS NULL AND expires_at > ${now} ORDER BY rowid`;
+      const result: BotOffer[] = [];
+      for (const row of rows) {
+        const offer = yield* decodeOffer(row.offer_json).pipe(
+          Effect.tap((offer) => validateOffer(offer, row.source_bot_id)),
+          Effect.orElseSucceed(() => null),
+        );
+        if (offer !== null) result.push(offer);
+      }
+      return result as readonly BotOffer[];
+    }),
+  );
+
+  const decideOffer = Effect.fn("BotActions.decideOffer")(function* (input: BotOfferDecision) {
+    return yield* profiles.withAdmission(
+      Effect.gen(function* () {
+        yield* profiles.requireEnabled;
+        const [row] =
+          yield* sql<OfferRow>`SELECT * FROM bot_offers WHERE receipt = ${input.receipt} AND thread_id = ${input.sourceThreadId}`;
+        if (row === undefined) return yield* actionError("Offer not found.");
+        const decision = yield* encodeDecision(input).pipe(Effect.mapError(invalidOfferData));
+        if (row.decision_json !== null && row.decision_json !== decision)
+          return yield* actionError("The offer has already been decided.");
+        if (row.result_json !== null)
+          return yield* decodeResult(row.result_json).pipe(Effect.mapError(invalidOfferData));
+        if (row.decision_json !== null && input.decision === "send") {
+          const receipt = yield* commandReceipt(row.command_id);
+          if (receipt !== null) {
+            if (
+              row.target_thread_id === null ||
+              receipt.aggregate_kind !== "thread" ||
+              receipt.aggregate_id !== row.target_thread_id ||
+              receipt.command_type !== "message.dispatch" ||
+              receipt.status !== "accepted"
+            )
+              return yield* actionError("The Bot send was not accepted for the expected target.");
+            const result: BotOfferResult = {
+              status: "sent",
+              threadId: ThreadId.make(row.target_thread_id),
+            };
+            const encodedResult = yield* encodeResult(result).pipe(
+              Effect.mapError(invalidOfferData),
+            );
+            yield* sql`UPDATE bot_offers SET result_json = ${encodedResult} WHERE receipt = ${input.receipt}`;
+            return result;
+          }
+        }
+        if (row.decision_json !== null && input.decision === "create") {
+          const [created] = yield* sql<{
+            id: BotId;
+          }>`SELECT id FROM bot_profiles WHERE command_id = ${row.command_id}`;
+          if (created !== undefined) {
+            const result: BotOfferResult = { status: "created", botId: created.id };
+            const encodedResult = yield* encodeResult(result).pipe(
+              Effect.mapError(invalidOfferData),
+            );
+            yield* sql`UPDATE bot_offers SET result_json = ${encodedResult} WHERE receipt = ${input.receipt}`;
+            return result;
+          }
+        }
+        const now = yield* Clock.currentTimeMillis;
+        if (now >= row.expires_at) return yield* actionError("The offer has expired.");
+        const offer = yield* decodeOffer(row.offer_json).pipe(Effect.mapError(invalidOfferData));
+        if (input.decision === "send" && (offer.type !== "ask_bot" || input.botId !== offer.botId))
+          return yield* actionError("The target Bot does not match the offer.");
+        if (input.decision === "create" && offer.type !== "propose_bot")
+          return yield* actionError("This offer cannot create a Bot.");
+        if (input.decision !== "reject") yield* validateOffer(offer, row.source_bot_id);
+        if (input.decision === "create" && row.decision_json === null) {
+          const [collision] = yield* sql<{
+            readonly id: string;
+          }>`SELECT id FROM bot_profiles WHERE handle = ${input.profile.handle}`;
+          if (collision !== undefined)
+            return yield* new BotError({
+              reason: "conflict",
+              detail: "This handle has already been used.",
+            });
+        }
+        yield* sql`UPDATE bot_offers SET decision_json = ${decision} WHERE receipt = ${input.receipt} AND decision_json IS NULL`;
+        const commandId = CommandId.make(row.command_id);
+        let result: BotOfferResult;
+        if (input.decision === "reject") {
+          result = { status: "rejected" };
+        } else if (input.decision === "send" && offer.type === "ask_bot") {
+          const chat = yield* profiles.openChatLocked({
+            botId: offer.botId,
+            target: "home",
+            commandId,
+          });
+          yield* sql`UPDATE bot_offers SET target_thread_id = ${chat.threadId} WHERE receipt = ${input.receipt}`;
+          yield* native.send({
+            threadId: chat.threadId,
+            messageId: MessageId.make(commandId),
+            commandId,
+            senderThreadId: offer.sourceThreadId,
+            createdBy: "agent",
+            text: offer.text,
+            attachments: [],
+          });
+          result = { status: "sent", threadId: chat.threadId };
+        } else if (input.decision === "create") {
+          const bot = yield* profiles.createLocked({ ...input.profile, commandId });
+          result = { status: "created", botId: bot.id };
+        } else return yield* actionError("Invalid offer decision.");
+        const encodedResult = yield* encodeResult(result).pipe(Effect.mapError(invalidOfferData));
+        yield* sql`UPDATE bot_offers SET result_json = ${encodedResult} WHERE receipt = ${input.receipt}`;
+        return result;
+      }),
+    );
+  });
+
+  return { stage, reconcile, offers, decideOffer };
 });

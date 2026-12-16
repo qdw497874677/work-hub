@@ -66,11 +66,13 @@ const make = Effect.gen(function* () {
 
   const readEnabled = settings.getSettings.pipe(
     Effect.map((value) => value.botsEnabled),
-    Effect.mapError(() => fail("unavailable", "Bot Labs setting is unavailable.")),
+    Effect.mapError(() => fail("unavailable", "Bot settings are unavailable.")),
   );
   const requireEnabled = readEnabled.pipe(
     Effect.flatMap((enabled) =>
-      enabled ? Effect.void : Effect.fail(fail("disabled", "Enable Bots in Labs first.")),
+      enabled
+        ? Effect.void
+        : Effect.fail(fail("disabled", "Enable Bots in General settings first.")),
     ),
   );
   const decodeProfile = Schema.decodeUnknownEffect(BotProfile);
@@ -160,29 +162,27 @@ const make = Effect.gen(function* () {
     return { bot, homeProjectId, chats, grants };
   });
 
-  const create = Effect.fn("BotProfiles.create")(function* (input: BotCreateInput) {
-    return yield* withAdmission(
-      Effect.gen(function* () {
-        yield* requireEnabled;
-        const [prior] = yield* database(sql<ProfileRow & { readonly deleted_at: string | null }>`
+  const createLocked = Effect.fn("BotProfiles.createLocked")(function* (input: BotCreateInput) {
+    yield* requireEnabled;
+    const [prior] = yield* database(sql<ProfileRow & { readonly deleted_at: string | null }>`
         SELECT * FROM bot_profiles WHERE command_id = ${input.commandId}
       `);
-        if (prior !== undefined) {
-          if (prior.deleted_at !== null || prior.handle !== input.handle) {
-            return yield* fail("conflict", "This command has already been used.");
-          }
-          return yield* decode(prior);
-        }
-        const [collision] = yield* database(sql<{ readonly id: string }>`
+    if (prior !== undefined) {
+      if (prior.deleted_at !== null || prior.handle !== input.handle) {
+        return yield* fail("conflict", "This command has already been used.");
+      }
+      return yield* decode(prior);
+    }
+    const [collision] = yield* database(sql<{ readonly id: string }>`
         SELECT id FROM bot_profiles WHERE handle = ${input.handle}
       `);
-        if (collision !== undefined)
-          return yield* fail("conflict", "This handle has already been used.");
-        const id = yield* stableKey("bot", input.commandId);
-        yield* home.ensure(id, input.purpose).pipe(Effect.mapError(mapHomeError));
-        const createdAt = yield* now;
-        const modelSelection = yield* database(encodeModelSelection(input.modelSelection));
-        const [row] = yield* database(sql<ProfileRow>`
+    if (collision !== undefined)
+      return yield* fail("conflict", "This handle has already been used.");
+    const id = yield* stableKey("bot", input.commandId);
+    yield* home.ensure(id, input.purpose).pipe(Effect.mapError(mapHomeError));
+    const createdAt = yield* now;
+    const modelSelection = yield* database(encodeModelSelection(input.modelSelection));
+    const [row] = yield* database(sql<ProfileRow>`
         INSERT INTO bot_profiles (
           id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at
         ) VALUES (
@@ -190,10 +190,9 @@ const make = Effect.gen(function* () {
           ${input.purpose}, ${modelSelection}, ${input.runtimeMode}, ${createdAt}
         ) RETURNING *
       `);
-        return row === undefined ? yield* unavailable : yield* decode(row);
-      }),
-    );
+    return row === undefined ? yield* unavailable : yield* decode(row);
   });
+  const create = (input: BotCreateInput) => withAdmission(createLocked(input));
   const updateLocked = Effect.fn("BotProfiles.update")(function* (input: BotUpdateInput) {
     yield* requireEnabled;
     const bot = yield* requireBot(input.botId);
@@ -371,6 +370,7 @@ const make = Effect.gen(function* () {
     detail,
     list,
     create,
+    createLocked,
     updateLocked,
     setGrant,
     prepare,
