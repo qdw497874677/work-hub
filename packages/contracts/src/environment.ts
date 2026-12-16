@@ -236,6 +236,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server accepts `{ type: "once" }` scheduled tasks; older servers reject them on save. */
   oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
   botWorkSchedules: Schema.optionalKey(Schema.Boolean),
+  botScheduleReviews: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */

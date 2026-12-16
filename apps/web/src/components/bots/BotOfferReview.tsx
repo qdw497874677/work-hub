@@ -1,6 +1,7 @@
 import type {
   BotOffer,
   BotOfferDecision,
+  BotScheduleReview,
   EnvironmentId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -26,11 +27,177 @@ export function ThreadBotOffers({ threadRef }: { threadRef: ScopedThreadRef }) {
   const enabled = useBotEnvironmentIds().includes(environmentId);
   const { attention, refresh } = useBotAttention(enabled ? environmentId : null);
   const offers = attention?.offers?.filter((offer) => offer.sourceThreadId === threadId);
-  if (!enabled || !offers?.length) return null;
+  const reviews = attention?.scheduleReviews?.filter(
+    (review) => review.sourceThreadId === threadId,
+  );
+  if (!enabled || (!offers?.length && !reviews?.length)) return null;
   return (
     <div className="mb-2 max-h-[min(40dvh,22rem)] overflow-y-auto overscroll-contain rounded-lg bg-background">
-      <BotOfferReview environmentId={environmentId} offers={offers} onRefresh={refresh} />
+      <BotOfferReview environmentId={environmentId} offers={offers ?? []} onRefresh={refresh} />
+      <BotScheduleReviews
+        environmentId={environmentId}
+        reviews={reviews ?? []}
+        onRefresh={refresh}
+      />
     </div>
+  );
+}
+
+export function BotScheduleReviews({
+  environmentId,
+  reviews,
+  onRefresh,
+}: {
+  environmentId: EnvironmentId;
+  reviews: readonly BotScheduleReview[];
+  onRefresh: () => void;
+}) {
+  return (
+    <div className="space-y-3">
+      {reviews.map((review) => (
+        <ScheduleReviewCard
+          key={review.receipt}
+          environmentId={environmentId}
+          review={review}
+          onRefresh={onRefresh}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ScheduleReviewCard({
+  environmentId,
+  review,
+  onRefresh,
+}: {
+  environmentId: EnvironmentId;
+  review: BotScheduleReview;
+  onRefresh: () => void;
+}) {
+  const gt = useGT();
+  const commands = useBotCommands(environmentId);
+  const settings = useEnvironmentSettings(environmentId);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<"queued" | "remembered" | "rejected" | null>(null);
+  const expiry = formatDateTimeTimestamp(
+    new Date(review.expiresAt).toISOString(),
+    settings.timestampFormat,
+  );
+  async function decide(accept: boolean) {
+    if (pending || !commands.canDecideOffer) return;
+    setPending(true);
+    setError(null);
+    try {
+      const result = await commands.decideOffer({
+        receipt: review.receipt,
+        sourceThreadId: review.sourceThreadId,
+        botId: review.botId,
+        decision:
+          review.type === "missed_run"
+            ? accept
+              ? "run_missed"
+              : "skip_missed"
+            : accept
+              ? "save_draft"
+              : "discard_draft",
+      });
+      if (
+        result.status === "queued" ||
+        result.status === "remembered" ||
+        result.status === "rejected"
+      )
+        setDone(result.status);
+      onRefresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+    setPending(false);
+  }
+  if (done)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {done === "queued" ? (
+          <T>Queued. The run may start shortly.</T>
+        ) : done === "remembered" ? (
+          <T>Memory saved.</T>
+        ) : (
+          <T>Dismissed.</T>
+        )}
+      </p>
+    );
+  return (
+    <SettingsGroup divided={false} className="space-y-3 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">
+            {review.type === "missed_run" ? (
+              <T>Missed scheduled run</T>
+            ) : (
+              <T>Suggested memory addition</T>
+            )}
+          </h3>
+          <p className="text-sm">{review.title}</p>
+        </div>
+        <Link
+          className="text-sm text-primary underline underline-offset-4"
+          to="/$environmentId/$threadId"
+          params={{ environmentId, threadId: review.sourceThreadId }}
+        >
+          <T>Open source conversation</T>
+        </Link>
+      </div>
+      <p className="text-xs text-muted-foreground">{gt`Expires: ${{ expiry }}`}</p>
+      {review.type === "missed_run" ? (
+        <p className="text-xs text-muted-foreground">{gt`Missed: ${{ time: formatDateTimeTimestamp(review.slotAt, settings.timestampFormat) }}`}</p>
+      ) : null}
+      <div className="rounded-md border bg-muted/30 p-3 text-sm whitespace-pre-wrap break-words">
+        {review.type === "memory_draft" ? (
+          review.text
+        ) : review.action === "propose_memory" ? (
+          <T>Suggest a memory addition</T>
+        ) : (
+          review.prompt
+        )}
+      </div>
+      {review.type === "missed_run" ? (
+        <p className="text-xs text-muted-foreground">
+          <T>Queueing requests a run; it may start shortly.</T>
+        </p>
+      ) : null}
+      {review.type === "missed_run" && review.resultThreadId ? (
+        <Link
+          className="text-sm text-primary underline underline-offset-4"
+          to="/$environmentId/$threadId"
+          params={{ environmentId, threadId: review.resultThreadId }}
+        >
+          <T>Open result destination</T>
+        </Link>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={pending || !commands.canDecideOffer}
+          onClick={() => void decide(false)}
+        >
+          <T>Dismiss</T>
+        </Button>
+        <Button
+          size="sm"
+          disabled={pending || !commands.canDecideOffer}
+          onClick={() => void decide(true)}
+        >
+          {review.type === "missed_run" ? <T>Queue missed run</T> : <T>Save to MEMORY.md</T>}
+        </Button>
+      </div>
+    </SettingsGroup>
   );
 }
 

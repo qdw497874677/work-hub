@@ -8,7 +8,11 @@ import type {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
-import { isBotScheduleOccurrenceMessage, ModelSelection } from "@t3tools/contracts";
+import {
+  isBotFixedSlotMessage,
+  isBotScheduleOccurrenceMessage,
+  ModelSelection,
+} from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,7 +25,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import { makeBotHome } from "./BotHome.ts";
 import { liveOrdinaryThread } from "./BotCoordination.ts";
 import { readScopedMemory } from "./BotMemory.ts";
-import { isAcceptedWorkMessage, readAcceptedWorkEvent } from "./BotWorkSchedules.ts";
+import {
+  isAcceptedWorkMessage,
+  readAcceptedWorkEvent,
+  readFixedSlotEvent,
+} from "./BotWorkSchedules.ts";
 import { resolveRoomMentions } from "./RoomMentions.ts";
 
 type TurnSource = "room-person" | "room-bot" | "schedule" | "agent" | "person" | "system";
@@ -112,13 +120,16 @@ const make = Effect.gen(function* () {
       }
       if (taskId === undefined) return false;
       const fromAcceptance = isAcceptedWorkMessage(taskId, messageId);
-      if (forwarded && !fromAcceptance) return false;
+      const fixedSlot = isBotFixedSlotMessage(taskId, messageId);
+      const occurrence = fromAcceptance || fixedSlot;
+      if ((forwarded || isBotScheduleOccurrenceMessage(messageId)) && !occurrence) return false;
       const [row] = yield* sql<{
         readonly botModel: string | null;
         readonly taskModel: string | null;
         readonly trigger: string | null;
+        readonly action: string | null;
       }>`
-        SELECT p.model_selection_json AS botModel, t.model_selection_json AS taskModel,
+        SELECT p.model_selection_json AS botModel, t.model_selection_json AS taskModel, b.action,
           json_extract(t.schedule_json, '$.type') AS "trigger"
         FROM (SELECT ${sourceThreadId} AS thread_id, ${taskId} AS task_id) turn
         LEFT JOIN bot_chats c ON c.thread_id = turn.thread_id
@@ -130,16 +141,19 @@ const make = Effect.gen(function* () {
         LEFT JOIN scheduled_tasks t ON t.task_id = b.task_id AND t.runtime_mode = ${input.runtimeMode}
         WHERE c.bot_id IS NOT NULL OR b.bot_id IS NOT NULL
       `;
-      if (row === undefined) return !fromAcceptance;
+      if (row === undefined) return !occurrence;
       if (
         row.botModel === null ||
         row.taskModel === null ||
+        row.action !== null ||
         (row.trigger === "work_accepted") !== fromAcceptance ||
         !(yield* settings.getSettings).botsEnabled
       )
         return false;
-      if (fromAcceptance) {
-        const event = yield* readAcceptedWorkEvent(sql, taskId, messageId, sourceThreadId);
+      if (occurrence) {
+        const event = fixedSlot
+          ? yield* readFixedSlotEvent(sql, taskId, messageId, sourceThreadId)
+          : yield* readAcceptedWorkEvent(sql, taskId, messageId, sourceThreadId);
         if (event === null || (forwarded && event.result_thread_id !== input.threadId))
           return false;
       }

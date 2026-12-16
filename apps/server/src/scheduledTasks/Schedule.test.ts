@@ -1,9 +1,28 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import { isSameSchedule, latestFixedTimeSlot, nextScheduledRunAt } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
+  it("finds only eligible elapsed-window slots across a repeated DST hour", () => {
+    const schedule = { type: "fixed_time" as const, timeOfDay: "01:30", weekdays: [0] };
+    const zoned = (value: string) =>
+      DateTime.makeZonedUnsafe(value, { timeZone: "America/New_York" });
+    const now = zoned("2026-11-01T07:00:00.000Z");
+    const slot = latestFixedTimeSlot(
+      schedule,
+      zoned("2026-10-25T05:30:00.000Z"),
+      now,
+      12 * 60 * 60 * 1000,
+    );
+    expect(slot && DateTime.formatIso(slot)).toBe("2026-11-01T05:30:00.000Z");
+    expect(
+      latestFixedTimeSlot(schedule, zoned("2026-11-01T06:00:00.000Z"), now, 12 * 60 * 60 * 1000),
+    ).toBeNull();
+    expect(
+      latestFixedTimeSlot(schedule, zoned("2026-10-25T05:30:00.000Z"), now, 60 * 60 * 1000),
+    ).toBeNull();
+  });
   it("skips to the next matching fixed-time weekday", () => {
     const next = nextScheduledRunAt(
       { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },

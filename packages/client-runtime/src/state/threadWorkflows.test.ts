@@ -241,6 +241,8 @@ describe("thread workflows", () => {
     const ids = [
       "scheduled-task-message:task:work-accepted:1",
       "bot-schedule-result:scheduled-task-message:task:work-accepted:1",
+      "scheduled-task-message:task:fixed-slot:2",
+      "bot-schedule-result:scheduled-task-message:task:fixed-slot:2",
       "scheduled-task-message:task:2026-01-01T00:00:00Z",
     ];
     const state = deriveThreadQueueWorkflowState({
@@ -254,6 +256,8 @@ describe("thread workflows", () => {
     } as never);
 
     expect(state.queuedRuns.map(({ isBotScheduleOccurrence }) => isBotScheduleOccurrence)).toEqual([
+      true,
+      true,
       true,
       true,
       false,

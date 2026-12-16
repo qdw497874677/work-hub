@@ -4,6 +4,8 @@ import {
   BotOffer,
   BotOfferDecision,
   BotOfferResult,
+  BOT_MISSED_RUN_WINDOW_MS,
+  isBotFixedSlotMessage,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -70,13 +72,19 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as BotSchedule from "../bots/BotSchedule.ts";
-import { isAcceptedWorkMessage, readAcceptedWorkEvent } from "../bots/BotWorkSchedules.ts";
+import {
+  isAcceptedWorkMessage,
+  readAcceptedWorkEvent,
+  readFixedSlotEvent,
+} from "../bots/BotWorkSchedules.ts";
+import { enqueueMissedRun } from "../bots/BotScheduleReviews.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
   isSameSchedule,
+  latestFixedTimeSlot,
   nextScheduledRunAt,
 } from "./Schedule.ts";
 import {
@@ -110,6 +118,9 @@ const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
+// Queued webhook snapshots written before Bot reviews omit the two nullable options.
+const comparableBinding = (binding: ScheduledTask["botSchedule"]) =>
+  binding && { missedRunPolicy: null, action: null, ...binding };
 const sameBotScheduleConfiguration = (a: ScheduledTask, b: ScheduledTask) =>
   a.createdAt === b.createdAt &&
   a.enabled === b.enabled &&
@@ -124,8 +135,8 @@ const sameBotScheduleConfiguration = (a: ScheduledTask, b: ScheduledTask) =>
   a.creationSource === b.creationSource &&
   a.webhook?.path === b.webhook?.path &&
   Equal.equals(
-    [a.schedule, a.workspaceStrategy, a.modelSelection, a.botSchedule],
-    [b.schedule, b.workspaceStrategy, b.modelSelection, b.botSchedule],
+    [a.schedule, a.workspaceStrategy, a.modelSelection, comparableBinding(a.botSchedule)],
+    [b.schedule, b.workspaceStrategy, b.modelSelection, comparableBinding(b.botSchedule)],
   );
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const WEBHOOK_DELIVERY_RETENTION = 50;
@@ -306,6 +317,8 @@ interface WorkScheduleEvent {
   readonly result_thread_id: string | null;
   readonly state: string;
   readonly started_at: string | null;
+  readonly slot_at: string | null;
+  readonly expires_at: number | null;
 }
 
 interface WebhookDeliveryRow {
@@ -687,11 +700,14 @@ export const layer = Layer.effect(
             target_type: string;
             target_thread_id: string | null;
             result_thread_id: string | null;
+            missed_run_policy: "skip" | "latest" | "ask" | null;
+            action: "propose_memory" | null;
           }
         | undefined,
     ) => {
       if (binding === undefined) return task;
       const botId = BotId.make(binding.bot_id);
+      const options = { missedRunPolicy: binding.missed_run_policy, action: binding.action };
       const resultTarget =
         binding.result_thread_id === null
           ? null
@@ -699,7 +715,12 @@ export const layer = Layer.effect(
       if (binding.target_type === "current_home")
         return {
           ...task,
-          botSchedule: { botId, target: { type: "current_home" as const }, resultTarget },
+          botSchedule: {
+            botId,
+            target: { type: "current_home" as const },
+            resultTarget,
+            ...options,
+          },
         };
       if (binding.target_type === "thread" && binding.target_thread_id !== null)
         return {
@@ -707,6 +728,7 @@ export const layer = Layer.effect(
           botSchedule: {
             botId,
             resultTarget,
+            ...options,
             target: { type: "thread" as const, threadId: ThreadId.make(binding.target_thread_id) },
           },
         };
@@ -721,8 +743,10 @@ export const layer = Layer.effect(
         target_type: string;
         target_thread_id: string | null;
         result_thread_id: string | null;
+        missed_run_policy: "skip" | "latest" | "ask" | null;
+        action: "propose_memory" | null;
       }>`
-        SELECT bot_id, target_type, target_thread_id, result_thread_id FROM bot_schedule_bindings WHERE task_id = ${task.id}
+        SELECT bot_id, target_type, target_thread_id, result_thread_id, missed_run_policy, action FROM bot_schedule_bindings WHERE task_id = ${task.id}
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.mapError((cause) =>
@@ -740,7 +764,9 @@ export const layer = Layer.effect(
         target_type: string;
         target_thread_id: string | null;
         result_thread_id: string | null;
-      }>`SELECT task_id, bot_id, target_type, target_thread_id, result_thread_id FROM bot_schedule_bindings`.pipe(
+        missed_run_policy: "skip" | "latest" | "ask" | null;
+        action: "propose_memory" | null;
+      }>`SELECT task_id, bot_id, target_type, target_thread_id, result_thread_id, missed_run_policy, action FROM bot_schedule_bindings`.pipe(
         NodeSqliteClient.readOnly,
       );
       const bindingsByTask = new Map(bindings.map((binding) => [binding.task_id, binding]));
@@ -1262,7 +1288,15 @@ export const layer = Layer.effect(
             return { task, threadId: null, dispatchFailed: false };
           }
           if (workEvent !== undefined) {
-            const [valid] = yield* sql`
+            const fixedSlot = workEvent.slot_at !== null;
+            const [valid] = fixedSlot
+              ? yield* sql`SELECT 1 FROM bot_work_schedule_events e
+                  JOIN bot_profiles p ON p.id = e.bot_id AND p.paused = 0 AND p.archived_at IS NULL AND p.deleted_at IS NULL
+                  JOIN projection_projects pr ON pr.project_id = e.project_id AND pr.project_id = 'bot-home:' || e.bot_id AND pr.deleted_at IS NULL AND pr.archived_at IS NULL
+                  JOIN bot_chats c ON c.bot_id = e.bot_id AND c.thread_id = e.thread_id
+                  JOIN orchestration_v2_projection_threads th ON th.thread_id = e.thread_id AND th.project_id = e.project_id AND th.deleted_at IS NULL AND th.archived_at IS NULL
+                  WHERE e.id = ${workEvent.id} AND e.slot_at IS NOT NULL AND e.invalidated = 0 AND e.state IN ('pending', 'running')`
+              : yield* sql`
               SELECT 1 FROM bot_work_schedule_events e
               JOIN bot_work w ON w.id = e.work_id AND w.bot_id = e.bot_id AND w.project_id = e.project_id
               JOIN bot_project_grants g ON g.bot_id = e.bot_id AND g.project_id = e.project_id
@@ -1276,7 +1310,11 @@ export const layer = Layer.effect(
             if (
               !valid ||
               !active.enabled ||
-              active.schedule.type !== "work_accepted" ||
+              (fixedSlot && active.projectId !== workEvent.project_id) ||
+              (fixedSlot
+                ? active.schedule.type !== "fixed_time" ||
+                  (binding?.missedRunPolicy !== "latest" && binding?.missedRunPolicy !== "ask")
+                : active.schedule.type !== "work_accepted") ||
               binding === undefined ||
               binding.botId !== workEvent.bot_id ||
               binding.target.type !== "thread" ||
@@ -1389,9 +1427,12 @@ export const layer = Layer.effect(
             webhook === undefined
               ? workEvent === undefined
                 ? directRunFireKey(active.id, startedAt, trigger)
-                : `${active.id}:work-accepted:${workEvent.id}`
+                : `${active.id}:${workEvent.slot_at === null ? "work-accepted" : "fixed-slot"}:${workEvent.id}`
               : `${active.id}:webhook:${webhook.deliveryId}`;
           const commandId = CommandId.make(`scheduled-task:${fireKey}`);
+          if (workEvent?.state === "running" && active.botSchedule?.action !== "propose_memory") {
+            yield* sql`SELECT command_id FROM orchestration_command_receipts WHERE command_id = ${commandId}`;
+          }
           const [pendingWebhook] =
             webhook === undefined
               ? []
@@ -1452,6 +1493,39 @@ export const layer = Layer.effect(
                         "The Bot conversation target is no longer available. Choose another conversation.",
                         { taskId: active.id },
                       );
+                    if (binding.action === "propose_memory") {
+                      if (binding.target.type !== "thread" || binding.resultTarget != null)
+                        return yield* taskError("Invalid memory proposal schedule.", {
+                          taskId: active.id,
+                        });
+                      const [committed] =
+                        workEvent?.state === "running"
+                          ? yield* sql`SELECT 1 FROM bot_memory_draft_occurrences WHERE task_id = ${active.id} AND occurrence_id = ${fireKey}`
+                          : [];
+                      if (committed !== undefined)
+                        return {
+                          threadId,
+                          projectId: active.projectId,
+                          botId: binding.botId,
+                          resultThreadId: null,
+                          receiptOnly: true,
+                        };
+                      if (
+                        workEvent?.slot_at != null &&
+                        (workEvent.expires_at === null ||
+                          DateTime.toEpochMillis(yield* localNow) >= workEvent.expires_at)
+                      )
+                        return yield* taskError("The missed run expired before execution.", {
+                          taskId: active.id,
+                        });
+                      return {
+                        threadId,
+                        projectId: active.projectId,
+                        botId: binding.botId,
+                        resultThreadId: null,
+                        receiptOnly: false,
+                      };
+                    }
                     const [accepted] =
                       pendingWebhook?.state === "running" || workEvent?.state === "running"
                         ? yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId} AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND command_type = 'message.dispatch' AND status = 'accepted'`
@@ -1472,6 +1546,14 @@ export const layer = Layer.effect(
                         resultThreadId: binding.resultTarget?.threadId ?? null,
                         receiptOnly: true,
                       };
+                    if (
+                      workEvent?.slot_at != null &&
+                      (workEvent.expires_at === null ||
+                        DateTime.toEpochMillis(yield* localNow) >= workEvent.expires_at)
+                    )
+                      return yield* taskError("The missed run expired before dispatch.", {
+                        taskId: active.id,
+                      });
                     const shell = yield* threadManagement.getThreadShell(threadId);
                     if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null)
                       return yield* taskError(
@@ -1555,7 +1637,7 @@ export const layer = Layer.effect(
 
           const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
           const prompt =
-            workEvent === undefined
+            workEvent === undefined || workEvent.slot_at !== null
               ? (webhook?.prompt ?? active.prompt)
               : `${active.prompt}\n${encodeAcceptedWorkIds({ workId: workEvent.work_id, runId: workEvent.proof_run_id })}`;
           const threadMode = scheduledTaskThreadMode(active);
@@ -1623,11 +1705,31 @@ export const layer = Layer.effect(
                 ? botTarget
                 : botTarget.value.receiptOnly
                   ? yield* Effect.exit(Effect.succeed(botTarget.value.threadId))
-                  : yield* Effect.exit(
-                      sendBound(botTarget.value.threadId, botTarget.value.projectId, 2).pipe(
-                        Effect.as(botTarget.value.threadId),
-                      ),
-                    )
+                  : active.botSchedule?.action === "propose_memory"
+                    ? yield* Effect.exit(
+                        (bots.proposeMemory === undefined
+                          ? Effect.fail(
+                              taskError("Memory proposals are unavailable.", { taskId: active.id }),
+                            )
+                          : bots
+                              .proposeMemory({
+                                taskId: active.id,
+                                botId: botTarget.value.botId,
+                                threadId: botTarget.value.threadId,
+                                occurrenceId: fireKey,
+                              })
+                              .pipe(
+                                Effect.mapError((cause) =>
+                                  taskError(cause.message, { taskId: active.id, cause }),
+                                ),
+                              )
+                        ).pipe(Effect.as(botTarget.value.threadId)),
+                      )
+                    : yield* Effect.exit(
+                        sendBound(botTarget.value.threadId, botTarget.value.projectId, 2).pipe(
+                          Effect.as(botTarget.value.threadId),
+                        ),
+                      )
               : genericTarget?._tag === "Failure"
                 ? genericTarget
                 : active.threadId === null
@@ -1672,6 +1774,7 @@ export const layer = Layer.effect(
 
           if (
             workEvent !== undefined &&
+            active.botSchedule?.action !== "propose_memory" &&
             result._tag === "Failure" &&
             botTarget?._tag === "Success" &&
             !botTarget.value.receiptOnly
@@ -1716,7 +1819,9 @@ export const layer = Layer.effect(
               lastRunAt: startedAtIso,
               nextRunAt: movedOff
                 ? null
-                : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
+                : workEvent?.slot_at != null
+                  ? scheduleSource.nextRunAt
+                  : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
               lastRunStatus,
               lastRunError,
               runCount: scheduleSource.runCount + 1,
@@ -1733,7 +1838,10 @@ export const layer = Layer.effect(
               error: lastRunError,
               startedAtIso,
               disable: movedOff,
-              pendingOutcome: threadId === null ? null : { threadId, messageId },
+              pendingOutcome:
+                threadId === null || active.botSchedule?.action === "propose_memory"
+                  ? null
+                  : { threadId, messageId },
             });
             let written = false;
             if (workEvent !== undefined) {
@@ -1770,7 +1878,7 @@ export const layer = Layer.effect(
               ),
             );
           if (written) yield* notifyChanged;
-          if (written && threadId !== null) {
+          if (written && threadId !== null && active.botSchedule?.action !== "propose_memory") {
             yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId);
           }
           // The stored row can belong to a replacement, so report this dispatch separately.
@@ -1849,6 +1957,26 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    const consumeMissedBotRun = Effect.fn("ScheduledTaskService.consumeMissedBotRun")(function* (
+      snapshot: ScheduledTask,
+      now: DateTime.DateTime,
+    ) {
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const current = yield* findTask(snapshot.id);
+          if (
+            current === null ||
+            current.updatedAt !== snapshot.updatedAt ||
+            current.nextRunAt !== snapshot.nextRunAt ||
+            current.lastRunAt !== snapshot.lastRunAt ||
+            !sameBotScheduleConfiguration(current, snapshot)
+          )
+            return;
+          yield* rescheduleMissedRun(current, now, "Bot unavailable or missed target invalid");
+        }),
+      );
+    });
+
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
         const now = yield* localNow;
@@ -1877,12 +2005,12 @@ export const layer = Layer.effect(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );
         // Compare as text like listDueTasks: expanded years (`+011533-…`) sort first but parse far ahead.
-        const nextRunAt = next?.next_run_at ?? null;
-        if (nextRunAt === null || nextRunAt > iso(now)) {
+        const nextDue = next?.next_run_at ?? null;
+        if (nextDue === null || nextDue > iso(now)) {
           const nextDueAt =
-            nextRunAt === null
+            nextDue === null
               ? Option.some(Infinity)
-              : DateTime.make(nextRunAt).pipe(Option.map(DateTime.toEpochMillis));
+              : DateTime.make(nextDue).pipe(Option.map(DateTime.toEpochMillis));
           if (Option.isSome(nextDueAt) && nextDueAt.value > nowMs) {
             yield* dueTasks.record(readVersion, nextDueAt.value, nowMs);
           }
@@ -1891,25 +2019,64 @@ export const layer = Layer.effect(
         const tasks = yield* listDueTasks(now).pipe(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );
-        const due = tasks.flatMap((task) =>
+        const hydrated = yield* Effect.forEach(tasks, withBotSchedule, { concurrency: 1 });
+        const due = hydrated.flatMap((task) =>
           task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
         );
         yield* Effect.forEach(
           due,
           ({ task, dueAt }) =>
-            Effect.suspend(() => {
+            Effect.gen(function* () {
               // A missed slot does not skip a later one the server is back in time for.
               const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
                 ? currentFixedTimeSlot(task.schedule, now)
                 : dueAt;
-              return slot === null
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
-                : runTask(task, "scheduled", undefined, slot);
+              if (slot !== null) return yield* runTask(task, "scheduled", undefined, slot);
+              if (
+                task.botSchedule?.missedRunPolicy === "latest" ||
+                task.botSchedule?.missedRunPolicy === "ask"
+              ) {
+                const latest = latestFixedTimeSlot(
+                  task.schedule,
+                  dueAt,
+                  now,
+                  BOT_MISSED_RUN_WINDOW_MS,
+                );
+                if (latest !== null) {
+                  yield* bots.withAdmission(
+                    Effect.gen(function* () {
+                      const active = yield* Effect.result(
+                        bots.requireActive(task.botSchedule!.botId),
+                      );
+                      if (active._tag === "Failure") {
+                        if (
+                          active.failure.reason !== "disabled" &&
+                          active.failure.reason !== "paused" &&
+                          active.failure.reason !== "not-found"
+                        )
+                          return yield* active.failure;
+                        return yield* consumeMissedBotRun(task, now);
+                      }
+                      const enqueued = yield* enqueueMissedRun(
+                        task,
+                        iso(latest),
+                        nextRunAt(task, now),
+                        iso(now),
+                      );
+                      if (enqueued) yield* notifyChanged;
+                      else yield* consumeMissedBotRun(task, now);
+                    }),
+                  );
+                  return;
+                }
+                return yield* bots.withAdmission(consumeMissedBotRun(task, now));
+              }
+              return yield* rescheduleMissedRun(
+                task,
+                now,
+                "missed",
+                "Missed a scheduled run because the server was not running at that time.",
+              );
             }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
@@ -1938,19 +2105,40 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
-              const task = decoded.success;
+              const task = yield* withBotSchedule(decoded.success);
               const slot = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
               const startedAt =
                 task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
               const scheduledNext =
                 task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
+              const firstAfterStart =
+                task.enabled &&
+                task.schedule.type === "fixed_time" &&
+                (task.botSchedule?.missedRunPolicy === "ask" ||
+                  task.botSchedule?.missedRunPolicy === "latest") &&
+                Option.isSome(startedAt) &&
+                Option.isSome(scheduledNext) &&
+                DateTime.toEpochMillis(startedAt.value) <= DateTime.toEpochMillis(now)
+                  ? nextRunAt(task, DateTime.setZone(startedAt.value, now.zone))
+                  : null;
+              const recoveryCursor =
+                firstAfterStart !== null && Option.isSome(scheduledNext)
+                  ? DateTime.toEpochMillis(scheduledNext.value) > Date.parse(firstAfterStart)
+                    ? task.nextRunAt
+                    : firstAfterStart
+                  : null;
+              const newerMissedCursor =
+                recoveryCursor !== null &&
+                Date.parse(recoveryCursor) <= DateTime.toEpochMillis(now);
               // A slot still on time that came after the interrupted run started was never sent.
               const next =
-                slot !== null &&
-                Option.isSome(startedAt) &&
-                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
-                  ? iso(slot)
-                  : nextRunAfterRun(task, now);
+                recoveryCursor !== null
+                  ? recoveryCursor
+                  : slot !== null &&
+                      Option.isSome(startedAt) &&
+                      DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
+                    ? iso(slot)
+                    : nextRunAfterRun(task, now);
               // A one-time run, or a still-due fixed-time slot inside its grace period, commits
               // its dispatch with an accepted receipt; without one, run it again.
               const retryAt =
@@ -1963,7 +2151,17 @@ export const layer = Layer.effect(
                       DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
                     ? Option.some(slot)
                     : Option.none();
+              const [memoryCommitted] =
+                Option.isSome(startedAt) && task.botSchedule?.action === "propose_memory"
+                  ? yield* sql`SELECT 1 FROM bot_memory_draft_occurrences WHERE task_id = ${task.id} AND occurrence_id IN ${sql.in(
+                      ["scheduled", "manual"].map((trigger) =>
+                        directRunFireKey(task.id, startedAt.value, trigger),
+                      ),
+                    )}`
+                  : [];
               const retry =
+                memoryCommitted === undefined &&
+                !newerMissedCursor &&
                 Option.isSome(retryAt) &&
                 Option.isSome(startedAt) &&
                 (yield* sql`
@@ -1981,8 +2179,8 @@ export const layer = Layer.effect(
                 ));
               yield* sql`
                 UPDATE scheduled_tasks
-                SET last_run_status = 'failed',
-                    last_run_error = 'Run was interrupted by a server restart.',
+                SET last_run_status = ${memoryCommitted === undefined ? "failed" : "succeeded"},
+                    last_run_error = ${memoryCommitted === undefined ? "Run was interrupted by a server restart." : null},
                     next_run_at = ${retry && Option.isSome(retryAt) ? iso(retryAt.value) : next},
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
@@ -2405,7 +2603,68 @@ export const layer = Layer.effect(
                       input.botSchedule.resultTarget === undefined
                         ? (latest?.botSchedule?.resultTarget ?? null)
                         : input.botSchedule.resultTarget,
+                    missedRunPolicy:
+                      input.botSchedule.missedRunPolicy === undefined
+                        ? (latest?.botSchedule?.missedRunPolicy ?? null)
+                        : input.botSchedule.missedRunPolicy,
+                    action:
+                      input.botSchedule.action === undefined
+                        ? (latest?.botSchedule?.action ?? null)
+                        : input.botSchedule.action,
                   };
+            const storedOptions = {
+              missedRunPolicy: latest?.botSchedule?.missedRunPolicy ?? null,
+              action: latest?.botSchedule?.action ?? null,
+            };
+            const newOptions = {
+              missedRunPolicy: binding?.missedRunPolicy ?? null,
+              action: binding?.action ?? null,
+            };
+            if (
+              offerReceipt !== undefined &&
+              (newOptions.missedRunPolicy !== null || newOptions.action !== null)
+            )
+              return yield* taskError("Bot offers cannot set schedule options.", { taskId: id });
+            const changesProtectedOptions =
+              latest !== null &&
+              (storedOptions.missedRunPolicy !== null ||
+                storedOptions.action !== null ||
+                newOptions.missedRunPolicy !== null ||
+                newOptions.action !== null);
+            if (
+              (changesProtectedOptions &&
+                (input.botSchedule === undefined || input.expectedBotOptions === undefined)) ||
+              (input.expectedBotOptions !== undefined &&
+                (latest === null || !Equal.equals(input.expectedBotOptions, storedOptions)))
+            )
+              return yield* taskError("The Bot schedule options changed. Refresh and try again.", {
+                taskId: id,
+              });
+            if (
+              (newOptions.missedRunPolicy !== null && schedule.type !== "fixed_time") ||
+              ((newOptions.missedRunPolicy === "latest" ||
+                newOptions.missedRunPolicy === "ask" ||
+                newOptions.action !== null) &&
+                (schedule.type !== "fixed_time" || binding?.target.type !== "thread")) ||
+              (newOptions.action !== null && binding?.resultTarget != null)
+            )
+              return yield* taskError("Invalid Bot schedule options.", { taskId: id });
+            if (newOptions.missedRunPolicy === "latest" || newOptions.missedRunPolicy === "ask") {
+              if (binding === undefined || binding.target.type !== "thread")
+                return yield* taskError("Missed runs require a Bot Home conversation.", {
+                  taskId: id,
+                });
+              const [home] = yield* sql`SELECT 1 FROM projection_projects p
+                JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id
+                JOIN bot_chats c ON c.thread_id = t.thread_id AND c.bot_id = ${binding.botId}
+                WHERE p.project_id = ${input.projectId} AND p.project_id = ${`bot-home:${binding.botId}`}
+                  AND p.deleted_at IS NULL AND p.archived_at IS NULL
+                  AND t.thread_id = ${binding.target.threadId} AND t.deleted_at IS NULL AND t.archived_at IS NULL`;
+              if (home === undefined)
+                return yield* taskError("Missed runs require an available Bot Home conversation.", {
+                  taskId: id,
+                });
+            }
             if (
               schedule.type === "work_accepted" &&
               (input.botSchedule === undefined ||
@@ -2465,9 +2724,9 @@ export const layer = Layer.effect(
                 input.botSchedule.resultTarget === undefined
                   ? (latest?.botSchedule?.resultTarget?.threadId ?? null)
                   : (input.botSchedule.resultTarget?.threadId ?? null);
-              yield* sql`INSERT INTO bot_schedule_bindings (task_id, bot_id, target_type, target_thread_id, result_thread_id)
-            VALUES (${id}, ${input.botSchedule.botId}, ${target.type}, ${target.type === "thread" ? target.threadId : null}, ${resultThreadId})
-            ON CONFLICT(task_id) DO UPDATE SET target_type = excluded.target_type, target_thread_id = excluded.target_thread_id, result_thread_id = excluded.result_thread_id`;
+              yield* sql`INSERT INTO bot_schedule_bindings (task_id, bot_id, target_type, target_thread_id, result_thread_id, missed_run_policy, action)
+            VALUES (${id}, ${input.botSchedule.botId}, ${target.type}, ${target.type === "thread" ? target.threadId : null}, ${resultThreadId}, ${newOptions.missedRunPolicy}, ${newOptions.action})
+            ON CONFLICT(task_id) DO UPDATE SET target_type = excluded.target_type, target_thread_id = excluded.target_thread_id, result_thread_id = excluded.result_thread_id, missed_run_policy = excluded.missed_run_policy, action = excluded.action`;
             }
             if (offerReceipt !== undefined && input.botSchedule !== undefined) {
               const result = yield* encodeBotOfferResult({
@@ -2506,6 +2765,18 @@ export const layer = Layer.effect(
       return yield* bots.withAdmission(
         Effect.gen(function* () {
           const existing = yield* loadTask(input.id);
+          const options = existing.botSchedule;
+          if (
+            input.enabled &&
+            options !== undefined &&
+            ((options.missedRunPolicy != null && existing.schedule.type !== "fixed_time") ||
+              ((options.missedRunPolicy === "latest" ||
+                options.missedRunPolicy === "ask" ||
+                options.action != null) &&
+                (existing.schedule.type !== "fixed_time" || options.target.type !== "thread")) ||
+              (options.action != null && options.resultTarget != null))
+          )
+            return yield* taskError("Invalid Bot schedule options.", { taskId: input.id });
           if (input.enabled && existing.botSchedule !== undefined) {
             yield* bots
               .requireActive(existing.botSchedule.botId)
@@ -3686,7 +3957,8 @@ export const layer = Layer.effect(
                   yield* sql`SELECT 1 FROM bot_schedule_results WHERE message_id = ${messageId} AND state = 'pending'`;
                 if (pending === undefined) return { kind: "invalidated" as const };
                 const workMessage = isAcceptedWorkMessage(taskId, messageId);
-                if (workMessage) {
+                const fixedMessage = isBotFixedSlotMessage(taskId, messageId);
+                if (workMessage || fixedMessage) {
                   const priorReceipt = yield* dispatchReceipt(resultCommand, destination);
                   if (priorReceipt === "accepted") {
                     yield* sql`UPDATE bot_schedule_results SET state = 'delivered', error = NULL WHERE message_id = ${messageId} AND state = 'pending'`;
@@ -3697,7 +3969,9 @@ export const layer = Layer.effect(
                       kind: "blocked" as const,
                       reason: "The Bot result dispatch receipt is invalid.",
                     };
-                  const event = yield* readAcceptedWorkEvent(sql, taskId, messageId, source);
+                  const event = yield* workMessage
+                    ? readAcceptedWorkEvent(sql, taskId, messageId, source)
+                    : readFixedSlotEvent(sql, taskId, messageId, source);
                   if (
                     event === null ||
                     event.state === "failed" ||
@@ -3735,7 +4009,7 @@ export const layer = Layer.effect(
                       reason: "The scheduled source dispatch receipt is invalid.",
                     };
                   if (sourceReceipt === "missing") {
-                    if (workMessage) return { kind: "pending" as const };
+                    if (workMessage || fixedMessage) return { kind: "pending" as const };
                     const sent = yield* Effect.result(
                       threadManagement.sendToThread({
                         projectId: sourceShell.projectId,

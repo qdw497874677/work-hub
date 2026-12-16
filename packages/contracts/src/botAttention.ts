@@ -1,5 +1,12 @@
 import * as Schema from "effect/Schema";
-import { MessageId, ProjectId, RunId, ScheduledTaskId, ThreadId } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  MessageId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "./baseSchemas.ts";
 import { BotDraft, BotHandle, BotId, BotPostId, BotRoomId } from "./bot.ts";
 import { BotWorkId } from "./botWork.ts";
 import { ScheduledTaskBotTarget, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
@@ -64,7 +71,9 @@ export const BotOffer = Schema.Union([
   Schema.Struct({
     ...offerFields,
     type: Schema.Literal("create_schedule"),
-    ...ScheduledTaskBotTarget.fields,
+    botId: BotId,
+    target: ScheduledTaskBotTarget.fields.target,
+    resultTarget: ScheduledTaskBotTarget.fields.resultTarget,
     handle: BotHandle,
     runtimeMode: BotDraft.fields.runtimeMode,
     modelSelection: BotDraft.fields.modelSelection,
@@ -85,12 +94,42 @@ export const BotOffer = Schema.Union([
 ]);
 export type BotOffer = typeof BotOffer.Type;
 
+// These reviews originate at the scheduler, not in a provider turn with an owner message.
+const scheduleReviewFields = {
+  ...offerIdentity,
+  taskId: ScheduledTaskId,
+  botId: BotId,
+  title: Schema.String,
+  expiresAt: Schema.Int,
+};
+export const BotScheduleReview = Schema.Union([
+  Schema.Struct({
+    ...scheduleReviewFields,
+    type: Schema.Literal("missed_run"),
+    slotAt: IsoDateTime,
+    prompt: Schema.String,
+    action: Schema.optionalKey(Schema.Literal("propose_memory")),
+    resultThreadId: Schema.NullOr(ThreadId),
+  }),
+  Schema.Struct({
+    ...scheduleReviewFields,
+    type: Schema.Literal("memory_draft"),
+    text: Schema.String.check(Schema.isMaxLength(4_000)),
+  }),
+]);
+export type BotScheduleReview = typeof BotScheduleReview.Type;
+
 export const BotOfferDecision = Schema.Union([
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("reject") }),
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("send"), botId: BotId }),
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("create"), profile: BotDraft }),
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("schedule"), botId: BotId }),
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("remember"), botId: BotId }),
+  Schema.Struct({
+    ...offerIdentity,
+    decision: Schema.Literals(["run_missed", "skip_missed", "save_draft", "discard_draft"]),
+    botId: BotId,
+  }),
 ]);
 export type BotOfferDecision = typeof BotOfferDecision.Type;
 
@@ -100,6 +139,7 @@ export const BotOfferResult = Schema.Union([
   Schema.Struct({ status: Schema.Literal("created"), botId: BotId }),
   Schema.Struct({ status: Schema.Literal("scheduled"), botId: BotId }),
   Schema.Struct({ status: Schema.Literal("remembered"), botId: BotId }),
+  Schema.Struct({ status: Schema.Literal("queued"), botId: BotId }),
 ]);
 export type BotOfferResult = typeof BotOfferResult.Type;
 
@@ -119,6 +159,7 @@ export const BotDismissInspectionInput = Schema.Struct({
 });
 export type BotDismissInspectionInput = typeof BotDismissInspectionInput.Type;
 export const BotAttentionSnapshot = Schema.Struct({
+  scheduleReviews: Schema.optionalKey(Schema.Array(BotScheduleReview)),
   inspections: Schema.optionalKey(Schema.Array(BotInspection)),
   reviews: Schema.optionalKey(
     Schema.Array(Schema.Struct({ workId: BotWorkId, botId: BotId, title: Schema.String })),

@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
 import { AsyncResult } from "effect/reactivity";
@@ -16,7 +16,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useContext, useRef, useState } from "react";
 import type {
   BotDetail,
   EnvironmentId,
@@ -811,6 +811,7 @@ export function ScheduledTaskRow({
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
   const isWorkAccepted = task.schedule.type === "work_accepted";
+  const isMemorySuggestion = task.botSchedule?.action === "propose_memory";
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -850,7 +851,11 @@ export function ScheduledTaskRow({
   return (
     <SettingsRow
       title={task.title}
-      description={<span className="line-clamp-2">{task.prompt}</span>}
+      description={
+        <span className="line-clamp-2">
+          {isMemorySuggestion ? <T>Suggest a memory addition</T> : task.prompt}
+        </span>
+      }
       status={
         <div className="flex flex-wrap items-center gap-2">
           <span>
@@ -923,7 +928,7 @@ export function ScheduledTaskRow({
                   <InboxIcon />
                   <T>Deliveries</T>
                 </MenuItem>
-              ) : !isWorkAccepted ? (
+              ) : !isWorkAccepted && !isMemorySuggestion ? (
                 <MenuItem onClick={() => void act("run")}>
                   <PlayIcon />
                   <T>Run now</T>
@@ -1495,6 +1500,7 @@ function ScheduledTaskEditorForm({
   readonly bot?: BotDetail | undefined;
 }) {
   const messages = useMessages();
+  const registry = useContext(RegistryContext);
   const locale = useLocale();
   const gt = useGT();
   const { scope, connectedEnvironments } = useSettingsScope();
@@ -1507,6 +1513,9 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "once";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersBotReviews =
+    bot !== undefined &&
+    environment?.serverConfig?.environment.capabilities.botScheduleReviews === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
@@ -1530,6 +1539,11 @@ function ScheduledTaskEditorForm({
       schedule: { type: "work_accepted" },
     }),
   );
+  const canSaveBotOptions = useAtomValue(
+    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId, {
+      expectedBotOptions: { missedRunPolicy: null, action: null },
+    }),
+  );
   const offersWorkAccepted =
     bot !== undefined &&
     environment?.serverConfig?.environment.capabilities.botWorkSchedules === true &&
@@ -1544,7 +1558,10 @@ function ScheduledTaskEditorForm({
   );
   const [draft, setDraft] = useState<DraftState>(() =>
     task
-      ? taskToDraft(task)
+      ? {
+          ...taskToDraft(task),
+          ...(task.botSchedule?.action === "propose_memory" ? { prompt: "" } : {}),
+        }
       : {
           ...EMPTY_DRAFT,
           projectId: bot?.homeProjectId ?? defaultScheduledTaskProjectId(scopedProjects, scope),
@@ -1562,6 +1579,28 @@ function ScheduledTaskEditorForm({
   );
   const [botResultTarget, setBotResultTarget] = useState<"none" | ThreadId>(
     () => task?.botSchedule?.resultTarget?.threadId ?? "none",
+  );
+  const [openingBotOptions] = useState(() => ({
+    missedRunPolicy: task?.botSchedule?.missedRunPolicy ?? null,
+    action: task?.botSchedule?.action ?? null,
+  }));
+  const [missedRunPolicy, setMissedRunPolicy] = useState<"skip" | "latest" | "ask" | null>(
+    openingBotOptions.missedRunPolicy,
+  );
+  const [botAction, setBotAction] = useState<"propose_memory" | null>(openingBotOptions.action);
+  const includeBotOptions =
+    bot !== undefined &&
+    offersBotReviews &&
+    (openingBotOptions.missedRunPolicy !== null ||
+      openingBotOptions.action !== null ||
+      missedRunPolicy !== null ||
+      botAction !== null);
+  const canSaveInput = useAtomValue(
+    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId, {
+      ...(task?.schedule.type === "work_accepted" ? { expectedBotTrigger: "work_accepted" } : {}),
+      ...(draft.scheduleMode === "work_accepted" ? { schedule: { type: "work_accepted" } } : {}),
+      ...(includeBotOptions ? { expectedBotOptions: openingBotOptions } : {}),
+    }),
   );
   const botChatLabel = (chat: BotDetail["chats"][number]) =>
     `${chat.kind === "home" ? gt`Home chat` : gt`Chat`} · ${formatDateTimeTimestamp(chat.createdAt, timestampFormat)}`;
@@ -1590,7 +1629,33 @@ function ScheduledTaskEditorForm({
     task != null &&
     liveTask != null &&
     editingAcceptance !== (liveTask.schedule.type === "work_accepted");
-  const triggerLocked = triggerChanged || (editingAcceptance && !offersWorkAccepted);
+  const liveOptions = {
+    missedRunPolicy: liveTask?.botSchedule?.missedRunPolicy ?? null,
+    action: liveTask?.botSchedule?.action ?? null,
+  };
+  const optionsChanged =
+    liveTask != null &&
+    (liveOptions.missedRunPolicy !== openingBotOptions.missedRunPolicy ||
+      liveOptions.action !== openingBotOptions.action);
+  const genericOptionsLocked =
+    !bot &&
+    (openingBotOptions.missedRunPolicy !== null ||
+      openingBotOptions.action !== null ||
+      liveOptions.missedRunPolicy !== null ||
+      liveOptions.action !== null);
+  const triggerLocked =
+    triggerChanged ||
+    (editingAcceptance && !offersWorkAccepted) ||
+    optionsChanged ||
+    genericOptionsLocked ||
+    (bot !== undefined &&
+      !offersBotReviews &&
+      (openingBotOptions.missedRunPolicy !== null || openingBotOptions.action !== null));
+  const requiresExplicitBotThread =
+    draft.scheduleMode === "work_accepted" ||
+    botAction !== null ||
+    missedRunPolicy === "latest" ||
+    missedRunPolicy === "ask";
   const selectedProjectId = draft.projectId || projects[0]?.id || "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
   const automaticBaseRef =
@@ -1662,6 +1727,7 @@ function ScheduledTaskEditorForm({
       editingTaskMissing ||
       !connected ||
       (draft.scheduleMode === "work_accepted" && (!offersWorkAccepted || botTarget === "home")) ||
+      (requiresExplicitBotThread && (botTarget === "home" || !targetChat)) ||
       tasksQuery.data === null ||
       automaticBaseRefLoading
     )
@@ -1669,7 +1735,7 @@ function ScheduledTaskEditorForm({
     const selection = activeSelection;
     if (
       !draft.title.trim() ||
-      !draft.prompt.trim() ||
+      (botAction === null && !draft.prompt.trim()) ||
       (!(bot || task?.botSchedule) &&
         !projects.some((project) => project.id === selectedProjectId)) ||
       (bot !== undefined &&
@@ -1735,7 +1801,10 @@ function ScheduledTaskEditorForm({
         ? { expectedBotTrigger: editingAcceptance ? "work_accepted" : "other" }
         : {}),
       title: draft.title.trim(),
-      prompt: draft.prompt.trim(),
+      prompt:
+        botAction === "propose_memory"
+          ? "Suggest a memory addition based on authorized evidence."
+          : draft.prompt.trim(),
       enabled: draft.enabled,
       schedule,
       projectId: selectedProjectId as ProjectId,
@@ -1750,6 +1819,7 @@ function ScheduledTaskEditorForm({
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
       creationSource: "web",
+      ...(draft.editingId && includeBotOptions ? { expectedBotOptions: openingBotOptions } : {}),
       ...(bot
         ? {
             botSchedule: {
@@ -1762,10 +1832,13 @@ function ScheduledTaskEditorForm({
                 botResultTarget === "none"
                   ? null
                   : { type: "thread" as const, threadId: botResultTarget },
+              ...(includeBotOptions ? { missedRunPolicy, action: botAction } : {}),
             },
           }
         : {}),
     };
+    if (!registry.get(serverEnvironment.upsertScheduledTask.permissionAtom(environmentId, input)))
+      return;
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
     setSaving(true);
@@ -1892,6 +1965,85 @@ function ScheduledTaskEditorForm({
             />
           </Field>
 
+          {genericOptionsLocked ? (
+            <p className="text-xs text-muted-foreground">
+              <T>Edit this schedule from the bot's Schedules page.</T>
+            </p>
+          ) : null}
+          {offersBotReviews && draft.scheduleMode === "fixed" ? (
+            <Field label={gt`What to do`} htmlFor="bot-schedule-action">
+              <Select
+                value={botAction ?? "prompt"}
+                disabled={!canSaveBotOptions}
+                onValueChange={(value) => {
+                  if (value === "propose_memory") {
+                    setBotAction("propose_memory");
+                    setMissedRunPolicy("latest");
+                    setBotResultTarget("none");
+                  } else if (value === "prompt") {
+                    setBotAction(null);
+                    setMissedRunPolicy(null);
+                  }
+                }}
+              >
+                <SelectTrigger id="bot-schedule-action" size="sm">
+                  <SelectValue>
+                    {botAction ? gt`Suggest a memory addition` : gt`Send a prompt`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="prompt">
+                    <T>Send a prompt</T>
+                  </SelectItem>
+                  <SelectItem value="propose_memory">
+                    <T>Suggest a memory addition</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+              {botAction ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>Review the suggestion before it is saved. No model is used.</T>
+                </p>
+              ) : null}
+            </Field>
+          ) : null}
+          {offersBotReviews && draft.scheduleMode === "fixed" ? (
+            <Field label={gt`If a run is missed`} htmlFor="bot-schedule-missed">
+              <Select
+                value={missedRunPolicy ?? "skip"}
+                disabled={!canSaveBotOptions}
+                onValueChange={(value) => {
+                  if (value === "skip" || value === "latest" || value === "ask")
+                    setMissedRunPolicy(value);
+                }}
+              >
+                <SelectTrigger id="bot-schedule-missed" size="sm">
+                  <SelectValue>
+                    {missedRunPolicy === "latest"
+                      ? gt`Queue the latest`
+                      : missedRunPolicy === "ask"
+                        ? gt`Ask me`
+                        : gt`Skip missed runs`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="skip">
+                    <T>Skip missed runs</T>
+                  </SelectItem>
+                  <SelectItem value="latest">
+                    <T>Queue the latest</T>
+                  </SelectItem>
+                  <SelectItem value="ask">
+                    <T>Ask me</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                <T>Only the latest missed run within 12 hours can be queued or reviewed.</T>
+              </p>
+            </Field>
+          ) : null}
+
           {bot ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={gt`Send to`} htmlFor="bot-schedule-target">
@@ -1913,7 +2065,7 @@ function ScheduledTaskEditorForm({
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    {draft.scheduleMode !== "work_accepted" ? (
+                    {!requiresExplicitBotThread ? (
                       <SelectItem value="home">
                         <T>Current Home chat</T>
                       </SelectItem>
@@ -1930,47 +2082,49 @@ function ScheduledTaskEditorForm({
                     <T>The conversation target is no longer available. Choose another.</T>
                   </p>
                 ) : null}
-                {draft.scheduleMode === "work_accepted" && botTarget === "home" ? (
+                {requiresExplicitBotThread && botTarget === "home" ? (
                   <p className="text-destructive">
                     <T>Choose an existing conversation for this trigger.</T>
                   </p>
                 ) : null}
               </Field>
-              <Field label={gt`Send result to`} htmlFor="bot-schedule-result">
-                <Select<"none" | ThreadId>
-                  value={botResultTarget}
-                  onValueChange={(value) => {
-                    if (value) setBotResultTarget(value as "none" | ThreadId);
-                  }}
-                >
-                  <SelectTrigger id="bot-schedule-result" size="sm">
-                    <SelectValue>
-                      {botResultTarget === "none" ? (
+              {botAction === null ? (
+                <Field label={gt`Send result to`} htmlFor="bot-schedule-result">
+                  <Select<"none" | ThreadId>
+                    value={botResultTarget}
+                    onValueChange={(value) => {
+                      if (value) setBotResultTarget(value as "none" | ThreadId);
+                    }}
+                  >
+                    <SelectTrigger id="bot-schedule-result" size="sm">
+                      <SelectValue>
+                        {botResultTarget === "none" ? (
+                          <T>No result destination</T>
+                        ) : resultChat ? (
+                          botChatLabel(resultChat)
+                        ) : (
+                          gt`Unavailable`
+                        )}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="none">
                         <T>No result destination</T>
-                      ) : resultChat ? (
-                        botChatLabel(resultChat)
-                      ) : (
-                        gt`Unavailable`
-                      )}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value="none">
-                      <T>No result destination</T>
-                    </SelectItem>
-                    {bot.chats.map((chat) => (
-                      <SelectItem key={chat.threadId} value={chat.threadId}>
-                        {botChatLabel(chat)}
                       </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-                {botResultTarget !== "none" && !resultChat ? (
-                  <p className="text-destructive">
-                    <T>The result destination is no longer available. Choose another.</T>
-                  </p>
-                ) : null}
-              </Field>
+                      {bot.chats.map((chat) => (
+                        <SelectItem key={chat.threadId} value={chat.threadId}>
+                          {botChatLabel(chat)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  {botResultTarget !== "none" && !resultChat ? (
+                    <p className="text-destructive">
+                      <T>The result destination is no longer available. Choose another.</T>
+                    </p>
+                  ) : null}
+                </Field>
+              ) : null}
             </div>
           ) : !task?.botSchedule ? (
             <ScheduledTaskDestination
@@ -2098,60 +2252,71 @@ function ScheduledTaskEditorForm({
             </>
           ) : null}
 
-          <Field label={gt`Prompt`} htmlFor="scheduled-task-prompt">
-            <Textarea
-              id="scheduled-task-prompt"
-              className="max-h-64 overflow-y-auto"
-              placeholder={gt`What should the agent do each time this runs?`}
-              value={draft.prompt}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, prompt: event.target.value }))
-              }
-            />
-          </Field>
-
-          <Field label={gt`Model`}>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ProviderModelPicker
-                environmentId={environmentId}
-                // The saved selection only seeds new threads; bound runs ignore it.
-                disabled={saving || !connected || draft.threadId !== ""}
-                activeInstanceId={shownInstanceId}
-                model={shownModel}
-                lockedProvider={null}
-                instanceEntries={instanceEntries}
-                modelOptionsByInstance={modelOptionsByInstance}
-                isComposerOwned={false}
-                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onInstanceModelChange={(instanceId, model) => {
-                  if (instanceId === activeSelection?.instanceId && model === activeSelection.model)
-                    return;
-                  setDraft((current) => ({
-                    ...current,
-                    modelSelection: createModelSelection(instanceId, model),
-                  }));
-                }}
+          {botAction === null ? (
+            <Field label={gt`Prompt`} htmlFor="scheduled-task-prompt">
+              <Textarea
+                id="scheduled-task-prompt"
+                className="max-h-64 overflow-y-auto"
+                placeholder={gt`What should the agent do each time this runs?`}
+                value={draft.prompt}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, prompt: event.target.value }))
+                }
               />
-              {!draft.threadId && activeSelection && activeEntry ? (
-                <TraitsPicker
-                  provider={activeEntry.driverKind}
-                  models={activeEntry.models}
-                  model={activeModel}
-                  modelOptions={activeSelection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  includePlanAgent={selectsPlanAgent(activeSelection.options)}
-                  disabled={saving || !connected}
+            </Field>
+          ) : null}
+
+          {botAction === null ? (
+            <Field label={gt`Model`}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ProviderModelPicker
+                  environmentId={environmentId}
+                  // The saved selection only seeds new threads; bound runs ignore it.
+                  disabled={saving || !connected || draft.threadId !== ""}
+                  activeInstanceId={shownInstanceId}
+                  model={shownModel}
+                  lockedProvider={null}
+                  instanceEntries={instanceEntries}
+                  modelOptionsByInstance={modelOptionsByInstance}
+                  isComposerOwned={false}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onModelOptionsChange={(options) =>
+                  onInstanceModelChange={(instanceId, model) => {
+                    if (
+                      instanceId === activeSelection?.instanceId &&
+                      model === activeSelection.model
+                    )
+                      return;
                     setDraft((current) => ({
                       ...current,
-                      modelSelection: createModelSelection(activeInstanceId, activeModel, options),
-                    }))
-                  }
+                      modelSelection: createModelSelection(instanceId, model),
+                    }));
+                  }}
                 />
-              ) : null}
-            </div>
-          </Field>
+                {!draft.threadId && activeSelection && activeEntry ? (
+                  <TraitsPicker
+                    provider={activeEntry.driverKind}
+                    models={activeEntry.models}
+                    model={activeModel}
+                    modelOptions={activeSelection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    includePlanAgent={selectsPlanAgent(activeSelection.options)}
+                    disabled={saving || !connected}
+                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    onModelOptionsChange={(options) =>
+                      setDraft((current) => ({
+                        ...current,
+                        modelSelection: createModelSelection(
+                          activeInstanceId,
+                          activeModel,
+                          options,
+                        ),
+                      }))
+                    }
+                  />
+                ) : null}
+              </div>
+            </Field>
+          ) : null}
 
           <div className="space-y-3">
             {task?.schedule.type === "interval" &&
@@ -2180,7 +2345,11 @@ function ScheduledTaskEditorForm({
                     mode === "interval" ||
                     mode === "webhook" ||
                     (mode === "work_accepted" && offersWorkAccepted)
-                  )
+                  ) {
+                    if (mode !== "fixed") {
+                      setMissedRunPolicy(null);
+                      setBotAction(null);
+                    }
                     setDraft((current) => {
                       const suggested =
                         mode === "once" && !current.runAt
@@ -2202,6 +2371,7 @@ function ScheduledTaskEditorForm({
                             : current.prompt,
                       };
                     });
+                  }
                 }}
               >
                 <Toggle value="fixed">
@@ -2551,9 +2721,11 @@ function ScheduledTaskEditorForm({
           size="sm"
           disabled={
             !canOperate ||
+            !canSaveInput ||
             triggerLocked ||
             (draft.scheduleMode === "work_accepted" &&
               (!offersWorkAccepted || botTarget === "home" || !targetChat)) ||
+            (requiresExplicitBotThread && (botTarget === "home" || !targetChat)) ||
             saving ||
             editingTaskMissing ||
             !connected ||

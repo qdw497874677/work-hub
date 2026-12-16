@@ -9,12 +9,14 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   type BotGrantMode,
   type BotProfile,
   type BotWork,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -32,13 +34,19 @@ import bindingMigration from "../persistence/Migrations/135_BotSchedules.ts";
 import resultMigration from "../persistence/Migrations/136_BotScheduleResults.ts";
 import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
 import workScheduleMigration from "../persistence/Migrations/153_BotWorkSchedules.ts";
+import scheduleReviewsMigration from "../persistence/Migrations/154_BotScheduleReviews.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { makeBotWork } from "./BotWork.ts";
-import { enqueueAcceptedWork, invalidateDisabledBotWorkSchedules } from "./BotWorkSchedules.ts";
+import {
+  enqueueAcceptedWork,
+  invalidateDisabledBotWorkSchedules,
+  readFixedSlotEvent,
+} from "./BotWorkSchedules.ts";
+import { decideMissedRun, enqueueMissedRun, readMissedRuns } from "./BotScheduleReviews.ts";
 
 const isBotError = Schema.is(BotError);
 
@@ -216,9 +224,111 @@ it.effect(
         yield* archiveMigration;
         yield* operationsMigration;
         yield* db`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT)`;
+        yield* db`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, archived_at TEXT, deleted_at TEXT)`;
         yield* workScheduleMigration;
+        yield* scheduleReviewsMigration;
         yield* db`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at)
           VALUES (${botId}, 'bot-create', 'helper', 'Helper', '', '', '{}', 'full-access', '2026')`;
+        const homeId = ProjectId.make(`bot-home:${botId}`);
+        const homeThread = ThreadId.make("home-thread");
+        yield* db`INSERT INTO projection_projects VALUES (${homeId}, NULL, NULL)`;
+        yield* db`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${homeThread}, 'home-chat', ${botId}, 'home', '2026')`;
+        yield* db`INSERT INTO orchestration_v2_projection_threads VALUES (${homeThread}, ${homeId}, NULL, NULL)`;
+        const now = yield* Clock.currentTimeMillis;
+        const slot = DateTime.formatIso(DateTime.makeUnsafe(now - 60_000));
+        const current = DateTime.formatIso(DateTime.makeUnsafe(now));
+        const task = {
+          id: ScheduledTaskId.make("missed"),
+          title: "Missed",
+          prompt: "prompt",
+          enabled: true,
+          schedule: { type: "fixed_time" as const, timeOfDay: "09:00" },
+          projectId: homeId,
+          threadId: null,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: bot.modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          createdBy: "user" as const,
+          creationSource: "server" as const,
+          createdAt: current,
+          updatedAt: current,
+          nextRunAt: slot,
+          lastRunAt: null,
+          lastRunStatus: "never" as const,
+          lastRunError: null,
+          runCount: 0,
+          botSchedule: {
+            botId,
+            target: { type: "thread" as const, threadId: homeThread },
+            missedRunPolicy: "ask" as const,
+          },
+        };
+        yield* db`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, next_run_at, last_run_status, run_count)
+          VALUES (${task.id}, ${task.title}, ${task.prompt}, 1, ${JSON.stringify(task.schedule)}, ${homeId}, '{}', '{}', 'full-access', 'default', 'user', 'server', ${current}, ${current}, ${slot}, 'idle', 0)`;
+        yield* db`INSERT INTO bot_schedule_bindings (task_id, bot_id, target_type, target_thread_id, missed_run_policy) VALUES (${task.id}, ${botId}, 'thread', ${homeThread}, 'ask')`;
+        yield* db`WITH RECURSIVE n(x) AS (VALUES (1) UNION ALL SELECT x + 1 FROM n WHERE x < 1000)
+          INSERT INTO bot_work_schedule_events (task_id, bot_id, project_id, thread_id, slot_at, expires_at, state)
+          SELECT ${task.id}, ${botId}, ${homeId}, ${homeThread}, 'expired-' || x, 0, 'waiting_owner' FROM n`;
+        const next = DateTime.formatIso(DateTime.makeUnsafe(now + 60_000));
+        expect(yield* enqueueMissedRun(task, slot, next, current)).toBe(true);
+        expect(yield* enqueueMissedRun(task, slot, next, current)).toBe(false);
+        yield* db`DELETE FROM bot_work_schedule_events WHERE slot_at LIKE 'expired-%'`;
+        const [review] = yield* readMissedRuns();
+        if (!review || review.type !== "missed_run") return yield* Effect.die("Missing review");
+        expect(review.slotAt).toBe(slot);
+        const decision = {
+          receipt: review.receipt,
+          botId,
+          sourceThreadId: homeThread,
+          decision: "run_missed" as const,
+        };
+        expect(
+          (yield* decideMissedRun({ ...decision, sourceThreadId: ThreadId.make("other") }).pipe(
+            Effect.result,
+          ))._tag,
+        ).toBe("Failure");
+        expect(yield* decideMissedRun(decision)).toEqual({ status: "queued", botId });
+        expect(yield* decideMissedRun(decision)).toEqual({ status: "queued", botId });
+        expect(
+          (yield* decideMissedRun({ ...decision, decision: "skip_missed" }).pipe(Effect.result))
+            ._tag,
+        ).toBe("Failure");
+        const [fixedEvent] = yield* db<{
+          id: number;
+        }>`SELECT id FROM bot_work_schedule_events WHERE task_id = ${task.id}`;
+        if (!fixedEvent) return yield* Effect.die("Missing fixed event");
+        const fixedMessage = `scheduled-task-message:${task.id}:fixed-slot:${fixedEvent.id}`;
+        yield* db`UPDATE bot_work_schedule_events SET state = 'running', started_at = ${current}, expires_at = 0 WHERE id = ${fixedEvent.id}`;
+        yield* db`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = ${current} WHERE task_id = ${task.id}`;
+        expect(yield* readFixedSlotEvent(db, task.id, fixedMessage, homeThread)).toEqual({
+          state: "running",
+          result_thread_id: null,
+        });
+        expect(yield* readFixedSlotEvent(db, task.id, `${fixedMessage}x`, homeThread)).toBeNull();
+        yield* db`UPDATE orchestration_v2_projection_threads SET archived_at = '2026' WHERE thread_id = ${homeThread}`;
+        expect(
+          yield* db`SELECT state, invalidated FROM bot_work_schedule_events WHERE task_id = ${task.id}`,
+        ).toEqual([{ state: "failed", invalidated: 1 }]);
+        expect(
+          yield* db`SELECT last_run_status, last_run_error, next_run_at FROM scheduled_tasks WHERE task_id = ${task.id}`,
+        ).toEqual([
+          {
+            last_run_status: "failed",
+            last_run_error: "Work event was invalidated.",
+            next_run_at: next,
+          },
+        ]);
+        expect(yield* readFixedSlotEvent(db, task.id, fixedMessage, homeThread)).toBeNull();
+        yield* db`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${homeThread}`;
+        yield* db`UPDATE bot_work_schedule_events SET state = 'running', invalidated = 0 WHERE id = ${fixedEvent.id}`;
+        yield* db`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = ${next}, last_run_error = NULL WHERE task_id = ${task.id}`;
+        yield* db`UPDATE orchestration_v2_projection_threads SET archived_at = '2026' WHERE thread_id = ${homeThread}`;
+        expect(
+          yield* db`SELECT last_run_status, last_run_error, next_run_at FROM scheduled_tasks WHERE task_id = ${task.id}`,
+        ).toEqual([{ last_run_status: "running", last_run_error: null, next_run_at: next }]);
+        yield* db`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${homeThread}`;
+        yield* db`DELETE FROM scheduled_tasks WHERE task_id = ${task.id}`;
         yield* db`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count)
           VALUES ('event', 'Event', 'prompt', 1, '{"type":"work_accepted"}', 'home', '{}', '{}', 'full-access', 'default', 'user', 'server', '2026', '2026', 'idle', 0)`;
         yield* db`INSERT INTO bot_schedule_bindings (task_id, bot_id, target_type, target_thread_id, result_thread_id) VALUES ('event', ${botId}, 'thread', 'target', 'result')`;
@@ -411,7 +521,11 @@ it.effect(
         expect((yield* service.get(work.id)).work.status).toBe("open");
         yield* db`DELETE FROM bot_schedule_bindings WHERE task_id LIKE 'extra-%'`;
         yield* db`DELETE FROM scheduled_tasks WHERE task_id LIKE 'extra-%'`;
+        yield* db`WITH RECURSIVE n(x) AS (VALUES (1) UNION ALL SELECT x + 1 FROM n WHERE x < 1000)
+          INSERT INTO bot_work_schedule_events (task_id, bot_id, project_id, thread_id, slot_at, expires_at, state)
+          SELECT 'event', ${botId}, ${homeId}, ${homeThread}, 'expired-' || x, 0, 'waiting_owner' FROM n`;
         const accepted = yield* service.accept(acceptInput);
+        yield* db`DELETE FROM bot_work_schedule_events WHERE slot_at LIKE 'expired-%'`;
         expect(accepted.accepted).toEqual(acceptInput.proof);
         expect(
           yield* db`SELECT bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state FROM bot_work_schedule_events`,

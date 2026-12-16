@@ -184,6 +184,11 @@ export function clientRpcRequiredScopes(
     typeof input === "object" &&
     input !== null &&
     (("expectedBotTrigger" in input && input.expectedBotTrigger === "work_accepted") ||
+      ("expectedBotOptions" in input && input.expectedBotOptions !== undefined) ||
+      ("botSchedule" in input &&
+        typeof input.botSchedule === "object" &&
+        input.botSchedule !== null &&
+        ("missedRunPolicy" in input.botSchedule || "action" in input.botSchedule)) ||
       ("schedule" in input &&
         typeof input.schedule === "object" &&
         input.schedule !== null &&

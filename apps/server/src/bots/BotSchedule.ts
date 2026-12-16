@@ -5,6 +5,7 @@ import {
   type MessageId,
   type ProjectId,
   type RunId,
+  type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -14,6 +15,12 @@ import * as Effect from "effect/Effect";
 export class BotsForSchedule extends Context.Reference<{
   readonly requireActive: (botId: BotId) => Effect.Effect<void, BotError>;
   readonly openHome: (botId: BotId, commandId: CommandId) => Effect.Effect<ThreadId, BotError>;
+  readonly proposeMemory?: (input: {
+    readonly taskId: ScheduledTaskId;
+    readonly occurrenceId: string;
+    readonly botId: BotId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<void, BotError>;
   readonly classifyTarget: (
     threadId: ThreadId | null,
     projectId: ProjectId | null,

@@ -315,6 +315,341 @@ it.effect("accepted work events recover once and cannot run after a binding edit
   }),
 );
 
+it.effect("fixed Bot slots queue and typed memory runs without provider dispatch", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("bot:fixed");
+    const projectId = ProjectId.make(`bot-home:${botId}`);
+    const threadId = ThreadId.make("thread:fixed");
+    const sent = yield* Ref.make<readonly string[]>([]);
+    const proposals = yield* Ref.make<readonly string[]>([]);
+    const proposalFails = yield* Ref.make(false);
+    const activeFailure = yield* Ref.make<BotError | null>(null);
+    const onActive = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const workers = new Map<string, Effect.Effect<void>>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            sendToThread: (input) =>
+              Ref.update(sent, (all) => [...all, input.commandId]).pipe(Effect.as({} as never)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.succeed(BotSchedule.BotsForSchedule, {
+            requireActive: () =>
+              Effect.gen(function* () {
+                yield* yield* Ref.get(onActive);
+                const failure = yield* Ref.get(activeFailure);
+                if (failure !== null) return yield* failure;
+              }),
+            openHome: () => Effect.succeed(threadId),
+            classifyTarget: () => Effect.succeed(true),
+            withAdmission: (effect) => effect,
+            findRun: () => Effect.succeed(null),
+            hasReceipt: () => Effect.succeed(false),
+            sendResult: () => Effect.void,
+            proposeMemory: (input) =>
+              Ref.get(proposalFails).pipe(
+                Effect.flatMap((fails) =>
+                  fails
+                    ? Effect.fail(
+                        new BotError({ reason: "unavailable", detail: "Memory unavailable" }),
+                      )
+                    : Ref.update(proposals, (all) => [...all, input.occurrenceId]),
+                ),
+              ),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, {
+            register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+              Effect.gen(function* () {
+                const context = yield* Effect.context<R>();
+                workers.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+              }),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* TestClock.setTime(Date.parse("2026-01-01T12:00:00.000Z"));
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES (${projectId}, 'Home', '/project', '[]', '2026-01-01', '2026-01-01')`;
+      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'fixed-create', 'fixed-bot', 'Bot', '', '', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-01-01')`;
+      yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${threadId}, 'fixed-chat', ${botId}, 'home', '2026-01-01')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json) VALUES (${threadId}, ${projectId}, 'Home', 'codex', 'full-access', 'default', '2026-01-01', '2026-01-01', '{}')`;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const input = {
+          id: ScheduledTaskId.make("task:fixed"),
+          title: "Fixed",
+          prompt: "Summarize",
+          enabled: true,
+          schedule: {
+            type: "fixed_time" as const,
+            timeOfDay: `${String(DateTime.toParts(DateTime.setZone(DateTime.makeUnsafe("2026-01-01T10:00:00.000Z"), DateTime.zoneMakeLocal())).hour).padStart(2, "0")}:00`,
+          },
+          projectId,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          botSchedule: {
+            botId,
+            target: { type: "thread" as const, threadId },
+            missedRunPolicy: "latest" as const,
+          },
+        };
+        yield* service.upsert(input);
+        assert.equal(
+          (yield* service
+            .upsert({
+              ...input,
+              id: ScheduledTaskId.make("task:not-home"),
+              projectId: ProjectId.make("project:not-home"),
+            })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        const { botSchedule: _botSchedule, ...unboundInput } = input;
+        assert.equal((yield* service.upsert(unboundInput).pipe(Effect.result))._tag, "Failure");
+        assert.equal(
+          (yield* service
+            .upsert({ ...input, expectedBotOptions: { missedRunPolicy: "ask", action: null } })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        const reset = {
+          ...input,
+          botSchedule: { ...input.botSchedule, missedRunPolicy: null },
+          expectedBotOptions: { missedRunPolicy: "latest" as const, action: null },
+        };
+        yield* service.upsert(reset);
+        assert.equal(
+          (yield* service.upsert({ ...reset, title: "stale save" }).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        yield* service.upsert({
+          ...input,
+          botSchedule: { ...input.botSchedule, missedRunPolicy: "ask" },
+          expectedBotOptions: { missedRunPolicy: null, action: null },
+        });
+        for (const reason of ["disabled", "paused", "not-found"] as const) {
+          yield* sql`UPDATE scheduled_tasks SET next_run_at = '2026-01-01T10:00:00.000Z' WHERE task_id = ${input.id}`;
+          yield* Ref.set(activeFailure, new BotError({ reason, detail: reason }));
+          yield* workers.get("scheduled-tasks")!;
+          const [after] = yield* sql<{
+            next_run_at: string;
+          }>`SELECT next_run_at FROM scheduled_tasks WHERE task_id = ${input.id}`;
+          assert.notEqual(after?.next_run_at, "2026-01-01T10:00:00.000Z");
+          yield* Ref.set(activeFailure, null);
+        }
+        yield* sql`UPDATE scheduled_tasks SET next_run_at = '2026-01-01T10:00:00.000Z' WHERE task_id = ${input.id}`;
+        yield* Ref.set(
+          activeFailure,
+          new BotError({ reason: "unavailable", detail: "database unavailable" }),
+        );
+        yield* workers.get("scheduled-tasks")!;
+        const [unavailable] = yield* sql<{
+          next_run_at: string;
+        }>`SELECT next_run_at FROM scheduled_tasks WHERE task_id = ${input.id}`;
+        assert.equal(unavailable?.next_run_at, "2026-01-01T10:00:00.000Z");
+        yield* Ref.set(activeFailure, new BotError({ reason: "disabled", detail: "disabled" }));
+        yield* Ref.set(
+          onActive,
+          sql`UPDATE scheduled_tasks SET prompt = 'concurrent edit' WHERE task_id = ${input.id}`.pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+        );
+        yield* workers.get("scheduled-tasks")!;
+        const [edited] = yield* sql<{
+          next_run_at: string;
+        }>`SELECT next_run_at FROM scheduled_tasks WHERE task_id = ${input.id}`;
+        assert.equal(edited?.next_run_at, "2026-01-01T10:00:00.000Z");
+        yield* Ref.set(onActive, Effect.void);
+        yield* Ref.set(activeFailure, null);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = '2026-01-01' WHERE thread_id = ${threadId}`;
+        yield* workers.get("scheduled-tasks")!;
+        const [invalidTarget] = yield* sql<{
+          next_run_at: string;
+        }>`SELECT next_run_at FROM scheduled_tasks WHERE task_id = ${input.id}`;
+        assert.notEqual(invalidTarget?.next_run_at, "2026-01-01T10:00:00.000Z");
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${threadId}`;
+        const [count] = yield* sql<{
+          count: number;
+        }>`SELECT count(*) AS count FROM bot_work_schedule_events WHERE task_id = ${input.id}`;
+        assert.equal(count?.count, 0);
+        yield* service.upsert({
+          ...input,
+          expectedBotOptions: { missedRunPolicy: "ask", action: null },
+        });
+        yield* sql`UPDATE scheduled_tasks SET next_run_at = '2026-01-01T10:00:00.000Z' WHERE task_id = ${input.id}`;
+        yield* workers.get("scheduled-tasks")!;
+        const [queued] = yield* sql<{
+          id: number;
+          state: string;
+        }>`SELECT id, state FROM bot_work_schedule_events WHERE task_id = ${input.id}`;
+        assert.equal(queued?.state, "pending");
+        const before = (yield* service.list()).tasks.find(
+          (task) => task.id === input.id,
+        )?.nextRunAt;
+        yield* workers.get("scheduled-tasks")!;
+        assert.deepEqual(yield* Ref.get(sent), [
+          `scheduled-task:${input.id}:fixed-slot:${queued!.id}`,
+        ]);
+        assert.equal(
+          (yield* service.list()).tasks.find((task) => task.id === input.id)?.nextRunAt,
+          before,
+        );
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, project_id, thread_id, slot_at, expires_at, state, started_at) VALUES (${input.id}, ${botId}, ${projectId}, ${threadId}, '2025-12-31T10:00:00.000Z', 1, 'running', '2026-01-01T10:01:00.000Z')`;
+        const [recovery] = yield* sql<{
+          id: number;
+        }>`SELECT max(id) AS id FROM bot_work_schedule_events`;
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-01T10:01:00.000Z' WHERE task_id = ${input.id}`;
+        yield* sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${`scheduled-task:${input.id}:fixed-slot:${recovery!.id}`}, 'thread', ${threadId}, 'message.dispatch', 'accepted', '2026-01-01', 1)`;
+        yield* workers.get("scheduled-tasks")!;
+        const [recovered] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = ${recovery!.id}`;
+        assert.equal(recovered?.state, "completed");
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, project_id, thread_id, slot_at, expires_at, state) VALUES (${input.id}, ${botId}, ${projectId}, ${threadId}, '2025-12-30T10:00:00.000Z', 1, 'pending')`;
+        const [expired] = yield* sql<{
+          id: number;
+        }>`SELECT max(id) AS id FROM bot_work_schedule_events`;
+        yield* workers.get("scheduled-tasks")!;
+        const [expiredResult] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = ${expired!.id}`;
+        assert.equal(expiredResult?.state, "failed");
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        const memory = {
+          ...input,
+          botSchedule: { ...input.botSchedule, action: "propose_memory" as const },
+          expectedBotOptions: { missedRunPolicy: "latest" as const, action: null },
+        };
+        yield* service.upsert(memory);
+        yield* service.runNow({ id: input.id });
+        assert.lengthOf(yield* Ref.get(proposals), 1);
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, project_id, thread_id, slot_at, expires_at, state) VALUES (${input.id}, ${botId}, ${projectId}, ${threadId}, '2026-01-01T11:00:00.000Z', ${Date.parse("2026-01-01T23:00:00Z")}, 'pending')`;
+        const [memoryEvent] = yield* sql<{
+          id: number;
+        }>`SELECT max(id) AS id FROM bot_work_schedule_events`;
+        yield* workers.get("scheduled-tasks")!;
+        assert.deepEqual(
+          (yield* Ref.get(proposals)).at(-1),
+          `${input.id}:fixed-slot:${memoryEvent!.id}`,
+        );
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        yield* Ref.set(proposalFails, true);
+        yield* service.runNow({ id: input.id });
+        assert.equal(
+          (yield* service.list()).tasks.find((task) => task.id === input.id)?.lastRunStatus,
+          "failed",
+        );
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        assert.equal(
+          (yield* service
+            .upsert({
+              ...memory,
+              schedule: { type: "interval", everyMs: 60000 },
+              expectedBotOptions: { missedRunPolicy: "latest", action: "propose_memory" },
+            })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, project_id, thread_id, slot_at, expires_at, state, started_at) VALUES (${input.id}, ${botId}, ${projectId}, ${threadId}, '2025-12-29T10:00:00.000Z', 1, 'running', '2026-01-01T09:00:00.000Z')`;
+        const [crashed] = yield* sql<{
+          id: number;
+        }>`SELECT max(id) AS id FROM bot_work_schedule_events`;
+        yield* sql`INSERT INTO bot_memory_draft_occurrences (task_id, occurrence_id) VALUES (${input.id}, ${`${input.id}:fixed-slot:${crashed!.id}`})`;
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-01T09:00:00.000Z' WHERE task_id = ${input.id}`;
+        yield* workers.get("scheduled-tasks")!;
+        const [memoryRecovered] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = ${crashed!.id}`;
+        assert.equal(memoryRecovered?.state, "completed");
+        assert.lengthOf(yield* Ref.get(proposals), 2);
+        const [status] = yield* sql<{
+          last_run_status: string;
+        }>`SELECT last_run_status FROM scheduled_tasks WHERE task_id = ${input.id}`;
+        assert.equal(status?.last_run_status, "succeeded");
+        yield* TestClock.setTime(Date.parse("2026-01-02T10:05:00Z"));
+        const at = "2026-01-02T10:01:00.000Z";
+        yield* sql`INSERT INTO bot_memory_draft_occurrences (task_id, occurrence_id) VALUES (${input.id}, ${`${input.id}:${Date.parse(at)}:scheduled`})`;
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = ${at}, next_run_at = '2026-01-02T10:00:00.000Z' WHERE task_id = ${input.id}`;
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        yield* ScheduledTaskService.ScheduledTaskService;
+        const [recovered] = yield* sql<{
+          last_run_status: string;
+          next_run_at: string;
+        }>`SELECT last_run_status, next_run_at FROM scheduled_tasks WHERE task_id = 'task:fixed'`;
+        assert.equal(recovered?.last_run_status, "succeeded");
+        assert.notEqual(recovered?.next_run_at, "2026-01-02T10:00:00.000Z");
+        yield* workers.get("scheduled-tasks")!;
+        assert.lengthOf(yield* Ref.get(proposals), 2);
+        yield* TestClock.setTime(Date.parse("2026-01-03T10:30:00Z"));
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-02T10:01:00.000Z', next_run_at = '2026-01-02T10:00:00.000Z' WHERE task_id = 'task:fixed'`;
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        yield* ScheduledTaskService.ScheduledTaskService;
+        const [recovered] = yield* sql<{
+          next_run_at: string;
+        }>`SELECT next_run_at FROM scheduled_tasks WHERE task_id = 'task:fixed'`;
+        assert.equal(recovered?.next_run_at, "2026-01-03T10:00:00.000Z");
+        yield* workers.get("scheduled-tasks")!;
+        const [queued] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE task_id = 'task:fixed' AND slot_at = '2026-01-03T10:00:00.000Z'`;
+        assert.equal(queued?.state, "pending");
+        yield* workers.get("scheduled-tasks")!;
+        yield* TestClock.setTime(Date.parse("2026-01-04T10:30:00Z"));
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-04T10:01:00.000Z', next_run_at = '2026-01-04T10:00:00.000Z' WHERE task_id = 'task:fixed'`;
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        yield* ScheduledTaskService.ScheduledTaskService;
+        const [attempted] = yield* sql<{
+          next_run_at: string;
+        }>`SELECT next_run_at FROM scheduled_tasks WHERE task_id = 'task:fixed'`;
+        assert.notEqual(attempted?.next_run_at, "2026-01-04T10:00:00.000Z");
+        yield* sql`UPDATE bot_schedule_bindings SET missed_run_policy = 'ask' WHERE task_id = 'task:fixed'`;
+        yield* TestClock.setTime(Date.parse("2026-01-05T10:30:00Z"));
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-04T10:01:00.000Z', next_run_at = '2026-01-04T10:00:00.000Z' WHERE task_id = 'task:fixed'`;
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        yield* ScheduledTaskService.ScheduledTaskService;
+        yield* workers.get("scheduled-tasks")!;
+        const [waiting] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE task_id = 'task:fixed' AND slot_at = '2026-01-05T10:00:00.000Z'`;
+        assert.equal(waiting?.state, "waiting_owner");
+        yield* TestClock.setTime(Date.parse("2026-01-07T10:30:00Z"));
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-05T10:01:00.000Z', next_run_at = '2026-01-07T10:00:00.000Z' WHERE task_id = 'task:fixed'`;
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        yield* ScheduledTaskService.ScheduledTaskService;
+        const [advanced] = yield* sql<{
+          next_run_at: string;
+        }>`SELECT next_run_at FROM scheduled_tasks WHERE task_id = 'task:fixed'`;
+        assert.equal(advanced?.next_run_at, "2026-01-07T10:00:00.000Z");
+        yield* workers.get("scheduled-tasks")!;
+        const [waiting] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE task_id = 'task:fixed' AND slot_at = '2026-01-07T10:00:00.000Z'`;
+        assert.equal(waiting?.state, "waiting_owner");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+  }),
+);
+
 it.effect("queued Bot webhooks survive another delivery's run timestamp", () =>
   Effect.gen(function* () {
     const botId = BotId.make("bot:webhook");
@@ -474,6 +809,8 @@ it.effect("coalesced Bot webhook compares reconstructed target structurally", ()
         body: new TextEncoder().encode(bodyText),
         bodyText,
       });
+      // Before the schedule-review migration, pending webhook snapshots had no options.
+      yield* sql`UPDATE scheduled_task_webhook_pending SET task_json = json_remove(task_json, '$.botSchedule.missedRunPolicy', '$.botSchedule.action') WHERE task_id = ${task.id}`;
       yield* TestClock.adjust("10 seconds");
       const worker = workers.get("webhook-coalescing");
       assert.isDefined(worker);

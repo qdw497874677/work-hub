@@ -102,3 +102,25 @@ export function currentFixedTimeSlot(
   );
   return slot !== null && DateTime.toEpochMillis(slot) <= DateTime.toEpochMillis(now) ? slot : null;
 }
+
+export function latestFixedTimeSlot(
+  schedule: ScheduledTaskSchedule,
+  cursor: DateTime.DateTime,
+  now: DateTime.DateTime,
+  windowMs: number,
+): DateTime.DateTime | null {
+  if (schedule.type !== "fixed_time") return null;
+  const earliest = Math.max(
+    DateTime.toEpochMillis(cursor),
+    DateTime.toEpochMillis(now) - windowMs + 1,
+  );
+  let from = DateTime.subtract(now, { milliseconds: DateTime.toEpochMillis(now) - earliest + 1 });
+  let latest: DateTime.DateTime | null = null;
+  while (true) {
+    const candidate = nextScheduledRunAt(schedule, from);
+    if (candidate === null || DateTime.toEpochMillis(candidate) > DateTime.toEpochMillis(now))
+      return latest;
+    latest = candidate;
+    from = candidate;
+  }
+}

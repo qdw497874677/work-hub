@@ -24,14 +24,19 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 ).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
+export const BOT_MISSED_RUN_WINDOW_MS = 12 * 60 * 60 * 1_000;
 
 // A forwarded result has its own turn, but shares the source occurrence's admission checks.
 export function isBotScheduleOccurrenceMessage(messageId: string): boolean {
   return (
     (messageId.startsWith("scheduled-task-message:") ||
       messageId.startsWith("bot-schedule-result:scheduled-task-message:")) &&
-    /:work-accepted:[1-9]\d*$/.test(messageId)
+    /:(?:work-accepted|fixed-slot):[1-9]\d*$/.test(messageId)
   );
+}
+
+export function isBotFixedSlotMessage(taskId: string, messageId: string): boolean {
+  return messageId.startsWith(`scheduled-task-message:${taskId}:fixed-slot:`);
 }
 
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
@@ -266,8 +271,15 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+const BotScheduleOptions = {
+  missedRunPolicy: Schema.NullOr(Schema.Literals(["skip", "latest", "ask"])),
+  action: Schema.NullOr(Schema.Literal("propose_memory")),
+};
+
 export const ScheduledTaskBotTarget = Schema.Struct({
   botId: BotId,
+  missedRunPolicy: Schema.optionalKey(BotScheduleOptions.missedRunPolicy),
+  action: Schema.optionalKey(BotScheduleOptions.action),
   target: Schema.Union([
     Schema.Struct({ type: Schema.Literal("current_home") }),
     Schema.Struct({ type: Schema.Literal("thread"), threadId: ThreadId }),
@@ -320,6 +332,7 @@ export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 export const ScheduledTaskUpsertInput = Schema.Struct({
   id: Schema.optional(ScheduledTaskId),
   expectedBotTrigger: Schema.optionalKey(Schema.Literals(["work_accepted", "other"])),
+  expectedBotOptions: Schema.optionalKey(Schema.Struct(BotScheduleOptions)),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
     description:
       "Reject the save if the task no longer exists, for edits based on an earlier read.",

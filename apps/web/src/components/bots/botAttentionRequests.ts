@@ -8,7 +8,8 @@ export function botAttentionCount(snapshot: BotAttentionSnapshot, pendingCount: 
     snapshot.pausedRoots.length +
     (snapshot.offers?.length ?? 0) +
     (snapshot.reviews?.length ?? 0) +
-    (snapshot.inspections?.length ?? 0)
+    (snapshot.inspections?.length ?? 0) +
+    (snapshot.scheduleReviews?.length ?? 0)
   );
 }
 

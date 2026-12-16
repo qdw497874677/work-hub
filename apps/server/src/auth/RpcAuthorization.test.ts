@@ -309,6 +309,21 @@ describe("RPC authorization scopes", () => {
         schedule: { type: "fixed_time", timeOfDay: "10:00" },
       }),
     ).toEqual([AuthOrchestrationOperateScope]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
+        botSchedule: { missedRunPolicy: "latest" },
+      }),
+    ).toEqual(AuthStandardClientScopes);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
+        botSchedule: { action: "propose_memory" },
+      }),
+    ).toEqual(AuthStandardClientScopes);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
+        expectedBotOptions: { missedRunPolicy: "ask", action: null },
+      }),
+    ).toEqual(AuthStandardClientScopes);
     expect(clientRpcRequiredScopes(WS_METHODS.botsArchive, { archived: false })).toEqual(
       AuthStandardClientScopes,
     );

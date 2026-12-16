@@ -36,9 +36,11 @@ import { readBotAttentionFailures } from "./BotAttention.ts";
 import { makeBotCoordination } from "./BotCoordination.ts";
 import { makeBotEmergencyStop } from "./BotEmergencyStop.ts";
 import { dismissBotInspection, readBotInspections } from "./BotInspections.ts";
+import { invalidateMemoryDrafts, makeBotMemoryDrafts } from "./BotMemoryDrafts.ts";
 import { BotProfiles } from "./BotProfiles.ts";
 import { makeBotRoomAttachments } from "./BotRoomAttachments.ts";
 import { makeBotRooms } from "./BotRooms.ts";
+import { decideMissedRun, readMissedRuns } from "./BotScheduleReviews.ts";
 import { readBotThreadBindings } from "./BotThreadBindings.ts";
 import { makeBotThreads } from "./BotThreads.ts";
 import { makeBotWork } from "./BotWork.ts";
@@ -54,6 +56,7 @@ const isBotError = Schema.is(BotError);
 
 const make = Effect.gen(function* () {
   const profiles = yield* BotProfiles;
+  const drafts = yield* makeBotMemoryDrafts(profiles);
   const coordination = yield* makeBotCoordination(profiles);
   const scheduled = yield* ScheduledTasks.ScheduledTaskService;
   const events = yield* EventSink.EventSinkV2;
@@ -202,6 +205,33 @@ const make = Effect.gen(function* () {
 
   const safe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.mapError((error) => (isBotError(error) ? error : storageError())));
+  const decideOffer = Effect.fn("Bots.decideOffer")(function* (input: BotOfferDecision) {
+    const { decision } = input;
+    if (
+      decision !== "run_missed" &&
+      decision !== "skip_missed" &&
+      decision !== "save_draft" &&
+      decision !== "discard_draft"
+    ) {
+      return yield* actions.decideOffer(input);
+    }
+    return yield* profiles.withAdmission(
+      profiles.requireEnabled.pipe(
+        Effect.andThen(
+          decision === "run_missed" || decision === "skip_missed"
+            ? decideMissedRun(input)
+            : drafts.decide(input),
+        ),
+        Effect.provideService(SqlClient.SqlClient, sql),
+      ),
+    );
+  });
+  const invalidateSchedules = sql.withTransaction(
+    invalidateDisabledBotWorkSchedules().pipe(
+      Effect.andThen(invalidateMemoryDrafts()),
+      Effect.provideService(SqlClient.SqlClient, sql),
+    ),
+  );
   const archive = Effect.fn("Bots.archive")(function* ({ botId, archived }: BotArchiveInput) {
     const result = yield* profiles.withAdmission(
       sql.withTransaction(
@@ -299,10 +329,7 @@ const make = Effect.gen(function* () {
       (enabled
         ? settle()
         : profiles.withAdmission(
-            invalidateDisabledBotWorkSchedules().pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-              Effect.andThen(rooms.expireWaitingLocked()),
-            ),
+            invalidateSchedules.pipe(Effect.andThen(rooms.expireWaitingLocked())),
           )
       ).pipe(Effect.andThen(notify), Effect.catch(report)),
     ),
@@ -320,10 +347,7 @@ const make = Effect.gen(function* () {
     const enabled = yield* profiles.withAdmission(
       Effect.gen(function* () {
         const enabled = yield* profiles.readEnabled;
-        if (!enabled)
-          yield* invalidateDisabledBotWorkSchedules().pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
-          );
+        if (!enabled) yield* invalidateSchedules;
         return enabled;
       }),
     );
@@ -363,14 +387,23 @@ const make = Effect.gen(function* () {
       profiles.requireEnabled.pipe(
         Effect.andThen(readBotAttentionFailures()),
         Effect.flatMap((snapshot) =>
-          Effect.all([actions.offers, readBotInspections()]).pipe(
-            Effect.map(([offers, inspections]) => ({ ...snapshot, offers, ...inspections })),
+          Effect.all([
+            actions.offers,
+            readBotInspections(),
+            profiles.withAdmission(Effect.all([readMissedRuns(), drafts.read()])),
+          ]).pipe(
+            Effect.map(([offers, inspections, [missed, memory]]) => ({
+              ...snapshot,
+              offers,
+              ...inspections,
+              scheduleReviews: [...missed, ...memory],
+            })),
           ),
         ),
         Effect.provideService(SqlClient.SqlClient, sql),
       ),
     ),
-    decideOffer: (input: BotOfferDecision) => changed(safe(actions.decideOffer(input))),
+    decideOffer: (input: BotOfferDecision) => changed(safe(decideOffer(input))),
     dismissInspection: (input: BotDismissInspectionInput) =>
       changed(
         safe(

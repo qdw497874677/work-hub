@@ -16,6 +16,7 @@ import scheduleMigration from "../persistence/Migrations/135_BotSchedules.ts";
 import threadModeMigration from "../persistence/Migrations/080_ScheduledTaskThreadMode.ts";
 import resultMigration from "../persistence/Migrations/136_BotScheduleResults.ts";
 import workScheduleMigration from "../persistence/Migrations/153_BotWorkSchedules.ts";
+import reviewsMigration from "../persistence/Migrations/154_BotScheduleReviews.ts";
 import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
 import coordinationMigration from "../persistence/Migrations/150_BotCoordination.ts";
 import memoryMigration from "../persistence/Migrations/151_BotMemory.ts";
@@ -218,6 +219,11 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
         yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count)
           VALUES ('daily', 'Daily', 'Review', 1, '{}', 'bot-home:a', '{}', ${model}, 'approval-required', 'default', 'user', 'web', '1', '1', 'running', 1)`;
         yield* sql`INSERT INTO bot_schedule_bindings VALUES ('daily', 'a', 'current_home', NULL)`;
+        yield* threadModeMigration;
+        yield* resultMigration;
+        yield* sql`ALTER TABLE projection_projects ADD COLUMN archived_at TEXT`;
+        yield* workScheduleMigration;
+        yield* reviewsMigration;
         expect(yield* service.canStartSchedule(scheduled)).toBe(true);
         expect(yield* service.canStartSchedule({ ...scheduled, runtimeMode: "full-access" })).toBe(
           false,
@@ -238,10 +244,6 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
             scheduledTaskId: "ordinary",
           }),
         ).toBe(true);
-        yield* threadModeMigration;
-        yield* resultMigration;
-        yield* sql`ALTER TABLE projection_projects ADD COLUMN archived_at TEXT`;
-        yield* workScheduleMigration;
         yield* sql`INSERT INTO bot_project_grants VALUES ('a', 'allowed', 'worktree')`;
         yield* sql`UPDATE scheduled_tasks SET schedule_json = '{"type":"work_accepted"}' WHERE task_id = 'daily'`;
         yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES ('results', 'result-chat', 'a', 'chat', '1')`;
@@ -275,6 +277,33 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
         yield* sql`INSERT INTO bot_project_grants VALUES ('a', 'allowed', 'worktree')`;
         expect(yield* service.canStartSchedule(queued)).toBe(false);
         expect(yield* service.canStartSchedule(forwarded)).toBe(false);
+        yield* sql`INSERT INTO projection_projects (project_id,title) VALUES ('bot-home:a','Alice')`;
+        yield* sql`UPDATE scheduled_tasks SET schedule_json = '{"type":"fixed_time","timeOfDay":"09:00"}' WHERE task_id = 'daily'`;
+        yield* sql`UPDATE bot_schedule_bindings SET missed_run_policy = 'ask' WHERE task_id = 'daily'`;
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id,bot_id,project_id,thread_id,result_thread_id,state,slot_at,expires_at)
+          VALUES ('daily','a','bot-home:a','owned','results','waiting_owner','2026-01-01T09:00:00.000Z',1)`;
+        const catchup = {
+          ...scheduled,
+          messageId: MessageId.make("scheduled-task-message:daily:fixed-slot:2"),
+        };
+        const result = {
+          ...forwarded,
+          messageId: MessageId.make(`bot-schedule-result:${catchup.messageId}`),
+        };
+        expect(yield* service.canStartSchedule(catchup)).toBe(false);
+        yield* sql`UPDATE bot_work_schedule_events SET state = 'completed', decision = 'run_missed' WHERE id = 2`;
+        expect(yield* service.canStartSchedule(catchup)).toBe(true);
+        expect(yield* service.canStartSchedule({ ...catchup, scheduledTaskId: "other" })).toBe(
+          false,
+        );
+        expect(yield* service.canStartSchedule(result)).toBe(false);
+        yield* sql`UPDATE bot_schedule_results SET message_id = ${catchup.messageId}, source_command_id = 'scheduled-task:daily:fixed-slot:2'`;
+        expect(yield* service.canStartSchedule(result)).toBe(true);
+        yield* sql`UPDATE bot_schedule_bindings SET action = 'propose_memory', result_thread_id = NULL`;
+        expect(yield* service.canStartSchedule(scheduled)).toBe(false);
+        yield* sql`UPDATE bot_schedule_bindings SET action = NULL, result_thread_id = 'results'`;
+        expect(yield* service.canStartSchedule(catchup)).toBe(false);
+        expect(yield* service.canStartSchedule(result)).toBe(false);
         yield* sql`UPDATE bot_profiles SET paused = 1 WHERE id = 'a'`;
         expect(yield* service.canStartSchedule(scheduled)).toBe(false);
         expect(yield* service.read(input)).toBe("");

@@ -22,7 +22,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useBotCommands } from "./botCommands";
 import { BotRequestCard } from "./BotRequestCard";
-import { BotOfferReview } from "./BotOfferReview";
+import { BotOfferReview, BotScheduleReviews } from "./BotOfferReview";
 import { groupAttentionRequests } from "./botAttentionRequests";
 import { loadBotRequestBindings } from "./botRequestBindings";
 
@@ -120,6 +120,9 @@ export function BotAttention({
   const reviews = (attention?.reviews ?? []).filter(
     (review) => filter === "all" || review.botId === filter,
   );
+  const scheduleReviews = (attention?.scheduleReviews ?? []).filter(
+    (review) => filter === "all" || review.botId === filter,
+  );
   const inspections = (attention?.inspections ?? []).filter(
     (inspection) =>
       (filter === "all" || inspection.botId === filter) &&
@@ -143,6 +146,7 @@ export function BotAttention({
     held.length === 0 &&
     offers.length === 0 &&
     reviews.length === 0 &&
+    scheduleReviews.length === 0 &&
     inspections.length === 0 &&
     !hiddenInspection &&
     !bindingError &&
@@ -334,6 +338,15 @@ export function BotAttention({
           {offers.length > 0 ? (
             <SettingsSection title={gt`Suggestions to review`} variant="plain">
               <BotOfferReview environmentId={environmentId} offers={offers} onRefresh={onRefresh} />
+            </SettingsSection>
+          ) : null}
+          {scheduleReviews.length > 0 ? (
+            <SettingsSection title={gt`Scheduled reviews`} variant="plain">
+              <BotScheduleReviews
+                environmentId={environmentId}
+                reviews={scheduleReviews}
+                onRefresh={onRefresh}
+              />
             </SettingsSection>
           ) : null}
           {pending.size > 0 || (filter !== "all" && (bindingError || !currentBindings)) ? (

@@ -70,6 +70,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as Bots from "../bots/Bots.ts";
 import * as BotProfiles from "../bots/BotProfiles.ts";
 import { BotsForSchedule } from "../bots/BotSchedule.ts";
+import { makeBotMemoryDrafts } from "../bots/BotMemoryDrafts.ts";
 import { BotThreadOwnership } from "../bots/BotThreadOwnership.ts";
 import { makeBotThreads } from "../bots/BotThreads.ts";
 import * as BotTurnContext from "../bots/BotTurnContext.ts";
@@ -367,7 +368,9 @@ const layerBotsForSchedule = Layer.effect(
   Effect.gen(function* () {
     const bots = yield* BotProfiles.BotProfiles;
     const native = yield* makeBotThreads;
+    const drafts = yield* makeBotMemoryDrafts(bots);
     return {
+      proposeMemory: drafts.propose,
       requireActive: Effect.fn("BotsForSchedule.requireActive")((botId) =>
         bots.requireActive(botId).pipe(Effect.asVoid),
       ),

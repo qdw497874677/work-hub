@@ -294,6 +294,7 @@ export const make = Effect.gen(function* () {
       triage: true,
       oneTimeSchedules: true,
       botWorkSchedules: true,
+      botScheduleReviews: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
       npmReleaseLookup: true,
