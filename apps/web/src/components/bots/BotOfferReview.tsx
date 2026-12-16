@@ -5,12 +5,17 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
+import { runtimeModeConfig } from "../chat/runtimeModeConfig";
+import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { useBotAttention, useBotCommands } from "./botCommands";
 import { NewBotDialog } from "./BotProfileForm";
@@ -69,6 +74,7 @@ function OfferCard({
   const [error, setError] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [rejected, setRejected] = useState(false);
+  const [completed, setCompleted] = useState<"scheduled" | "remembered" | null>(null);
   const expires = new Date(offer.expiresAt);
   const expiry = Number.isNaN(expires.getTime())
     ? gt`Unknown`
@@ -81,7 +87,12 @@ function OfferCard({
     try {
       const result = await commands.decideOffer(decision);
       if (result.status === "rejected") setRejected(true);
+      if (result.status === "scheduled" || result.status === "remembered")
+        setCompleted(result.status);
       setReviewOpen(false);
+      if (result.status === "remembered") {
+        toastManager.add({ type: "success", title: <T>Memory saved.</T> });
+      }
       onRefresh();
       if (result.status === "sent") {
         void navigate({
@@ -92,6 +103,11 @@ function OfferCard({
         void navigate({
           to: "/bots",
           search: { env: environmentId, section: "settings", bot: result.botId },
+        });
+      } else if (result.status === "scheduled") {
+        void navigate({
+          to: "/bots",
+          search: { env: environmentId, section: "schedules", bot: result.botId },
         });
       }
     } catch (cause) {
@@ -110,6 +126,23 @@ function OfferCard({
         <T>Suggestion rejected.</T>
       </p>
     );
+  if (completed && (offer.type === "create_schedule" || offer.type === "propose_memory"))
+    return (
+      <SettingsGroup divided={false} className="space-y-2 p-4 text-sm">
+        <p role="status">
+          {completed === "scheduled" ? <T>Schedule created.</T> : <T>Memory saved.</T>}
+        </p>
+        {completed === "scheduled" ? (
+          <Link
+            className="text-primary underline underline-offset-4"
+            to="/bots"
+            search={{ env: environmentId, section: "schedules", bot: offer.botId }}
+          >
+            <T>Open bot schedules</T>
+          </Link>
+        ) : null}
+      </SettingsGroup>
+    );
 
   return (
     <SettingsGroup divided={false} className="p-4">
@@ -117,7 +150,15 @@ function OfferCard({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-sm font-semibold">
-              {offer.type === "ask_bot" ? <T>Suggested message</T> : <T>Suggested bot</T>}
+              {offer.type === "ask_bot" ? (
+                <T>Suggested message</T>
+              ) : offer.type === "propose_bot" ? (
+                <T>Suggested bot</T>
+              ) : offer.type === "create_schedule" ? (
+                <T>Suggested schedule</T>
+              ) : (
+                <T>Suggested memory addition</T>
+              )}
             </h3>
             <p className="text-xs text-muted-foreground">
               <T>Untrusted draft from a conversation. Review before deciding.</T>
@@ -136,11 +177,32 @@ function OfferCard({
           <p className="break-all font-medium">@{offer.handle}</p>
           {offer.type === "ask_bot" ? (
             <p className="whitespace-pre-wrap break-words">{offer.text}</p>
-          ) : (
+          ) : offer.type === "propose_bot" ? (
             <>
               <p className="whitespace-pre-wrap break-words">{offer.displayName}</p>
               <p className="whitespace-pre-wrap break-words">{offer.purpose}</p>
             </>
+          ) : offer.type === "propose_memory" ? (
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">
+                <T>Suggested addition to this bot's MEMORY.md</T>
+              </p>
+              <p className="whitespace-pre-wrap break-words">{offer.text}</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="font-medium break-words">{offer.title}</p>
+              <ScheduleDetails environmentId={environmentId} offer={offer} />
+              <div>
+                <p className="mb-1 text-xs text-muted-foreground">
+                  <T>Complete prompt</T>
+                </p>
+                <p className="whitespace-pre-wrap break-words">{offer.prompt}</p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                <T>Nothing starts until you confirm.</T>
+              </p>
+            </div>
           )}
         </div>
         {error ? (
@@ -172,13 +234,31 @@ function OfferCard({
             >
               <T>Send message</T>
             </Button>
-          ) : (
+          ) : offer.type === "propose_bot" ? (
             <Button
               size="sm"
               disabled={!commands.canDecideOffer || pending}
               onClick={() => setReviewOpen(true)}
             >
               <T>Review bot</T>
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={!commands.canDecideOffer || pending}
+              onClick={() =>
+                void decide({
+                  ...base,
+                  decision: offer.type === "create_schedule" ? "schedule" : "remember",
+                  botId: offer.botId,
+                }).catch(() => {})
+              }
+            >
+              {offer.type === "create_schedule" ? (
+                <T>Confirm schedule</T>
+              ) : (
+                <T>Save to MEMORY.md</T>
+              )}
             </Button>
           )}
         </div>
@@ -205,5 +285,88 @@ function OfferCard({
         />
       ) : null}
     </SettingsGroup>
+  );
+}
+
+function ScheduleDetails({
+  environmentId,
+  offer,
+}: {
+  environmentId: EnvironmentId;
+  offer: Extract<BotOffer, { type: "create_schedule" }>;
+}) {
+  const messages = useMessages();
+  const settings = useEnvironmentSettings(environmentId);
+  const tasks = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+    messages,
+  );
+  return (
+    <dl className="grid gap-x-4 gap-y-2 sm:grid-cols-[auto_1fr]">
+      <dt className="text-muted-foreground">
+        <T>Runtime mode</T>
+      </dt>
+      <dd>
+        {messages(runtimeModeConfig[offer.runtimeMode].label)}.{" "}
+        {messages(runtimeModeConfig[offer.runtimeMode].description)}
+      </dd>
+      <dt className="text-muted-foreground">
+        <T>Model</T>
+      </dt>
+      <dd className="break-all">
+        {offer.modelSelection.instanceId} · {offer.modelSelection.model}
+      </dd>
+      <dt className="text-muted-foreground">
+        <T>Schedule</T>
+      </dt>
+      <dd>
+        {scheduleLabel(
+          offer.schedule.type === "webhook" ? { type: "webhook", signature: null } : offer.schedule,
+          settings.timestampFormat,
+          tasks.data?.timeZone,
+          undefined,
+          messages,
+        )}
+        {offer.schedule.type === "fixed_time" && !tasks.data?.timeZone ? (
+          <span className="block text-xs text-muted-foreground">
+            <T>Schedule time zone is unavailable.</T>
+          </span>
+        ) : null}
+      </dd>
+      <dt className="text-muted-foreground">
+        <T>Run in</T>
+      </dt>
+      <dd className="break-all">
+        {offer.target.type === "current_home" ? (
+          <T>Bot's current Home chat</T>
+        ) : (
+          <>
+            <T>Conversation</T> {offer.target.threadId}
+          </>
+        )}
+      </dd>
+      <dt className="text-muted-foreground">
+        <T>Send result to</T>
+      </dt>
+      <dd className="break-all">
+        {offer.resultTarget ? (
+          <>
+            <T>Conversation</T> {offer.resultTarget.threadId}
+          </>
+        ) : (
+          <T>No separate destination</T>
+        )}
+      </dd>
+      <dt className="text-muted-foreground">
+        <T>After confirmation</T>
+      </dt>
+      <dd>
+        {offer.enabled && offer.source !== "template_import" ? (
+          <T>Create enabled</T>
+        ) : (
+          <T>Create paused</T>
+        )}
+      </dd>
+    </dl>
   );
 }

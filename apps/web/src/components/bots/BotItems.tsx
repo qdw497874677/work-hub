@@ -581,7 +581,7 @@ export function BotItems({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>
-                      <T>Checkout mode</T>
+                      <T>Working directory</T>
                     </Label>
                     <Select
                       value={mode}
@@ -595,12 +595,12 @@ export function BotItems({
                     >
                       <SelectTrigger size="sm">
                         <SelectValue>
-                          {mode === "direct" ? <T>Direct access</T> : <T>Worktree</T>}
+                          {mode === "direct" ? <T>Direct access</T> : <T>Separate directory</T>}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
                         <SelectItem value="worktree">
-                          <T>Worktree</T>
+                          <T>Separate directory</T>
                         </SelectItem>
                         {grant?.mode === "direct" ? (
                           <SelectItem value="direct">
@@ -613,12 +613,12 @@ export function BotItems({
                   {mode === "worktree" ? (
                     <div className="space-y-1.5">
                       <Label htmlFor="worker-base-ref">
-                        <T>Base ref</T>
+                        <T>Base ref (Git only)</T>
                       </Label>
                       <Input
                         id="worker-base-ref"
                         disabled={busy}
-                        placeholder={gt`HEAD`}
+                        placeholder={gt`Leave blank for non-Git projects`}
                         value={baseRef}
                         onChange={(e) => {
                           resetDispatch();

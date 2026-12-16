@@ -156,8 +156,8 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
   await userEvent.click(button("Expand bot"));
   await expect.element(button("Home conversation")).toBeVisible();
   await userEvent.click(button("Open Release helper"));
-  await expect.element(page.getByText("SOUL.md", { exact: true })).toBeVisible();
-  await userEvent.click(page.getByText("SOUL.md", { exact: true }));
+  await userEvent.click(page.getByText("Choose a file or memory layer", { exact: true }));
+  await userEvent.click(page.getByRole("option", { name: "Bot instructions · SOUL.md" }));
   await expect.element(page.getByText("Saved SOUL.md")).toBeVisible();
   await userEvent.click(button("Group chats"));
   await userEvent.click(button("Release planning"));

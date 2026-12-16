@@ -1,7 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - verify the persisted request digest.
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
-import { BotId, MessageId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  BotError,
+  BotId,
+  MessageId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -14,6 +21,7 @@ import migration from "../persistence/Migrations/137_BotActionStore.ts";
 import stagedRunMigration from "../persistence/Migrations/140_BotActionStagedRun.ts";
 import offersMigration from "../persistence/Migrations/147_BotOffers.ts";
 import coordinationMigration from "../persistence/Migrations/150_BotCoordination.ts";
+import memoryMigration from "../persistence/Migrations/151_BotMemory.ts";
 import { makeBotActions } from "./BotActions.ts";
 import { makeBotActionStore } from "./BotActionStore.ts";
 import { decodeBotActionRequest } from "./BotActionRequest.ts";
@@ -188,6 +196,7 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     yield* stagedRunMigration;
     yield* offersMigration;
     yield* coordinationMigration;
+    yield* memoryMigration;
     yield* receiptsMigration;
     yield* sql`ALTER TABLE orchestration_command_receipts ADD COLUMN command_type TEXT NOT NULL DEFAULT 'legacy'`;
     yield* sql`CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, provider TEXT NOT NULL, provider_thread_id TEXT, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL)`;
@@ -204,6 +213,8 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES ('bot-b', 'bot-b-command', 'bob', 'Bob', '', '', '{}', 'full-access', '2026-01-02')`;
     yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${homeThreadId}, 'chat-command', ${botId}, 'home', '2026-01-01')`;
     let ownerBinding = false;
+    let memoryRevision = "r1";
+    let conflictOnRemember = false;
     const profiles = {
       requireEnabled: Effect.void,
       withAdmission: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
@@ -236,13 +247,30 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
         },
       ]),
       requireActive: (id: BotId) =>
-        Effect.succeed({ id, handle: id === botId ? "alice" : "bob", paused: false }),
+        Effect.succeed({
+          id,
+          handle: id === botId ? "alice" : "bob",
+          paused: false,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          runtimeMode: "full-access",
+        }),
+      readHome: () => Effect.sync(() => ({ content: "", revision: memoryRevision })),
+      rememberLocked: (_id: unknown, text: string) =>
+        Effect.gen(function* () {
+          if (conflictOnRemember) {
+            memoryRevision = "r2";
+            return yield* new BotError({ reason: "conflict", detail: "Changed" });
+          }
+          sent.push(text);
+        }),
+      hasRemembered: (_id: unknown, text: string) => Effect.succeed(sent.includes(text)),
       openChatLocked: () => Effect.succeed({ threadId: homeThreadId }),
     } as unknown as BotProfiles["Service"];
     const actions = yield* makeBotActions({
       profiles,
       rooms: {} as Effect.Success<ReturnType<typeof makeBotRooms>>,
       native: {
+        homeProjectId: () => Effect.succeed("home-project"),
         hasReceipt: () => Effect.succeed(sent.length > 0),
         send: (input: unknown) =>
           Effect.sync(() => {
@@ -251,7 +279,12 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
           }),
       } as unknown as Effect.Success<typeof makeBotThreads>,
       work: {} as Effect.Success<ReturnType<typeof makeBotWork>>,
-      scheduled: {} as ScheduledTasks.ScheduledTaskService["Service"],
+      scheduled: {
+        createBotActionLocked: () =>
+          Effect.sync(() => {
+            sent.push("schedule");
+          }),
+      } as unknown as ScheduledTasks.ScheduledTaskService["Service"],
     });
     const seedRun = (runId: string, status: string, interactionMode: string) =>
       Effect.gen(function* () {
@@ -285,6 +318,10 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     yield* seedRun("run-expire", "completed", "default");
     yield* seedRun("run-legacy", "completed", "default");
     yield* seedRun("run-legacy-rejected", "completed", "default");
+    yield* seedRun("run-schedule-offer", "completed", "default");
+    yield* seedRun("run-memory-offer", "completed", "default");
+    yield* seedRun("run-memory-stale", "completed", "default");
+    yield* seedRun("run-memory-race", "completed", "default");
     const legacy = yield* actions.stage({
       threadId,
       providerSessionId: "session",
@@ -332,6 +369,14 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     expect(yield* actions.reconcile(threadId)).toBe(true);
     expect(sent).toHaveLength(0);
     expect((yield* actions.offers).map((offer) => offer.receipt)).toEqual([receipt, staleReceipt]);
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{"guestShare":{"id":"share"}}' WHERE thread_id = ${threadId}`;
+    expect((yield* actions.offers).some((offer) => offer.receipt === receipt)).toBe(false);
+    expect(
+      (yield* actions
+        .decideOffer({ receipt, sourceThreadId: threadId, decision: "send", botId })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${threadId}`;
     yield* sql`INSERT INTO bot_thread_coordination VALUES (${threadId}, ${botId}, 1)`;
     expect(yield* actions.offers).toEqual([]);
     expect(
@@ -546,6 +591,185 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     expect(sent).toHaveLength(1);
     expect((sent[0] as { text: string }).text).toBe("from ok run");
     ownerBinding = true;
+    const scheduleOfferReceipt = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      stagedRunId: RunId.make("run-schedule-offer"),
+      request: JSON.stringify({
+        type: "create_schedule",
+        title: "Report",
+        prompt: "Summarize",
+        enabled: true,
+        target: { type: "current_home" },
+        schedule: { type: "webhook" },
+      }),
+    });
+    const memoryOfferReceipt = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      stagedRunId: RunId.make("run-memory-offer"),
+      request: JSON.stringify({ type: "propose_memory", text: "Remember this" }),
+    });
+    yield* actions.reconcile(threadId);
+    expect(sent).toHaveLength(1);
+    for (const payload of ['{"guestShare":{"id":"share"}}']) {
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload} WHERE thread_id = ${threadId}`;
+      expect((yield* actions.offers).some((offer) => offer.receipt === scheduleOfferReceipt)).toBe(
+        false,
+      );
+      expect(
+        (yield* actions
+          .decideOffer({
+            receipt: scheduleOfferReceipt,
+            sourceThreadId: threadId,
+            decision: "schedule",
+            botId,
+          })
+          .pipe(Effect.result))._tag,
+      ).toBe("Failure");
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_set(payload_json, '$.context', json('{"version":1,"records":[],"guest":{"shareId":"share","guestMessageId":"guest","name":"Visitor","text":"please"}}')) WHERE message_id = 'msg-run-schedule-offer'`;
+    expect((yield* actions.offers).some((offer) => offer.receipt === scheduleOfferReceipt)).toBe(
+      false,
+    );
+    expect(
+      (yield* actions
+        .decideOffer({
+          receipt: scheduleOfferReceipt,
+          sourceThreadId: threadId,
+          decision: "schedule",
+          botId,
+        })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_remove(payload_json, '$.context') WHERE message_id = 'msg-run-schedule-offer'`;
+    const staleMemory = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      stagedRunId: RunId.make("run-memory-stale"),
+      request: '{"type":"propose_memory","text":"Stale"}',
+    });
+    const raceMemory = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      stagedRunId: RunId.make("run-memory-race"),
+      request: '{"type":"propose_memory","text":"Race"}',
+    });
+    yield* actions.reconcile(threadId);
+    memoryRevision = "r2";
+    expect(
+      (yield* actions
+        .decideOffer({
+          receipt: staleMemory,
+          sourceThreadId: threadId,
+          decision: "remember",
+          botId,
+        })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    const [staleRow] = yield* sql<{
+      decision_json: string | null;
+    }>`SELECT decision_json FROM bot_offers WHERE receipt = ${staleMemory}`;
+    expect(staleRow?.decision_json).toBeNull();
+    expect(
+      yield* actions.decideOffer({
+        receipt: staleMemory,
+        sourceThreadId: threadId,
+        decision: "reject",
+      }),
+    ).toEqual({ status: "rejected" });
+    memoryRevision = "r1";
+    conflictOnRemember = true;
+    expect(
+      (yield* actions
+        .decideOffer({ receipt: raceMemory, sourceThreadId: threadId, decision: "remember", botId })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    conflictOnRemember = false;
+    expect(
+      yield* actions.decideOffer({
+        receipt: raceMemory,
+        sourceThreadId: threadId,
+        decision: "reject",
+      }),
+    ).toEqual({ status: "rejected" });
+    memoryRevision = "r1";
+    expect(
+      (yield* actions.offers).find((offer) => offer.receipt === scheduleOfferReceipt)?.type,
+    ).toBe("create_schedule");
+    expect(
+      (yield* actions.offers).find((offer) => offer.receipt === memoryOfferReceipt)?.type,
+    ).toBe("propose_memory");
+    expect(
+      (yield* actions
+        .decideOffer({
+          receipt: memoryOfferReceipt,
+          sourceThreadId: threadId,
+          decision: "remember",
+          botId: BotId.make("bot-b"),
+        })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    ownerBinding = false;
+    expect(
+      (yield* actions
+        .decideOffer({
+          receipt: memoryOfferReceipt,
+          sourceThreadId: threadId,
+          decision: "remember",
+          botId,
+        })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    ownerBinding = true;
+    expect(
+      yield* actions.decideOffer({
+        receipt: memoryOfferReceipt,
+        sourceThreadId: threadId,
+        decision: "remember",
+        botId,
+      }),
+    ).toEqual({ status: "remembered", botId });
+    expect(
+      yield* actions.decideOffer({
+        receipt: memoryOfferReceipt,
+        sourceThreadId: threadId,
+        decision: "remember",
+        botId,
+      }),
+    ).toEqual({ status: "remembered", botId });
+    expect(sent.filter((entry) => entry === "Remember this")).toHaveLength(1);
+    yield* sql`UPDATE bot_offers SET result_json = NULL WHERE receipt = ${memoryOfferReceipt}`;
+    ownerBinding = false;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE run_id = 'run-memory-offer'`;
+    expect(
+      yield* actions.decideOffer({
+        receipt: memoryOfferReceipt,
+        sourceThreadId: threadId,
+        decision: "remember",
+        botId,
+      }),
+    ).toEqual({ status: "remembered", botId });
+    expect(sent.filter((entry) => entry === "Remember this")).toHaveLength(1);
+    ownerBinding = true;
+    expect(
+      yield* actions.decideOffer({
+        receipt: scheduleOfferReceipt,
+        sourceThreadId: threadId,
+        decision: "reject",
+      }),
+    ).toEqual({ status: "rejected" });
+    expect(
+      (yield* actions
+        .decideOffer({
+          receipt: scheduleOfferReceipt,
+          sourceThreadId: threadId,
+          decision: "schedule",
+          botId,
+        })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
     const proposal = yield* actions.stage({
       threadId,
       providerSessionId: "session",
@@ -688,6 +912,14 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
       ],
       ['{"type":"ask_bot","handle":"alice","text":"coordinator offer"}', "run-takeback", null],
       ['{"type":"ask_bot","handle":"bob","text":"independent"}', "run-independent", null],
+      [
+        '{"type":"create_schedule","title":"Report","prompt":"Summarize","enabled":true,"target":{"type":"current_home"},"schedule":{"type":"webhook"}}',
+        "run-schedule-offer",
+        null,
+      ],
+      ['{"type":"propose_memory","text":"Remember this"}', "run-memory-offer", null],
+      ['{"type":"propose_memory","text":"Stale"}', "run-memory-stale", null],
+      ['{"type":"propose_memory","text":"Race"}', "run-memory-race", null],
       [
         '{"type":"propose_bot","handle":"helper","displayName":"Helper","purpose":"Help"}',
         "run-propose",

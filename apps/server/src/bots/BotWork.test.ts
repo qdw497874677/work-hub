@@ -51,7 +51,8 @@ it.effect(
       let grant: BotGrantMode | null = null;
       let launched = 0;
       let selectedModel: BotProfile["modelSelection"] | undefined;
-      let supported = true;
+      let nonGit = false;
+      let checkFails = false;
       let messageId = "";
       let completed = false;
       let stopped = false;
@@ -69,13 +70,22 @@ it.effect(
       const layer = Layer.mergeAll(
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
           resolveClientWorkspaceStrategy: ({ workspaceStrategy }) =>
-            Effect.succeed(supported ? workspaceStrategy : { type: "root" as const }),
-          checkWorktreeBase: () => Effect.void,
+            Effect.succeed(nonGit ? { type: "root" as const } : workspaceStrategy),
+          checkWorktreeBase: () =>
+            checkFails
+              ? Effect.fail(
+                  new ThreadLaunch.ThreadLaunchNotRepositoryError({
+                    projectId,
+                    projectTitle: "Project",
+                    workspaceRoot: "/project",
+                  }),
+                )
+              : Effect.void,
           launch: (input) =>
             Effect.sync(() => {
               launched++;
               selectedModel = input.modelSelection;
-              expect(input.workspaceStrategy.type).toBe("worktree");
+              expect(input.workspaceStrategy.type).toBe(nonGit ? "existing_worktree" : "worktree");
               messageId = input.initialMessage?.messageId ?? "";
               return {} as ThreadLaunch.ThreadLaunchResult;
             }),
@@ -129,6 +139,7 @@ it.effect(
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
           isScratchProject: () => Effect.succeed(false),
+          folderForBotWorker: ({ threadId }) => Effect.succeed(`/workers/${threadId}`),
         }),
         Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
@@ -210,10 +221,10 @@ it.effect(
         expect(
           (yield* service.dispatch({ ...input, mode: "direct" }).pipe(Effect.result))._tag,
         ).toBe("Failure");
-        supported = false;
+        checkFails = true;
         expect((yield* service.dispatch(input).pipe(Effect.result))._tag).toBe("Failure");
         expect(launched).toBe(0);
-        supported = true;
+        checkFails = false;
         expect(
           yield* service
             .dispatch({ ...input, expectedRuntimeMode: "approval-required" })
@@ -330,6 +341,14 @@ it.effect(
         );
         expect(stoppedDetail.events).toHaveLength(0);
         expect(deliveryAttempts).toBe(2);
+        nonGit = true;
+        const nonGitInput = { ...input, commandId: CommandId.make("non-git-worker") };
+        expect(
+          (yield* service.dispatch({ ...nonGitInput, baseRef: "main" }).pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        const nonGitWorker = yield* service.dispatch(nonGitInput);
+        expect(yield* service.dispatch(nonGitInput)).toEqual(nonGitWorker);
+        expect(launched).toBe(3);
       });
       yield* exercise.pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

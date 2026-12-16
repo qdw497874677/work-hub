@@ -120,6 +120,50 @@ const requireRoot = Effect.gen(function* () {
   return Option.getOrThrow(yield* scratch.scratchRoot);
 });
 
+it.effect("isolates bot worker folders and refuses Git ancestry or symlink substitution", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      const input = {
+        projectId: ProjectId.make("project"),
+        workId: "work",
+        threadId: ThreadId.make("thread"),
+      };
+      yield* projects.create({
+        commandId: CommandId.make("worker-project"),
+        projectId: input.projectId,
+        title: "Worker project",
+        workspaceRoot: path.join(baseDir, "project"),
+        createWorkspaceRootIfMissing: true,
+      });
+      const first = yield* folders.folderForBotWorker(input);
+      assert.equal(yield* folders.folderForBotWorker(input), first);
+      assert.notEqual(
+        yield* folders.folderForBotWorker({ ...input, threadId: ThreadId.make("other") }),
+        first,
+      );
+      assert.deepStrictEqual(yield* fs.readDirectory(first), []);
+      yield* fs.writeFileString(path.join(first, "result.txt"), "kept");
+      assert.equal(
+        yield* fs.readFileString(path.join(yield* folders.folderForBotWorker(input), "result.txt")),
+        "kept",
+      );
+      yield* git(path.join(baseDir, "project"), ["init"]);
+      assert.equal((yield* folders.folderForBotWorker(input).pipe(Effect.result))._tag, "Failure");
+      yield* fs.remove(path.join(baseDir, "project", ".git"), { recursive: true });
+      yield* fs.makeDirectory(path.join(baseDir, ".git"));
+      assert.equal((yield* folders.folderForBotWorker(input).pipe(Effect.result))._tag, "Failure");
+      yield* fs.remove(path.join(baseDir, ".git"));
+      yield* fs.remove(first, { recursive: true });
+      yield* fs.symlink(baseDir, first);
+      assert.equal((yield* folders.folderForBotWorker(input).pipe(Effect.result))._tag, "Failure");
+    }),
+  ),
+);
+
 it.effect("offers a Scratch folder when Git is not installed", () =>
   withScratch(
     ({ baseDir }) =>

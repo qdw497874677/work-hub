@@ -1,10 +1,12 @@
 import {
   CommandId,
   BotId,
+  BotOffer,
+  BotOfferDecision,
+  BotOfferResult,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
-  type RunId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -31,7 +33,6 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
@@ -40,6 +41,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
@@ -229,6 +231,9 @@ const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | und
   filters?.length ? { filters } : {};
 
 const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
+const decodeBotOffer = Schema.decodeUnknownEffect(Schema.fromJsonString(BotOffer));
+const decodeBotOfferDecision = Schema.decodeUnknownEffect(Schema.fromJsonString(BotOfferDecision));
+const encodeBotOfferResult = Schema.encodeEffect(Schema.fromJsonString(BotOfferResult));
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 const decodeScheduleJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.schedule),
@@ -314,7 +319,7 @@ export class ScheduledTaskService extends Context.Service<
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly createBotActionLocked: (
       input: ScheduledTaskUpsertInput & { readonly commandId: CommandId },
-      runId: RunId,
+      receipt: string,
     ) => Effect.Effect<void, ScheduledTaskError>;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
@@ -1390,10 +1395,43 @@ export const layer = Layer.effect(
                         "The Bot conversation target is no longer available. Choose another conversation.",
                         { taskId: active.id },
                       );
+                    const [accepted] =
+                      pendingWebhook?.state === "running"
+                        ? yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId} AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND command_type = 'message.dispatch' AND status = 'accepted'`
+                        : [];
+                    if (accepted !== undefined)
+                      return {
+                        threadId,
+                        projectId: active.projectId,
+                        botId: binding.botId,
+                        resultThreadId: binding.resultTarget?.threadId ?? null,
+                        receiptOnly: true,
+                      };
                     const shell = yield* threadManagement.getThreadShell(threadId);
                     if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null)
                       return yield* taskError(
                         "The Bot conversation target is unavailable. Restore it or choose another conversation.",
+                        { taskId: active.id },
+                      );
+                    const [profile] = yield* sql<{
+                      runtime_mode: string;
+                      model_selection_json: string;
+                    }>`SELECT runtime_mode, model_selection_json FROM bot_profiles WHERE id = ${binding.botId} AND deleted_at IS NULL AND paused = 0`;
+                    const model =
+                      profile === undefined
+                        ? null
+                        : yield* decodeModelSelectionJson(profile.model_selection_json).pipe(
+                            Effect.orElseSucceed(() => null),
+                          );
+                    if (
+                      profile?.runtime_mode !== active.runtimeMode ||
+                      model === null ||
+                      !modelSelectionsEqual(model, active.modelSelection) ||
+                      shell.runtimeMode !== active.runtimeMode ||
+                      !modelSelectionsEqual(shell.modelSelection, active.modelSelection)
+                    )
+                      return yield* taskError(
+                        "The Bot or conversation runtime or model changed. Update the schedule before running.",
                         { taskId: active.id },
                       );
                     const resultThreadId = binding.resultTarget?.threadId ?? null;
@@ -1417,6 +1455,7 @@ export const layer = Layer.effect(
                       projectId: shell.projectId,
                       botId: binding.botId,
                       resultThreadId,
+                      receiptOnly: false,
                     };
                   }),
                 );
@@ -1504,11 +1543,13 @@ export const layer = Layer.effect(
             botTarget !== null
               ? botTarget._tag === "Failure"
                 ? botTarget
-                : yield* Effect.exit(
-                    sendBound(botTarget.value.threadId, botTarget.value.projectId, 2).pipe(
-                      Effect.as(botTarget.value.threadId),
-                    ),
-                  )
+                : botTarget.value.receiptOnly
+                  ? yield* Effect.exit(Effect.succeed(botTarget.value.threadId))
+                  : yield* Effect.exit(
+                      sendBound(botTarget.value.threadId, botTarget.value.projectId, 2).pipe(
+                        Effect.as(botTarget.value.threadId),
+                      ),
+                    )
               : genericTarget?._tag === "Failure"
                 ? genericTarget
                 : active.threadId === null
@@ -1931,7 +1972,7 @@ export const layer = Layer.effect(
 
     const saveUpsert = Effect.fn("ScheduledTaskService.upsert")(function* (
       input: ScheduledTaskUpsertInput,
-      actionRunId?: RunId,
+      offerReceipt?: string,
     ) {
       if (input.source === "template_import") input = { ...input, enabled: false };
       // A webhook task the policy blocks can still be edited while it is off.
@@ -2112,14 +2153,67 @@ export const layer = Layer.effect(
       const save = sql
         .withTransaction(
           Effect.gen(function* () {
-            if (actionRunId !== undefined) {
-              const [action] = yield* sql<{
-                completed_at: number | null;
-              }>`SELECT completed_at FROM bot_action_store
-                WHERE receipt = ${input.commandId!} AND run_id = ${actionRunId}`;
-              if (action === undefined)
-                return yield* taskError("Bot action is no longer available.", { taskId: id });
-              if (action.completed_at !== null) return;
+            if (offerReceipt !== undefined) {
+              const [row] = yield* sql<{
+                offer_json: string;
+                decision_json: string | null;
+                result_json: string | null;
+              }>`SELECT offer_json, decision_json, result_json FROM bot_offers WHERE receipt = ${offerReceipt} AND command_id = ${input.commandId!}`;
+              if (row === undefined || row.decision_json === null || row.result_json !== null)
+                return yield* taskError("Bot schedule offer is not authorized.", { taskId: id });
+              const offer = yield* decodeBotOffer(row.offer_json).pipe(
+                Effect.mapError((cause) => taskError("Invalid Bot schedule offer.", { cause })),
+              );
+              const decision = yield* decodeBotOfferDecision(row.decision_json).pipe(
+                Effect.mapError((cause) => taskError("Invalid Bot schedule decision.", { cause })),
+              );
+              const [source] = yield* sql<{
+                project_id: string;
+              }>`SELECT t.project_id FROM orchestration_v2_projection_threads t JOIN bot_chats c ON c.thread_id = t.thread_id WHERE t.thread_id = ${offer.sourceThreadId} AND c.bot_id = ${input.botSchedule?.botId ?? null} AND t.archived_at IS NULL AND t.deleted_at IS NULL`;
+              if (
+                offer.type !== "create_schedule" ||
+                decision.decision !== "schedule" ||
+                decision.botId !== offer.botId ||
+                decision.receipt !== offerReceipt ||
+                offer.receipt !== offerReceipt ||
+                decision.sourceThreadId !== offer.sourceThreadId ||
+                input.id !== undefined ||
+                input.botSchedule?.botId !== offer.botId ||
+                source?.project_id !== input.projectId ||
+                input.threadId !== null ||
+                input.threadMode !== undefined ||
+                input.workspaceStrategy.type !== "root" ||
+                input.interactionMode !== "default" ||
+                input.createdBy !== "agent" ||
+                input.creationSource !== "provider" ||
+                !Equal.equals(
+                  [
+                    input.title,
+                    input.prompt,
+                    input.enabled,
+                    input.schedule,
+                    input.botSchedule.target,
+                    input.botSchedule.resultTarget,
+                    input.source,
+                    input.runtimeMode,
+                    input.modelSelection,
+                  ],
+                  [
+                    offer.title,
+                    offer.prompt,
+                    offer.source === "template_import" ? false : offer.enabled,
+                    offer.schedule,
+                    offer.target,
+                    offer.resultTarget,
+                    offer.source,
+                    offer.runtimeMode,
+                    offer.modelSelection,
+                  ],
+                )
+              )
+                return yield* taskError("Bot schedule offer does not match the command.", {
+                  taskId: id,
+                });
               if (yield* findTask(id))
                 return yield* taskError("Bot schedule already exists.", { taskId: id });
             }
@@ -2218,10 +2312,16 @@ export const layer = Layer.effect(
             VALUES (${id}, ${input.botSchedule.botId}, ${target.type}, ${target.type === "thread" ? target.threadId : null}, ${resultThreadId})
             ON CONFLICT(task_id) DO UPDATE SET target_type = excluded.target_type, target_thread_id = excluded.target_thread_id, result_thread_id = excluded.result_thread_id`;
             }
-            if (actionRunId !== undefined) {
-              const completedAt = yield* Clock.currentTimeMillis;
-              yield* sql`UPDATE bot_action_store SET completed_at = ${completedAt}, error = NULL
-                WHERE receipt = ${input.commandId!} AND run_id = ${actionRunId} AND completed_at IS NULL`;
+            if (offerReceipt !== undefined && input.botSchedule !== undefined) {
+              const result = yield* encodeBotOfferResult({
+                status: "scheduled",
+                botId: input.botSchedule.botId,
+              }).pipe(
+                Effect.mapError((cause) =>
+                  taskError("Could not record Bot schedule result.", { cause }),
+                ),
+              );
+              yield* sql`UPDATE bot_offers SET result_json = ${result} WHERE receipt = ${offerReceipt} AND command_id = ${input.commandId!} AND result_json IS NULL`;
             }
           }),
         )
@@ -2232,23 +2332,15 @@ export const layer = Layer.effect(
               : taskError("Could not save Bot schedule binding.", { taskId: id, cause }),
           ),
         );
-      yield* actionRunId === undefined ? bots.withAdmission(save) : save;
+      yield* offerReceipt === undefined ? bots.withAdmission(save) : save;
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
 
     const upsert: ScheduledTaskService["Service"]["upsert"] = (input) => saveUpsert(input);
     const createBotActionLocked: ScheduledTaskService["Service"]["createBotActionLocked"] =
-      Effect.fn("ScheduledTaskService.createBotActionLocked")(function* (input, runId) {
-        const [action] = yield* sql<{
-          completed_at: number | null;
-        }>`SELECT completed_at FROM bot_action_store
-          WHERE receipt = ${input.commandId} AND run_id = ${runId}`.pipe(
-          Effect.mapError((cause) => taskError("Could not load Bot action.", { cause })),
-        );
-        if (action === undefined) return yield* taskError("Bot action is no longer available.");
-        if (action.completed_at !== null) return;
-        yield* saveUpsert(input, runId);
+      Effect.fn("ScheduledTaskService.createBotActionLocked")(function* (input, receipt) {
+        yield* saveUpsert(input, receipt);
       });
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(

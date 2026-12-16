@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { MessageId, RunId, ScheduledTaskId, ThreadId } from "./baseSchemas.ts";
 import { BotDraft, BotHandle, BotId, BotPostId, BotRoomId } from "./bot.ts";
 import { BotWorkId } from "./botWork.ts";
+import { ScheduledTaskBotTarget, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
 
 export const BotAttentionFailure = Schema.Union([
   Schema.Struct({
@@ -60,6 +61,27 @@ export const BotOffer = Schema.Union([
     displayName: BotDraft.fields.displayName,
     purpose: BotDraft.fields.purpose,
   }),
+  Schema.Struct({
+    ...offerFields,
+    type: Schema.Literal("create_schedule"),
+    ...ScheduledTaskBotTarget.fields,
+    handle: BotHandle,
+    runtimeMode: BotDraft.fields.runtimeMode,
+    modelSelection: BotDraft.fields.modelSelection,
+    title: Schema.String.check(Schema.isMaxLength(4_000)),
+    prompt: Schema.String.check(Schema.isMaxLength(24_000)),
+    enabled: Schema.Boolean,
+    schedule: ScheduledTaskUpsertSchedule,
+    source: Schema.optionalKey(Schema.Literal("template_import")),
+  }),
+  Schema.Struct({
+    ...offerFields,
+    type: Schema.Literal("propose_memory"),
+    botId: BotId,
+    handle: BotHandle,
+    text: Schema.String.check(Schema.isMaxLength(4_000)),
+    revision: Schema.String,
+  }),
 ]);
 export type BotOffer = typeof BotOffer.Type;
 
@@ -67,6 +89,8 @@ export const BotOfferDecision = Schema.Union([
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("reject") }),
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("send"), botId: BotId }),
   Schema.Struct({ ...offerIdentity, decision: Schema.Literal("create"), profile: BotDraft }),
+  Schema.Struct({ ...offerIdentity, decision: Schema.Literal("schedule"), botId: BotId }),
+  Schema.Struct({ ...offerIdentity, decision: Schema.Literal("remember"), botId: BotId }),
 ]);
 export type BotOfferDecision = typeof BotOfferDecision.Type;
 
@@ -74,6 +98,8 @@ export const BotOfferResult = Schema.Union([
   Schema.Struct({ status: Schema.Literal("rejected") }),
   Schema.Struct({ status: Schema.Literal("sent"), threadId: ThreadId }),
   Schema.Struct({ status: Schema.Literal("created"), botId: BotId }),
+  Schema.Struct({ status: Schema.Literal("scheduled"), botId: BotId }),
+  Schema.Struct({ status: Schema.Literal("remembered"), botId: BotId }),
 ]);
 export type BotOfferResult = typeof BotOfferResult.Type;
 

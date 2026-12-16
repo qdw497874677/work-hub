@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   BotError,
   type BotId,
+  type BotProfile,
   CommandId,
   MessageId,
   OrchestrationV2ConversationMessageJson,
@@ -15,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { decodeBotActionRequest } from "./BotActionRequest.ts";
@@ -45,6 +47,13 @@ const decodeResult = Schema.decodeEffect(resultJson);
 const encodeDecision = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const invalidOfferData = () =>
   new BotError({ reason: "unavailable", detail: "Cannot read or save Bot offer." });
+const encodeChatMarker = (bot: Pick<BotProfile, "id" | "runtimeMode" | "modelSelection">) =>
+  encodeDecision({
+    kind: "chat",
+    botId: bot.id,
+    runtimeMode: bot.runtimeMode,
+    modelSelection: bot.modelSelection,
+  }).pipe(Effect.mapError(invalidOfferData));
 const terminalProofLifetimeMs = 24 * 60 * 60 * 1_000;
 
 export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
@@ -80,6 +89,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
       JOIN orchestration_v2_projection_threads th ON th.thread_id = r.thread_id
         AND th.archived_at IS NULL AND th.deleted_at IS NULL
         AND json_extract(th.payload_json, '$.linkOrigin') IS NULL
+        AND json_extract(th.payload_json, '$.guestShare') IS NULL
         AND COALESCE(json_extract(th.payload_json, '$.handoff.state'), '') NOT IN ('departing', 'departed')
       JOIN orchestration_v2_projection_run_attempts a
         ON a.attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
@@ -110,6 +120,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     const message = yield* decodeMessage(record.payload);
     if (
       message.createdBy !== "user" ||
+      message.context?.guest != null ||
       (message.creationSource !== "web" && message.creationSource !== "mobile") ||
       message.senderThreadId !== undefined ||
       message.linkedSender !== undefined ||
@@ -147,6 +158,65 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     yield* profiles.requireEnabled;
     const message = yield* sourceMessage(offer.sourceThreadId, offer.runId, offer.receipt);
     const binding = yield* profiles.ownership.lookup(offer.sourceThreadId);
+    if (offer.type === "create_schedule" || offer.type === "propose_memory") {
+      const [stored] = yield* sql<{
+        request: string;
+        request_sha256: string;
+        coordination_marker: string | null;
+        memory_revision: string | null;
+      }>`
+        SELECT request, request_sha256, coordination_marker, memory_revision FROM bot_action_store
+        WHERE receipt = ${offer.receipt} AND thread_id = ${offer.sourceThreadId} AND run_id = ${offer.runId}
+      `.pipe(Effect.mapError(invalidOfferData));
+      const bot = yield* profiles.requireActive(offer.botId);
+      const marker = yield* encodeChatMarker(bot);
+      if (
+        stored === undefined ||
+        stored.coordination_marker !== marker ||
+        stored.request_sha256 !==
+          NodeCrypto.createHash("sha256").update(stored.request, "utf8").digest("hex") ||
+        binding?.kind !== "chat" ||
+        binding.botId !== offer.botId ||
+        sourceBotId !== offer.botId
+      )
+        return yield* actionError("The source Bot chat has changed.");
+      const request = yield* decodeRequest(stored.request);
+      if (request.type !== offer.type) return yield* actionError("The source request has changed.");
+      if (bot.handle !== offer.handle) return yield* actionError("The target Bot has changed.");
+      if (offer.type === "propose_memory" && request.type === "propose_memory") {
+        if (request.text !== offer.text || stored.memory_revision !== offer.revision)
+          return yield* actionError("The memory request has changed.");
+      } else if (offer.type === "create_schedule" && request.type === "create_schedule") {
+        if (
+          !Equal.equals(
+            [
+              request.title,
+              request.prompt,
+              request.enabled,
+              request.schedule,
+              request.target,
+              request.resultTarget,
+              request.source,
+              bot.runtimeMode,
+              bot.modelSelection,
+            ],
+            [
+              offer.title,
+              offer.prompt,
+              offer.enabled,
+              offer.schedule,
+              offer.target,
+              offer.resultTarget,
+              offer.source,
+              offer.runtimeMode,
+              offer.modelSelection,
+            ],
+          )
+        )
+          return yield* actionError("The schedule request or Bot configuration has changed.");
+      }
+      return;
+    }
     if (offer.type === "propose_bot") {
       if (binding === null || binding.kind !== "chat" || binding.botId !== sourceBotId)
         return yield* actionError("Only the original Bot chat can propose a Bot.");
@@ -203,7 +273,10 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
               if (
                 (binding.kind !== "chat" && binding.kind !== "room") ||
                 request.type === "ask_bot" ||
-                (request.type === "propose_bot" && binding.kind !== "chat")
+                ((request.type === "propose_bot" ||
+                  request.type === "create_schedule" ||
+                  request.type === "propose_memory") &&
+                  binding.kind !== "chat")
               )
                 return yield* actionError("This action is not available in this thread.");
               yield* profiles.requireActive(binding.botId);
@@ -227,6 +300,18 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
               yield* sql`
         UPDATE bot_action_store SET coordination_marker = ${coordinator.marker} WHERE receipt = ${receipt}
       `;
+            if (
+              (request.type === "create_schedule" || request.type === "propose_memory") &&
+              binding?.kind === "chat"
+            ) {
+              const bot = yield* profiles.requireActive(binding.botId);
+              const marker = yield* encodeChatMarker(bot);
+              const revision =
+                request.type === "propose_memory"
+                  ? (yield* profiles.readHome({ botId: binding.botId, file: "MEMORY.md" })).revision
+                  : null;
+              yield* sql`UPDATE bot_action_store SET coordination_marker = ${marker}, memory_revision = ${revision} WHERE receipt = ${receipt}`;
+            }
             return receipt;
           }),
         )
@@ -247,7 +332,12 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     const commandId = CommandId.make(action.receipt);
     const request = yield* decodeRequest(action.request);
     const binding = yield* profiles.ownership.lookup(threadId);
-    if (request.type === "ask_bot" || request.type === "propose_bot") {
+    if (
+      request.type === "ask_bot" ||
+      request.type === "propose_bot" ||
+      request.type === "create_schedule" ||
+      request.type === "propose_memory"
+    ) {
       if (request.type === "ask_bot") {
         const receipt = yield* commandReceipt(action.receipt);
         if (receipt !== null) {
@@ -285,8 +375,44 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
           ...request,
           botId: target.id,
         };
-      } else {
+      } else if (request.type === "propose_bot") {
         offer = { receipt: action.receipt, sourceThreadId: threadId, runId, expiresAt, ...request };
+      } else {
+        const [staged] = yield* sql<{
+          coordination_marker: string | null;
+          memory_revision: string | null;
+        }>`SELECT coordination_marker, memory_revision FROM bot_action_store WHERE receipt = ${action.receipt} AND thread_id = ${threadId} AND run_id = ${runId}`;
+        if (binding?.kind !== "chat") return yield* actionError("The source Bot chat has changed.");
+        const bot = yield* profiles.requireActive(binding.botId);
+        const marker = yield* encodeChatMarker(bot);
+        if (staged?.coordination_marker !== marker)
+          return yield* actionError("The source Bot chat has changed.");
+        if (request.type === "create_schedule") {
+          offer = {
+            receipt: action.receipt,
+            sourceThreadId: threadId,
+            runId,
+            expiresAt,
+            ...request,
+            botId: bot.id,
+            handle: bot.handle,
+            runtimeMode: bot.runtimeMode,
+            modelSelection: bot.modelSelection,
+          };
+        } else {
+          if (staged.memory_revision === null)
+            return yield* actionError("The memory revision is unavailable.");
+          offer = {
+            receipt: action.receipt,
+            sourceThreadId: threadId,
+            runId,
+            expiresAt,
+            ...request,
+            botId: bot.id,
+            handle: bot.handle,
+            revision: staged.memory_revision,
+          };
+        }
       }
       const [coordinator] =
         offer.type === "ask_bot"
@@ -296,7 +422,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
       `.pipe(Effect.mapError(invalidOfferData))
           : [];
       const sourceBotId =
-        request.type === "propose_bot" && binding?.kind === "chat"
+        request.type !== "ask_bot" && binding?.kind === "chat"
           ? binding.botId
           : (coordinator?.marker ?? null);
       yield* validateOffer(offer, sourceBotId);
@@ -338,47 +464,6 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
       source = { kind: "room", roomId: room.roomId, rootId: room.rootId };
     }
     switch (request.type) {
-      case "create_schedule": {
-        const bot = yield* profiles.requireActive(binding.botId);
-        const projectId = yield* profiles.prepare(bot);
-        yield* scheduled
-          .createBotActionLocked(
-            {
-              commandId,
-              title: request.title,
-              prompt: request.prompt,
-              enabled: request.enabled,
-              schedule: request.schedule,
-              ...(request.source === undefined ? {} : { source: request.source }),
-              projectId,
-              threadId: null,
-              workspaceStrategy: { type: "root" },
-              modelSelection: bot.modelSelection,
-              runtimeMode: bot.runtimeMode,
-              interactionMode: "default",
-              createdBy: "agent",
-              creationSource: "provider",
-              botSchedule: {
-                botId: binding.botId,
-                target: request.target,
-                ...(request.resultTarget === undefined
-                  ? {}
-                  : { resultTarget: request.resultTarget }),
-              },
-            },
-            runId,
-          )
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new BotError({
-                  reason: error.cause === undefined ? "invalid" : "unavailable",
-                  detail: "Cannot create Bot schedule.",
-                }),
-            ),
-          );
-        return;
-      }
       case "reply_to_source": {
         const target = message.senderThreadId;
         if (
@@ -612,10 +697,59 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
           yield* sql<OfferRow>`SELECT * FROM bot_offers WHERE receipt = ${input.receipt} AND thread_id = ${input.sourceThreadId}`;
         if (row === undefined) return yield* actionError("Offer not found.");
         const decision = yield* encodeDecision(input).pipe(Effect.mapError(invalidOfferData));
-        if (row.decision_json !== null && row.decision_json !== decision)
-          return yield* actionError("The offer has already been decided.");
+        if (row.decision_json !== null && row.decision_json !== decision) {
+          if (input.decision !== "reject" || row.result_json !== null)
+            return yield* actionError("The offer has already been decided.");
+          const offer = yield* decodeOffer(row.offer_json).pipe(Effect.mapError(invalidOfferData));
+          if (offer.type !== "propose_memory")
+            return yield* actionError("The offer has already been decided.");
+          const expected = yield* encodeDecision({
+            receipt: input.receipt,
+            sourceThreadId: input.sourceThreadId,
+            decision: "remember",
+            botId: offer.botId,
+          }).pipe(Effect.mapError(invalidOfferData));
+          if (
+            row.decision_json !== expected ||
+            (yield* profiles.hasRemembered(
+              offer.botId,
+              offer.text,
+              offer.revision,
+              CommandId.make(row.command_id),
+            )) ||
+            (yield* profiles.readHome({ botId: offer.botId, file: "MEMORY.md" })).revision ===
+              offer.revision
+          )
+            return yield* actionError("The offer has already been decided.");
+          yield* sql`UPDATE bot_offers SET decision_json = NULL WHERE receipt = ${input.receipt} AND decision_json = ${expected} AND result_json IS NULL`;
+        }
         if (row.result_json !== null)
           return yield* decodeResult(row.result_json).pipe(Effect.mapError(invalidOfferData));
+        if (row.decision_json !== null && input.decision === "remember") {
+          const offer = yield* decodeOffer(row.offer_json).pipe(Effect.mapError(invalidOfferData));
+          if (
+            offer.type !== "propose_memory" ||
+            offer.botId !== input.botId ||
+            offer.receipt !== input.receipt ||
+            offer.sourceThreadId !== input.sourceThreadId
+          )
+            return yield* actionError("The target Bot does not match the offer.");
+          if (
+            yield* profiles.hasRemembered(
+              offer.botId,
+              offer.text,
+              offer.revision,
+              CommandId.make(row.command_id),
+            )
+          ) {
+            const result: BotOfferResult = { status: "remembered", botId: offer.botId };
+            const encodedResult = yield* encodeResult(result).pipe(
+              Effect.mapError(invalidOfferData),
+            );
+            yield* sql`UPDATE bot_offers SET result_json = ${encodedResult} WHERE receipt = ${input.receipt} AND result_json IS NULL`;
+            return result;
+          }
+        }
         if (row.decision_json !== null && input.decision === "send") {
           const receipt = yield* commandReceipt(row.command_id);
           if (receipt !== null) {
@@ -658,6 +792,16 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
           return yield* actionError("The target Bot does not match the offer.");
         if (input.decision === "create" && offer.type !== "propose_bot")
           return yield* actionError("This offer cannot create a Bot.");
+        if (
+          input.decision === "schedule" &&
+          (offer.type !== "create_schedule" || input.botId !== offer.botId)
+        )
+          return yield* actionError("The target Bot does not match the offer.");
+        if (
+          input.decision === "remember" &&
+          (offer.type !== "propose_memory" || input.botId !== offer.botId)
+        )
+          return yield* actionError("The target Bot does not match the offer.");
         if (input.decision !== "reject") yield* validateOffer(offer, row.source_bot_id);
         if (input.decision === "create" && row.decision_json === null) {
           const [collision] = yield* sql<{
@@ -669,8 +813,68 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
               detail: "This handle has already been used.",
             });
         }
-        yield* sql`UPDATE bot_offers SET decision_json = ${decision} WHERE receipt = ${input.receipt} AND decision_json IS NULL`;
         const commandId = CommandId.make(row.command_id);
+        if (input.decision === "schedule" && offer.type === "create_schedule") {
+          const projectId = yield* native.homeProjectId(offer.botId);
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* validateOffer(offer, row.source_bot_id);
+                yield* sql`UPDATE bot_offers SET decision_json = ${decision} WHERE receipt = ${input.receipt} AND decision_json IS NULL`;
+                yield* scheduled
+                  .createBotActionLocked(
+                    {
+                      commandId,
+                      title: offer.title,
+                      prompt: offer.prompt,
+                      enabled: offer.enabled,
+                      schedule: offer.schedule,
+                      ...(offer.source === undefined ? {} : { source: offer.source }),
+                      projectId,
+                      threadId: null,
+                      workspaceStrategy: { type: "root" },
+                      modelSelection: offer.modelSelection,
+                      runtimeMode: offer.runtimeMode,
+                      interactionMode: "default",
+                      createdBy: "agent",
+                      creationSource: "provider",
+                      botSchedule: {
+                        botId: offer.botId,
+                        target: offer.target,
+                        ...(offer.resultTarget === undefined
+                          ? {}
+                          : { resultTarget: offer.resultTarget }),
+                      },
+                    },
+                    offer.receipt,
+                  )
+                  .pipe(
+                    Effect.mapError(
+                      () =>
+                        new BotError({
+                          reason: "unavailable",
+                          detail: "Cannot create Bot schedule.",
+                        }),
+                    ),
+                  );
+                return { status: "scheduled" as const, botId: offer.botId };
+              }),
+            )
+            .pipe(Effect.mapError((error) => (isBotError(error) ? error : invalidOfferData())));
+        }
+        if (
+          input.decision === "remember" &&
+          offer.type === "propose_memory" &&
+          row.decision_json === null
+        ) {
+          const memory = yield* profiles.readHome({ botId: offer.botId, file: "MEMORY.md" });
+          if (memory.revision !== offer.revision)
+            return yield* new BotError({
+              reason: "conflict",
+              detail: "This memory changed. Read the latest version before saving.",
+            });
+        }
+        yield* sql`UPDATE bot_offers SET decision_json = ${decision} WHERE receipt = ${input.receipt} AND decision_json IS NULL`;
         let result: BotOfferResult;
         if (input.decision === "reject") {
           result = { status: "rejected" };
@@ -694,6 +898,25 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
         } else if (input.decision === "create") {
           const bot = yield* profiles.createLocked({ ...input.profile, commandId });
           result = { status: "created", botId: bot.id };
+        } else if (input.decision === "remember" && offer.type === "propose_memory") {
+          yield* profiles.rememberLocked(offer.botId, offer.text, offer.revision, commandId).pipe(
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                if (
+                  error.reason === "conflict" &&
+                  !(yield* profiles.hasRemembered(
+                    offer.botId,
+                    offer.text,
+                    offer.revision,
+                    commandId,
+                  ))
+                )
+                  yield* sql`UPDATE bot_offers SET decision_json = NULL WHERE receipt = ${input.receipt} AND decision_json = ${decision} AND result_json IS NULL`;
+                return yield* error;
+              }),
+            ),
+          );
+          result = { status: "remembered", botId: offer.botId };
         } else return yield* actionError("Invalid offer decision.");
         const encodedResult = yield* encodeResult(result).pipe(Effect.mapError(invalidOfferData));
         yield* sql`UPDATE bot_offers SET result_json = ${encodedResult} WHERE receipt = ${input.receipt}`;

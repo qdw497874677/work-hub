@@ -1185,6 +1185,24 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
+      if (
+        providerMessage.scheduledTaskId !== undefined &&
+        !(yield* botTurnContext.canStartSchedule({
+          threadId,
+          scheduledTaskId: providerMessage.scheduledTaskId,
+          modelSelection: run.modelSelection,
+          runtimeMode: resolvedRuntimePolicy.runtimeMode,
+        }))
+      ) {
+        yield* settleStartFailure({
+          signal: "bot-schedule-mismatch",
+          title: "Bot schedule could not start",
+          error: new Error(
+            "Check the Bot, schedule and target conversation. The model and permissions must match before running again.",
+          ),
+        });
+        return;
+      }
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1487,6 +1505,8 @@ export const layer: Layer.Layer<
             text: providerMessage.text,
             createdBy: providerMessage.createdBy,
             creationSource: providerMessage.creationSource,
+            guestVisible:
+              providerMessage.context?.guest !== undefined || projection.thread.guestShare != null,
             scheduledTaskId: providerMessage.scheduledTaskId,
             senderThreadId: providerMessage.senderThreadId,
             linkedSender: providerMessage.linkedSender,

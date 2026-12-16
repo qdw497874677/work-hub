@@ -113,18 +113,32 @@ export type BotChat = typeof BotChat.Type;
 export const BotHomeFileName = Schema.Literals(["SOUL.md", "MEMORY.md"]);
 export type BotHomeFileName = typeof BotHomeFileName.Type;
 
-export const BotHomeReadInput = Schema.Struct({ botId: BotId, file: BotHomeFileName });
+export const BotMemoryScope = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("personal") }),
+  Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
+]);
+export type BotMemoryScope = typeof BotMemoryScope.Type;
+
+export const BotHomeReadInput = Schema.Struct({
+  botId: BotId,
+  file: BotHomeFileName,
+  scope: Schema.optionalKey(BotMemoryScope),
+});
 export type BotHomeReadInput = typeof BotHomeReadInput.Type;
 
-export const BotHomeFile = Schema.Struct({
+const BotHomeRevision = Schema.Struct({
   content: Schema.String,
   revision: Schema.String,
+});
+export const BotHomeFile = Schema.Struct({
+  ...BotHomeRevision.fields,
+  previous: Schema.optionalKey(BotHomeRevision),
 });
 export type BotHomeFile = typeof BotHomeFile.Type;
 
 export const BotHomeSaveInput = Schema.Struct({
   ...BotHomeReadInput.fields,
-  ...BotHomeFile.fields,
+  ...BotHomeRevision.fields,
 });
 export type BotHomeSaveInput = typeof BotHomeSaveInput.Type;
 

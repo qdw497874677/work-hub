@@ -10,10 +10,85 @@ import * as ServerConfig from "../config.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import migration from "../persistence/Migrations/149_BotArchive.ts";
+import memoryMigration from "../persistence/Migrations/151_BotMemory.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as BotProfiles from "./BotProfiles.ts";
+import * as BotMemory from "./BotMemory.ts";
+
+it.effect("scoped memory enforces current grants and rolls back with its transaction", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE bot_profiles (id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    yield* sql`CREATE TABLE bot_project_grants (bot_id TEXT, project_id TEXT, mode TEXT)`;
+    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    yield* sql`CREATE TABLE bot_action_store (id TEXT)`;
+    yield* memoryMigration;
+    expect(yield* sql`SELECT memory_revision FROM bot_action_store`).toEqual([]);
+    const bot = BotId.make("bot-1");
+    const other = BotId.make("bot-2");
+    const scope = { type: "project" as const, projectId: ProjectId.make("project-1") };
+    const personal = { type: "personal" as const };
+    yield* sql`INSERT INTO bot_profiles VALUES (${bot}, NULL), (${other}, NULL)`;
+    yield* sql`INSERT INTO projection_projects VALUES ('project-1', NULL)`;
+    expect((yield* Effect.flip(BotMemory.readScopedMemory(bot, scope))).reason).toBe("forbidden");
+    yield* sql`INSERT INTO bot_project_grants VALUES (${bot}, 'project-1', 'direct')`;
+    const initial = yield* BotMemory.readScopedMemory(bot, scope);
+    const saved = yield* BotMemory.saveScopedMemory(bot, scope, "one", initial.revision);
+    expect(saved.previous).toEqual(initial);
+    expect(yield* BotMemory.saveScopedMemory(bot, scope, "one", saved.revision)).toEqual(saved);
+    expect(yield* BotMemory.readScopedMemory(bot, scope)).toEqual(saved);
+    expect(
+      (yield* Effect.flip(BotMemory.saveScopedMemory(bot, scope, "one", initial.revision))).reason,
+    ).toBe("conflict");
+    expect(
+      (yield* Effect.flip(BotMemory.saveScopedMemory(bot, scope, "stale", initial.revision)))
+        .reason,
+    ).toBe("conflict");
+    yield* Effect.result(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* BotMemory.saveScopedMemory(bot, scope, "rolled back", saved.revision);
+          return yield* Effect.fail("rollback");
+        }),
+      ),
+    );
+    expect((yield* BotMemory.readScopedMemory(bot, scope)).content).toBe("one");
+    const competing = yield* Effect.all(
+      [
+        Effect.result(BotMemory.saveScopedMemory(bot, scope, "first", saved.revision)),
+        Effect.result(BotMemory.saveScopedMemory(bot, scope, "second", saved.revision)),
+      ],
+      { concurrency: "unbounded" },
+    );
+    expect(competing.filter((r) => r._tag === "Success")).toHaveLength(1);
+    expect(competing.filter((r) => r._tag === "Failure")).toHaveLength(1);
+    const emptyPersonal = yield* BotMemory.readScopedMemory(bot, personal);
+    expect(yield* BotMemory.saveScopedMemory(bot, personal, "", emptyPersonal.revision)).toEqual(
+      emptyPersonal,
+    );
+    expect(yield* sql`SELECT 1 FROM bot_scoped_memory WHERE scope = 'personal'`).toEqual([]);
+    const shared = yield* BotMemory.saveScopedMemory(
+      bot,
+      personal,
+      "shared",
+      emptyPersonal.revision,
+    );
+    expect((yield* BotMemory.readScopedMemory(other, personal)).content).toBe("shared");
+    yield* sql`UPDATE bot_scoped_memory SET previous_revision = 'corrupt' WHERE scope = 'personal'`;
+    expect(
+      (yield* Effect.flip(BotMemory.saveScopedMemory(bot, personal, "shared", shared.revision)))
+        .reason,
+    ).toBe("unavailable");
+    yield* sql`DELETE FROM bot_project_grants WHERE bot_id = ${bot}`;
+    expect((yield* Effect.flip(BotMemory.readScopedMemory(bot, scope))).reason).toBe("forbidden");
+    expect(
+      (yield* Effect.flip(BotMemory.saveScopedMemory(bot, scope, "forbidden", saved.revision)))
+        .reason,
+    ).toBe("forbidden");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
 
 it.effect("archive survives reconstruction, invalidates deliveries, and restores paused", () =>
   Effect.gen(function* () {

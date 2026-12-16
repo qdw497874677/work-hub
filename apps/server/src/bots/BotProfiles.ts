@@ -30,6 +30,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { makeBotHome, type BotHomeError } from "./BotHome.ts";
+import * as BotMemory from "./BotMemory.ts";
 import type { BotThreadOwnershipShape } from "./BotThreadOwnership.ts";
 import { makeBotThreads } from "./BotThreads.ts";
 
@@ -360,6 +361,13 @@ const make = Effect.gen(function* () {
   const readHome = Effect.fn("BotProfiles.readHome")(function* (input: BotHomeReadInput) {
     yield* requireEnabled;
     yield* requireBot(input.botId);
+    if (input.scope !== undefined) {
+      if (input.file !== "MEMORY.md")
+        return yield* fail("invalid", "Scoped memory is only available for MEMORY.md.");
+      return yield* BotMemory.readScopedMemory(input.botId, input.scope).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+    }
     return yield* home.read(input.botId, input.file).pipe(Effect.mapError(mapHomeError));
   });
   const saveHome = Effect.fn("BotProfiles.saveHome")(function* (input: BotHomeSaveInput) {
@@ -367,11 +375,41 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* requireEnabled;
         yield* requireBot(input.botId);
+        if (input.scope !== undefined) {
+          if (input.file !== "MEMORY.md")
+            return yield* fail("invalid", "Scoped memory is only available for MEMORY.md.");
+          return yield* BotMemory.saveScopedMemory(
+            input.botId,
+            input.scope,
+            input.content,
+            input.revision,
+          ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        }
         return yield* home
           .save(input.botId, input.file, input.content, input.revision)
           .pipe(Effect.mapError(mapHomeError));
       }),
     );
+  });
+  const rememberLocked = Effect.fn("BotProfiles.rememberLocked")(function* (
+    botId: BotId,
+    text: string,
+    revision: string,
+    commandId: CommandId,
+  ) {
+    yield* requireEnabled;
+    yield* requireBot(botId);
+    yield* home.remember(botId, text, revision, commandId).pipe(Effect.mapError(mapHomeError));
+  });
+  const hasRemembered = Effect.fn("BotProfiles.hasRemembered")(function* (
+    botId: BotId,
+    text: string,
+    revision: string,
+    commandId: CommandId,
+  ) {
+    return yield* home
+      .hasRemembered(botId, text, revision, commandId)
+      .pipe(Effect.mapError(mapHomeError));
   });
   const getLiveChat = Effect.fn("BotProfiles.getLiveChat")(function* (
     botId: BotId,
@@ -447,6 +485,8 @@ const make = Effect.gen(function* () {
     softDeleteLocked,
     readHome,
     saveHome,
+    rememberLocked,
+    hasRemembered,
     getChatOwner,
     getLiveChat,
     ownership,

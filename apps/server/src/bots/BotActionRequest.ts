@@ -27,6 +27,7 @@ export const decodeBotActionRequest = Schema.decodeUnknownEffect(
         purpose: BotCreateInput.fields.purpose,
       }),
       Schema.Struct({ type: Schema.Literal("reply_to_source"), text: RequestText }),
+      Schema.Struct({ type: Schema.Literal("propose_memory"), text: ShortText }),
       Schema.Struct({
         type: Schema.Literal("create_schedule"),
         title: ShortText,

@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Worker directory identities must survive restarts.
+import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   GitCommandError,
@@ -74,6 +76,10 @@ export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
+const encodeWorkerIdentity = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+
 // The spawner checks cwd before spawning, so NotFound from spawn itself means a missing executable.
 const isMissingExecutable = (cause: unknown) =>
   PlatformError.isPlatformError(cause) &&
@@ -123,6 +129,11 @@ export class ManagedProjectFolders extends Context.Service<
       readonly threadId: ThreadId;
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
+    readonly folderForBotWorker: (input: {
+      readonly projectId: ProjectId;
+      readonly workId: string;
+      readonly threadId: ThreadId;
+    }) => Effect.Effect<string, ScratchFolderError>;
     readonly namedProjectsRoot: string;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
@@ -409,6 +420,86 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const folderForBotWorker: ManagedProjectFolders["Service"]["folderForBotWorker"] = Effect.fn(
+    "ManagedProjectFolders.folderForBotWorker",
+  )(function* (input) {
+    const encodedIdentity = yield* encodeWorkerIdentity([
+      input.projectId,
+      input.workId,
+      input.threadId,
+    ]).pipe(Effect.mapError((cause) => new ScratchFolderError({ folder: config.baseDir, cause })));
+    const identity = NodeCrypto.createHash("sha256").update(encodedIdentity).digest("hex");
+    const base = yield* fileSystem
+      .realPath(config.baseDir)
+      .pipe(Effect.mapError((cause) => new ScratchFolderError({ folder: config.baseDir, cause })));
+    const root = path.join(base, "bot-workers");
+    const folder = path.join(root, identity);
+    const marker = path.join(root, `${identity}.owner`);
+    const checked = Effect.gen(function* () {
+      const project = yield* projects.getById(input.projectId);
+      if (Option.isNone(project)) return yield* Effect.fail("Project not found");
+      // Unlike the shared convenience probe, a missing Git executable is not a non-repository answer.
+      const detected = yield* git.execute({
+        operation: "ManagedProjectFolders.detectBotWorkerProject",
+        cwd: project.value.workspaceRoot,
+        args: ["rev-parse", "--is-inside-work-tree"],
+        env: { LC_ALL: "C" },
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+      });
+      if (
+        detected.exitCode !== 128 ||
+        !detected.stderr.split("\n").some((line) => line.startsWith("fatal: not a git repository"))
+      )
+        return yield* Effect.fail("Project is not confirmed to be a non-Git folder");
+      // Reject even unusable .git entries: Git must not discover a parent repository here.
+      for (let current = base; ; current = path.dirname(current)) {
+        const entry = yield* fileSystem.lstat(path.join(current, ".git")).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(false),
+          ),
+        );
+        if (entry) return yield* Effect.fail("Git ancestor in worker storage");
+        if (path.dirname(current) === current) break;
+      }
+      for (const directory of [root, folder]) {
+        const created = yield* fileSystem.makeDirectory(directory, { mode: 0o700 }).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.succeed(false),
+          ),
+        );
+        const stat = yield* fileSystem.lstat(directory);
+        if (stat.type !== "Directory" || (yield* fileSystem.realPath(directory)) !== directory)
+          return yield* Effect.fail("Invalid worker storage directory");
+        const gitEntry = yield* fileSystem.lstat(path.join(directory, ".git")).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(false),
+          ),
+        );
+        if (gitEntry) return yield* Effect.fail("Git ancestor in worker storage");
+        if (directory === folder) {
+          if (created) {
+            yield* fileSystem.writeFileString(marker, identity, { flag: "wx", mode: 0o600 });
+          } else {
+            const owner = yield* fileSystem.lstat(marker);
+            if (owner.type !== "File" || (yield* fileSystem.readFileString(marker)) !== identity)
+              return yield* Effect.fail("Unowned worker directory");
+          }
+        }
+      }
+      return folder;
+    });
+    return yield* checked.pipe(
+      Effect.mapError((cause) => new ScratchFolderError({ folder, cause })),
+    );
+  });
+
   const namedProjectsRoot = path.resolve(config.baseDir, "projects");
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
@@ -540,6 +631,7 @@ const make = Effect.gen(function* () {
     ensureScratchProject,
     isScratchProject,
     folderForThread,
+    folderForBotWorker,
     namedProjectsRoot,
     createNamedProject,
   });

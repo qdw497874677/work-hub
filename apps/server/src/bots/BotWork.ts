@@ -305,7 +305,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     const threadId = ThreadId.make(`bot-worker:${key(input.commandId)}`);
     const messageId = MessageId.make(`bot-worker-message:${key(input.commandId)}`);
     const launchCommand = CommandId.make(`bot-worker-launch:${key(input.commandId)}`);
-    const strategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy = direct
+    let strategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy = direct
       ? { type: "root" }
       : { type: "worktree", baseRef: input.baseRef ?? "HEAD" };
     const requestData = yield* encodeDispatch(input).pipe(
@@ -347,15 +347,22 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         projectId: work.projectId,
         workspaceStrategy: strategy,
       });
-      if (resolved.type !== "worktree")
-        return yield* invalid("This project does not support isolated worktrees.");
-      yield* launches
-        .checkWorktreeBase({
-          projectId: work.projectId,
-          workspaceStrategy: strategy,
-          commandId: launchCommand,
-        })
-        .pipe(Effect.mapError(unavailable("Check worktree")));
+      if (resolved.type === "root") {
+        if (input.baseRef !== undefined)
+          return yield* invalid("A base ref cannot be used in a non-Git project.");
+        const worktreePath = yield* managedFolders
+          .folderForBotWorker({ projectId: work.projectId, workId: work.id, threadId })
+          .pipe(Effect.mapError(unavailable("Create worker folder")));
+        strategy = { type: "existing_worktree", worktreePath };
+      } else {
+        yield* launches
+          .checkWorktreeBase({
+            projectId: work.projectId,
+            workspaceStrategy: strategy,
+            commandId: launchCommand,
+          })
+          .pipe(Effect.mapError(unavailable("Check worktree")));
+      }
     }
     if (!prior[0]) {
       yield* requireSlot(work.botId);

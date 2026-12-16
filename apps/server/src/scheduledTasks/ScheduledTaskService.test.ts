@@ -96,7 +96,7 @@ it.effect("queued Bot webhooks survive another delivery's run timestamp", () =>
     );
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'create-webhook', 'webhook', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'create-webhook', 'webhook', 'Bot', '', '', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-01-01T00:00:00.000Z')`;
       yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${threadId}, 'home-webhook', ${botId}, 'home', '2026-01-01T00:00:00.000Z')`;
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert({
@@ -177,7 +177,7 @@ it.effect("coalesced Bot webhook compares reconstructed target structurally", ()
     );
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'coalesce-create', 'coalesced', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'coalesce-create', 'coalesced', 'Bot', '', '', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-01-01T00:00:00.000Z')`;
       yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${threadId}, 'coalesce-home', ${botId}, 'home', '2026-01-01T00:00:00.000Z')`;
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert({
@@ -232,6 +232,8 @@ it.effect(
       const admissionEntered = yield* Deferred.make<void>();
       const resumeAdmission = yield* Deferred.make<void>();
       const sent = yield* Ref.make<readonly ThreadId[]>([]);
+      const targetRuntime = yield* Ref.make("full-access");
+      const targetModel = yield* Ref.make("gpt-5.4");
       const projectId = ProjectId.make("project:test");
       const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(
@@ -239,7 +241,16 @@ it.effect(
             ManagedPolicy.layerTest(),
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              getThreadShell: () =>
+                Effect.gen(function* () {
+                  return threadShell(projectId, {
+                    runtimeMode: yield* Ref.get(targetRuntime),
+                    modelSelection: {
+                      instanceId: ProviderInstanceId.make("codex"),
+                      model: yield* Ref.get(targetModel),
+                    },
+                  });
+                }),
               sendToThread: (input) =>
                 Ref.update(sent, (threads) => [...threads, input.threadId]).pipe(
                   Effect.as({} as never),
@@ -280,13 +291,12 @@ it.effect(
       );
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'bot-create', 'bot', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'bot-create', 'bot', 'Bot', '', '', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-01-01T00:00:00.000Z')`;
         yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES ('thread:home-1', 'home-1', ${botId}, 'home', '2026-01-01T00:00:00.000Z'), ('thread:home-2', 'home-2', ${botId}, 'home', '2026-01-01T00:00:00.000Z')`;
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         const actionCommand = CommandId.make("bot-action:schedule");
-        const actionRun = RunId.make("run:bot-action");
-        yield* sql`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, run_id)
-          VALUES (${actionCommand}, 'thread:home-1', 'provider', 'hash', '{}', 1, ${actionRun})`;
+        const actionReceipt = "offer:schedule";
+        yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json) VALUES ('thread:home-1', ${projectId}, 'Home', 'codex', 'full-access', 'default', '2026-01-01', '2026-01-01', '{}')`;
         const botAction = {
           commandId: actionCommand,
           title: "Self-created schedule",
@@ -294,29 +304,89 @@ it.effect(
           enabled: true,
           schedule: { type: "interval" as const, everyMs: 60_000 },
           projectId,
+          threadId: null,
+          createdBy: "agent" as const,
+          creationSource: "provider" as const,
           workspaceStrategy: { type: "root" as const },
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
           runtimeMode: "full-access" as const,
           interactionMode: "default" as const,
           botSchedule: { botId, target: { type: "current_home" as const } },
         };
-        yield* service.createBotActionLocked(botAction, actionRun);
+        const offer = {
+          receipt: actionReceipt,
+          sourceThreadId: "thread:home-1",
+          runId: "run:bot-action",
+          expiresAt: 9999999999999,
+          type: "create_schedule",
+          botId,
+          handle: "bot",
+          title: botAction.title,
+          prompt: botAction.prompt,
+          enabled: botAction.enabled,
+          schedule: botAction.schedule,
+          target: botAction.botSchedule.target,
+          modelSelection: botAction.modelSelection,
+          runtimeMode: botAction.runtimeMode,
+        };
+        yield* sql`INSERT INTO bot_offers (receipt, thread_id, run_id, offer_json, expires_at, command_id, source_bot_id) VALUES (${actionReceipt}, 'thread:home-1', 'run:bot-action', ${JSON.stringify(offer)}, ${offer.expiresAt}, ${actionCommand}, ${botId})`;
         const actionTaskId = ScheduledTaskService.scheduledTaskIdForCommand(actionCommand);
+        assert.equal(
+          (yield* service.createBotActionLocked(botAction, actionReceipt).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.isUndefined((yield* service.list()).tasks.find((task) => task.id === actionTaskId));
+        assert.equal(
+          (yield* service.runNow({ id: actionTaskId }).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        const decision = JSON.stringify({
+          receipt: actionReceipt,
+          sourceThreadId: "thread:home-1",
+          decision: "schedule",
+          botId,
+        });
+        yield* sql`UPDATE bot_offers SET decision_json = ${decision} WHERE receipt = ${actionReceipt}`;
+        yield* sql`UPDATE bot_offers SET offer_json = ${JSON.stringify({ ...offer, receipt: "offer:other" })} WHERE receipt = ${actionReceipt}`;
+        assert.equal(
+          (yield* service.createBotActionLocked(botAction, actionReceipt).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.isUndefined((yield* service.list()).tasks.find((task) => task.id === actionTaskId));
+        yield* sql`UPDATE bot_offers SET offer_json = ${JSON.stringify(offer)} WHERE receipt = ${actionReceipt}`;
+        yield* service.createBotActionLocked(botAction, actionReceipt);
+        const [savedOffer] = yield* sql<{
+          result_json: string | null;
+        }>`SELECT result_json FROM bot_offers WHERE receipt = ${actionReceipt}`;
+        assert.deepEqual(JSON.parse(savedOffer!.result_json!), { status: "scheduled", botId });
         yield* service.setEnabled({ id: actionTaskId, enabled: false });
-        yield* service.createBotActionLocked(botAction, actionRun);
+        assert.equal(
+          (yield* service.createBotActionLocked(botAction, actionReceipt).pipe(Effect.result))._tag,
+          "Failure",
+        );
         assert.equal(
           (yield* service.list()).tasks.find((task) => task.id === actionTaskId)?.enabled,
           false,
         );
         yield* service.delete({ id: actionTaskId });
-        yield* service.createBotActionLocked(botAction, actionRun);
+        assert.equal(
+          (yield* service.createBotActionLocked(botAction, actionReceipt).pipe(Effect.result))._tag,
+          "Failure",
+        );
         assert.isUndefined((yield* service.list()).tasks.find((task) => task.id === actionTaskId));
         const templateCommand = CommandId.make("bot-action:template");
-        yield* sql`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, run_id)
-          VALUES (${templateCommand}, 'thread:home-1', 'provider', 'hash', '{}', 1, ${actionRun})`;
+        const templateReceipt = "offer:template";
+        const templateOffer = { ...offer, receipt: templateReceipt, source: "template_import" };
+        const templateDecision = JSON.stringify({
+          receipt: templateReceipt,
+          sourceThreadId: "thread:home-1",
+          decision: "schedule",
+          botId,
+        });
+        yield* sql`INSERT INTO bot_offers (receipt, thread_id, run_id, offer_json, expires_at, command_id, source_bot_id, decision_json) VALUES (${templateReceipt}, 'thread:home-1', 'run:bot-action', ${JSON.stringify(templateOffer)}, ${offer.expiresAt}, ${templateCommand}, ${botId}, ${templateDecision})`;
         yield* service.createBotActionLocked(
           { ...botAction, commandId: templateCommand, source: "template_import" },
-          actionRun,
+          templateReceipt,
         );
         assert.equal(
           (yield* service.list()).tasks.find(
@@ -340,6 +410,18 @@ it.effect(
           interactionMode: "default",
           botSchedule: { botId, target: { type: "current_home" } },
         });
+        yield* Ref.set(targetRuntime, "read-only");
+        yield* service.runNow({ id: task.id });
+        assert.lengthOf(yield* Ref.get(sent), 0);
+        yield* Ref.set(targetRuntime, "full-access");
+        yield* Ref.set(targetModel, "other");
+        yield* service.runNow({ id: task.id });
+        assert.lengthOf(yield* Ref.get(sent), 0);
+        yield* Ref.set(targetModel, "gpt-5.4");
+        yield* sql`UPDATE bot_profiles SET runtime_mode = 'read-only' WHERE id = ${botId}`;
+        yield* service.runNow({ id: task.id });
+        assert.lengthOf(yield* Ref.get(sent), 0);
+        yield* sql`UPDATE bot_profiles SET runtime_mode = 'full-access' WHERE id = ${botId}`;
         yield* service.runNow({ id: task.id });
         yield* Ref.set(home, ThreadId.make("thread:home-2"));
         yield* service.runNow({ id: task.id });
@@ -414,8 +496,21 @@ it.effect(
 
 const threadShell = (
   projectId: ProjectId,
-  state: { archivedAt?: string | null; deletedAt?: string | null } = {},
-) => ({ projectId, archivedAt: null, deletedAt: null, ...state }) as never;
+  state: {
+    archivedAt?: string | null;
+    deletedAt?: string | null;
+    runtimeMode?: string;
+    modelSelection?: { instanceId: ProviderInstanceId; model: string };
+  } = {},
+) =>
+  ({
+    projectId,
+    archivedAt: null,
+    deletedAt: null,
+    runtimeMode: "full-access",
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    ...state,
+  }) as never;
 
 it.effect(
   "Bot schedule results use the exact run and snapshot, retry delivery, and import paused",
@@ -501,7 +596,7 @@ it.effect(
       );
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'result-create', 'result', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'result-create', 'result', 'Bot', '', '', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-01-01T00:00:00.000Z')`;
         yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${source}, 'result-source', ${botId}, 'home', '2026-01-01T00:00:00.000Z'), (${dest}, 'result-dest', ${botId}, 'chat', '2026-01-01T00:00:00.000Z')`;
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         const input = {

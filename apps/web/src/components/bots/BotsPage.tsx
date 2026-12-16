@@ -6,6 +6,7 @@ import {
   BotWorkId,
   CommandId,
   EnvironmentId,
+  ProjectId,
   type BotDetail,
   type BotHomeFile,
   type BotHomeFileName,
@@ -32,6 +33,7 @@ import { useEffect, useState } from "react";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -234,8 +236,7 @@ function BotsWorkspace({
   const openSection = (next: Section | "create", botId?: BotId) =>
     void navigate({ to: "/bots", search: { env: environmentId, section: next, bot: botId } });
   const setCreateOpen = (open: boolean) => openSection(open ? "create" : "directory");
-  const [activeHomeFile, setActiveHomeFile] = useState<BotHomeFileName | null>(null);
-  const [file, setFile] = useState<{ name: BotHomeFileName; data: BotHomeFile } | null>(null);
+  const [homeLayer, setHomeLayer] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [createCommand] = useState(createRetryableItemCommand);
@@ -313,6 +314,20 @@ function BotsWorkspace({
 
   const bot = detail?.bot;
   const inBotWorkspace = Boolean(selectedBotId);
+  const selectedProject = homeLayer?.startsWith("project:")
+    ? projects.find((project) => `project:${project.id}` === homeLayer)
+    : undefined;
+  const projectName = selectedProject?.title ?? homeLayer?.slice("project:".length) ?? "";
+  const homeLayerLabel =
+    homeLayer === "soul"
+      ? gt`Bot instructions · SOUL.md`
+      : homeLayer === "bot"
+        ? gt`Bot memory · MEMORY.md`
+        : homeLayer === "personal"
+          ? gt`Personal memory`
+          : homeLayer?.startsWith("project:")
+            ? gt`Project notes · ${{ projectName }}`
+            : null;
 
   const openThread = (threadId: ThreadId) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
@@ -827,7 +842,7 @@ function BotsWorkspace({
 
                   <SettingsSection
                     title={gt`Home files`}
-                    description={gt`Markdown personality and durable memory injected into this bot's turns.`}
+                    description={gt`Manage this bot's instructions and memory layers.`}
                     variant="plain"
                     headerAction={
                       <div className="flex flex-wrap items-center gap-2">
@@ -845,48 +860,55 @@ function BotsWorkspace({
                         >
                           <T>Open asset center</T>
                         </Button>
-                        <ToggleGroup
-                          aria-label={gt`Home files`}
-                          value={activeHomeFile ? [activeHomeFile] : []}
-                          onValueChange={(values) => {
-                            const name = values[0] as BotHomeFileName | undefined;
-                            if (!name) return;
-                            setActiveHomeFile(name);
-                            void act(async () =>
-                              setFile({
-                                name,
-                                data: await commands.readHome({ botId: bot.id, file: name }),
-                              }),
-                            );
-                          }}
+                        <Select
+                          value={homeLayer}
+                          onValueChange={setHomeLayer}
+                          disabled={!commands.canReadHome}
                         >
-                          {(["SOUL.md", "MEMORY.md"] as const).map((name) => (
-                            <Toggle key={name} value={name} disabled={!commands.canReadHome}>
-                              {name}
-                            </Toggle>
-                          ))}
-                        </ToggleGroup>
+                          <SelectTrigger size="sm" className="w-56">
+                            <SelectValue placeholder={gt`Choose a file or memory layer`}>
+                              {homeLayerLabel}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup>
+                            <SelectItem value="soul">
+                              <T>Bot instructions · SOUL.md</T>
+                            </SelectItem>
+                            <SelectItem value="bot">
+                              <T>Bot memory · MEMORY.md</T>
+                            </SelectItem>
+                            <SelectItem value="personal">
+                              <T>Personal memory</T>
+                            </SelectItem>
+                            {detail.grants.map((grant) => (
+                              <SelectItem
+                                key={grant.projectId}
+                                value={`project:${grant.projectId}`}
+                              >
+                                {gt`Project notes · ${{ projectName: projects.find((project) => project.id === grant.projectId)?.title ?? grant.projectId }}`}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
                       </div>
                     }
                   >
-                    {file && commands.canReadHome ? (
-                      <BotHomeEditor
-                        key={`${bot.id}:${file.name}:${file.data.revision}`}
-                        file={file.name}
-                        purpose={bot.purpose}
-                        initial={file.data}
-                        canWrite={commands.canSaveHome}
-                        save={(name, data) =>
-                          commands.saveHome({ botId: bot.id, file: name, ...data })
-                        }
-                        reload={(name) => commands.readHome({ botId: bot.id, file: name })}
+                    {homeLayer &&
+                    commands.canReadHome &&
+                    (!homeLayer.startsWith("project:") ||
+                      detail.grants.some((grant) => `project:${grant.projectId}` === homeLayer)) ? (
+                      <BotHomeLayerEditor
+                        key={`${bot.id}:${homeLayer}`}
+                        bot={bot}
+                        layer={homeLayer}
+                        commands={commands}
                       />
                     ) : (
                       <SettingsGroup
                         className="px-4 py-3.5 text-sm text-muted-foreground"
                         divided={false}
                       >
-                        <T>Select SOUL.md or MEMORY.md above to inspect or edit.</T>
+                        <T>Choose a file or memory layer above to inspect or edit.</T>
                       </SettingsGroup>
                     )}
                   </SettingsSection>
@@ -944,7 +966,7 @@ function BotsWorkspace({
 
                   <SettingsSection
                     title={gt`Project access`}
-                    description={gt`Worktree access is isolated by default. Direct access allows changes in the original working directory.`}
+                    description={gt`A separate directory uses a Git worktree or, without Git, an empty folder. Direct access lets workers edit the original directory.`}
                   >
                     {projects.length === 0 ? (
                       <SettingsRow title={gt`No projects in this environment.`} />
@@ -1000,7 +1022,7 @@ function BotsWorkspace({
                                       {mode === "direct" ? (
                                         <T>Direct access</T>
                                       ) : mode === "worktree" ? (
-                                        <T>Worktree</T>
+                                        <T>Separate directory</T>
                                       ) : (
                                         <T>No access</T>
                                       )}
@@ -1011,7 +1033,7 @@ function BotsWorkspace({
                                       <T>No access</T>
                                     </SelectItem>
                                     <SelectItem value="worktree">
-                                      <T>Worktree</T>
+                                      <T>Separate directory</T>
                                     </SelectItem>
                                     <SelectItem value="direct">
                                       <T>Direct access</T>
@@ -1169,5 +1191,101 @@ function BotsWorkspace({
         }}
       />
     </SidebarInset>
+  );
+}
+
+function BotHomeLayerEditor({
+  bot,
+  layer,
+  commands,
+}: {
+  bot: BotProfile;
+  layer: string;
+  commands: ReturnType<typeof useBotCommands>;
+}) {
+  const gt = useGT();
+  const [data, setData] = useState<BotHomeFile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const file: BotHomeFileName = layer === "soul" ? "SOUL.md" : "MEMORY.md";
+  const [scope] = useState(() =>
+    layer === "personal"
+      ? { type: "personal" as const }
+      : layer.startsWith("project:")
+        ? { type: "project" as const, projectId: ProjectId.make(layer.slice("project:".length)) }
+        : undefined,
+  );
+  const readHome = useStableCallback(commands.readHome);
+  const scopeLabel =
+    scope?.type === "personal" ? gt`Personal memory` : scope ? gt`Project notes` : undefined;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load the selected server file and ignore responses after this layer unmounts
+  useEffect(() => {
+    let active = true;
+    void readHome({ botId: bot.id, file, ...(scope ? { scope } : {}) }).then(
+      (next) => {
+        if (active) setData(next);
+      },
+      (cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [readHome, bot.id, file, scope]);
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        {layer === "soul" ? (
+          <T>These are this bot's instructions.</T>
+        ) : layer === "personal" ? (
+          <T>
+            Personal memory is private and shared across your bots on this server. It is
+            automatically included only in your direct private messages to a bot.
+          </T>
+        ) : layer === "bot" ? (
+          <T>
+            This bot's memory is automatically included only in your direct private messages to this
+            bot.
+          </T>
+        ) : (
+          <T>
+            Project notes are used only by an authorized worker for this project and are not shared
+            across bots.
+          </T>
+        )}
+      </p>
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {data ? (
+        <BotHomeEditor
+          file={file}
+          {...(scopeLabel ? { scopeLabel } : {})}
+          purpose={bot.purpose}
+          initial={data}
+          canWrite={commands.canSaveHome}
+          save={(name, value) =>
+            commands.saveHome({
+              botId: bot.id,
+              file: name,
+              content: value.content,
+              revision: value.revision,
+              ...(scope ? { scope } : {}),
+            })
+          }
+          reload={(name) =>
+            commands.readHome({ botId: bot.id, file: name, ...(scope ? { scope } : {}) })
+          }
+        />
+      ) : !error ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          <T>Loading…</T>
+        </p>
+      ) : null}
+    </div>
   );
 }
