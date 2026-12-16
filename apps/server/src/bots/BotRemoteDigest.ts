@@ -12,6 +12,16 @@ export const remoteDigest = (payload: BotRemotePayload) =>
         payload.operation,
         payload.text,
         payload.acceptance,
+        ...(payload.file
+          ? [
+              [
+                payload.file.name,
+                payload.file.mimeType,
+                payload.file.sizeBytes,
+                payload.file.sha256,
+              ],
+            ]
+          : []),
       ]),
     )
     .digest("hex");

@@ -2,11 +2,45 @@ import * as Schema from "effect/Schema";
 import {
   CommandId,
   IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { BotId } from "./bot.ts";
+import { ChatFileAttachment } from "./chatAttachment.ts";
+
+export const BOT_REMOTE_FILE_BYTES = 256 * 1024;
+export const BOT_REMOTE_CHUNK_BYTES = 3072;
+export const BOT_REMOTE_FILE_EXTENSIONS = ["txt", "md", "json", "csv", "pdf"] as const;
+const remoteFileMimeTypes = {
+  txt: "text/plain",
+  md: "text/markdown",
+  csv: "text/csv",
+  json: "application/json",
+  pdf: "application/pdf",
+};
+
+export function botRemoteFileMimeType(name: string) {
+  if (
+    name.length > 255 ||
+    name !== name.trim() ||
+    /[/\\:\p{Cc}\p{Cf}]/u.test(name) ||
+    name.lastIndexOf(".") <= 0
+  )
+    return undefined;
+  const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  const key = BOT_REMOTE_FILE_EXTENSIONS.find((value) => value === extension);
+  return key ? remoteFileMimeTypes[key] : undefined;
+}
+export const BotRemoteFile = Schema.Struct({
+  name: ChatFileAttachment.fields.name,
+  mimeType: ChatFileAttachment.fields.mimeType,
+  sizeBytes: PositiveInt.check(Schema.isLessThanOrEqualTo(BOT_REMOTE_FILE_BYTES)),
+  sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+});
+export type BotRemoteFile = typeof BotRemoteFile.Type;
 
 const Token = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 const Label = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
@@ -48,11 +82,13 @@ const RequestFields = {
   operation: Operation,
   text: Text,
   acceptance: Schema.NullOr(Criteria),
+  file: Schema.optionalKey(BotRemoteFile),
 };
 export const BotRemotePayload = Schema.Struct(RequestFields);
 export type BotRemotePayload = typeof BotRemotePayload.Type;
 const State = Schema.Literals([
   "pending",
+  "transferring",
   "running",
   "completed",
   "stopped",
@@ -65,6 +101,15 @@ const RequestRef = { requestId: Token, digest: Token };
 export const BotRemotePacket = Schema.Union([
   Schema.Struct({ type: Schema.Literal("directory"), cursor: Schema.NullOr(Token) }),
   Schema.Struct({ type: Schema.Literal("submit"), ...RequestRef, payload: BotRemotePayload }),
+  Schema.Struct({
+    type: Schema.Literal("chunk"),
+    ...RequestRef,
+    offset: NonNegativeInt.check(Schema.isLessThan(BOT_REMOTE_FILE_BYTES)),
+    data: Schema.String.check(
+      Schema.isMinLength(4),
+      Schema.isMaxLength((BOT_REMOTE_CHUNK_BYTES * 4) / 3),
+    ),
+  }),
   Schema.Struct({ type: Schema.Literals(["status", "stop"]), ...RequestRef }),
 ]);
 export type BotRemotePacket = typeof BotRemotePacket.Type;
@@ -78,6 +123,9 @@ export const BotRemoteResponse = Schema.Union([
     type: Schema.Literal("receipt"),
     ...RequestRef,
     state: Schema.Union([State, Schema.Literal("missing")]),
+    nextOffset: Schema.optionalKey(
+      NonNegativeInt.check(Schema.isLessThanOrEqualTo(BOT_REMOTE_FILE_BYTES)),
+    ),
     reply: Schema.NullOr(Text),
     threadId: Schema.NullOr(ThreadId),
   }),
@@ -125,10 +173,10 @@ export const BotRemoteAction = Schema.Union([
     type: Schema.Literal("decide"),
     ...Peer,
     ...RequestRef,
-    decision: Schema.Literals(["deny", "once", "always"]),
+    decision: Schema.Literals(["deny", "once", "always", "file-once"]),
   }),
   Schema.Struct({
-    type: Schema.Literal("send"),
+    type: Schema.Literals(["send", "send-file"]),
     ...Peer,
     commandId: CommandId,
     sourceBotId: BotId,
@@ -137,6 +185,7 @@ export const BotRemoteAction = Schema.Union([
     text: Text,
     acceptance: Schema.NullOr(Criteria),
     queueIfOffline: Schema.Boolean,
+    attachment: Schema.optionalKey(ChatFileAttachment),
   }),
   Schema.Struct({ type: Schema.Literals(["stop", "accept", "retry"]), ...RequestRef }),
 ]);

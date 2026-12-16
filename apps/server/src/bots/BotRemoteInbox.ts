@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   BotError,
   BotId,
+  BOT_REMOTE_CHUNK_BYTES,
   BotRemotePayload,
   CommandId,
   MessageId,
@@ -17,6 +18,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -25,6 +27,12 @@ import type { BotProfiles } from "./BotProfiles.ts";
 import type { makeBotThreads } from "./BotThreads.ts";
 import { botWorkerIds, type makeBotWork } from "./BotWork.ts";
 import { remoteDigest } from "./BotRemoteDigest.ts";
+import {
+  REMOTE_FILE_TTL_MS,
+  validManifest,
+  validRemoteContent,
+  type RemoteFiles,
+} from "./BotRemoteFile.ts";
 
 type Dependencies = {
   profiles: BotProfiles["Service"];
@@ -32,6 +40,7 @@ type Dependencies = {
   work: Effect.Success<ReturnType<typeof makeBotWork>>;
   carrier: BotCarrier;
   notify: Effect.Effect<void>;
+  files?: RemoteFiles;
 };
 type Publication = {
   id: string;
@@ -57,6 +66,7 @@ type Row = {
   project_id: string | null;
   state:
     | "pending"
+    | "transferring"
     | "running"
     | "completed"
     | "stopped"
@@ -73,6 +83,8 @@ type Row = {
   stop_requested: number;
   dispatch_attempts: number;
   reply: string | null;
+  file_base64: string | null;
+  file_deadline: number | null;
 };
 const error = (reason: BotError["reason"], detail: string) => new BotError({ reason, detail });
 const storage = () => error("unavailable", "Remote Bot storage is unavailable.");
@@ -190,6 +202,9 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
     state: row.state,
     reply: row.state === "completed" ? row.reply : null,
     threadId: null,
+    ...(row.state === "transferring"
+      ? { nextOffset: Buffer.from(row.file_base64 ?? "", "base64").length }
+      : {}),
   });
   const safeReceipt = Effect.fn("BotRemoteInbox.safeReceipt")(function* (row: Row) {
     if (row.publication_id === null) return receipt(row);
@@ -209,7 +224,10 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
       (yield* validPublication(pub));
     if (authorized || row.state === "stopped") return receipt(row);
     return {
-      ...receipt(row),
+      type: "receipt" as const,
+      requestId: row.request_id,
+      digest: row.digest,
+      threadId: null,
       state:
         row.state === "running" || row.state === "revoked-running"
           ? ("revoked-running" as const)
@@ -253,9 +271,18 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
             !/^[a-f0-9]{64}$/.test(packet.digest)
           )
             return yield* error("invalid", "Invalid remote request identity.");
-          const prior = yield* get(peer.authority, packet.requestId);
+          let prior = yield* get(peer.authority, packet.requestId);
           if (prior && (prior.digest !== packet.digest || prior.peer_id !== peer.peerId))
             return yield* error("conflict", "Remote request identity is already in use.");
+          if (
+            prior?.state === "transferring" &&
+            (prior.file_deadline === null ||
+              prior.file_deadline <= (yield* Clock.currentTimeMillis))
+          ) {
+            yield* sql`UPDATE bot_remote_inbox SET state = 'failed' WHERE authority = ${prior.authority} AND request_id = ${prior.request_id} AND state = 'transferring'`;
+            yield* deps.notify;
+            prior = yield* get(peer.authority, packet.requestId);
+          }
           if (packet.type === "stop") {
             if (!prior) {
               yield* sql`INSERT INTO bot_remote_inbox (authority, request_id, digest, peer_id, state, created_at, stop_requested) VALUES (${peer.authority}, ${packet.requestId}, ${packet.digest}, ${peer.peerId}, 'stopped', ${DateTime.formatIso(yield* DateTime.now)}, 1)`;
@@ -269,7 +296,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
                 threadId: null,
               };
             }
-            if (prior.state === "pending")
+            if (prior.state === "pending" || prior.state === "transferring")
               yield* sql`UPDATE bot_remote_inbox SET state = 'stopped', stop_requested = 1 WHERE authority = ${peer.authority} AND request_id = ${packet.requestId}`;
             else if (
               (prior.state === "running" || prior.state === "revoked-running") &&
@@ -278,9 +305,71 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
               prior.dispatch_command !== null
             )
               yield* sql`UPDATE bot_remote_inbox SET stop_requested = 1 WHERE authority = ${peer.authority} AND request_id = ${packet.requestId}`;
-            yield* deps.notify;
+            if (
+              prior.state === "pending" ||
+              prior.state === "transferring" ||
+              ((prior.state === "running" || prior.state === "revoked-running") &&
+                prior.stop_requested === 0)
+            )
+              yield* deps.notify;
             const updated = (yield* get(peer.authority, packet.requestId))!;
             return yield* safeReceipt(updated);
+          }
+          if (packet.type === "chunk") {
+            if (!prior) return yield* error("invalid", "Remote request is missing.");
+            if (prior.state === "pending")
+              return yield* error("forbidden", "File transfer requires approval.");
+            if (prior.state !== "transferring") return yield* safeReceipt(prior);
+            const [pub] =
+              yield* sql<Publication>`SELECT * FROM bot_remote_publications WHERE id = ${prior.publication_id}`;
+            if (!pub || !(yield* validPublication(pub))) {
+              yield* sql`UPDATE bot_remote_inbox SET state = 'revoked' WHERE authority = ${prior.authority} AND request_id = ${prior.request_id} AND state = 'transferring'`;
+              yield* deps.notify;
+              return yield* safeReceipt((yield* get(peer.authority, packet.requestId))!);
+            }
+            if (!prior.payload_json || !deps.files)
+              return yield* error("invalid", "Remote file is unavailable.");
+            const payload = yield* Schema.decodeEffect(payloadJson)(prior.payload_json);
+            if (
+              !payload.file ||
+              !validManifest(payload.file) ||
+              remoteDigest(payload) !== prior.digest
+            )
+              return yield* error("invalid", "Invalid remote file manifest.");
+            const current = prior.file_base64 ?? "";
+            const offset = Buffer.from(current, "base64").length;
+            if (!Number.isSafeInteger(packet.offset) || packet.offset < 0)
+              return yield* error("invalid", "Invalid remote file offset.");
+            if (packet.offset > offset) return yield* safeReceipt(prior);
+            const chunk = Buffer.from(packet.data, "base64");
+            const remaining = payload.file.sizeBytes - packet.offset;
+            if (
+              packet.data.length > 4096 ||
+              chunk.toString("base64") !== packet.data ||
+              remaining <= 0 ||
+              chunk.length !== Math.min(BOT_REMOTE_CHUNK_BYTES, remaining)
+            )
+              return yield* error("invalid", "Invalid remote file chunk.");
+            if (packet.offset < offset) {
+              const previous = Buffer.from(current, "base64");
+              if (
+                packet.offset + chunk.length > offset ||
+                !previous.subarray(packet.offset, packet.offset + chunk.length).equals(chunk)
+              )
+                return yield* error("conflict", "Remote file chunk conflicts with received bytes.");
+              return yield* safeReceipt(prior);
+            }
+            const complete = chunk.length === remaining;
+            const base64 = current + packet.data;
+            const state = complete
+              ? validRemoteContent(payload.file, base64)
+                ? "running"
+                : "failed"
+              : "transferring";
+            const deadline = (yield* Clock.currentTimeMillis) + REMOTE_FILE_TTL_MS;
+            yield* sql`UPDATE bot_remote_inbox SET state = ${state}, file_base64 = ${state === "failed" ? null : base64}, file_deadline = ${deadline} WHERE authority = ${prior.authority} AND request_id = ${prior.request_id} AND state = 'transferring'`;
+            if (state !== "transferring") yield* deps.notify;
+            return yield* safeReceipt((yield* get(peer.authority, packet.requestId))!);
           }
           if (prior) {
             if (packet.type === "submit" && remoteDigest(packet.payload) !== prior.digest)
@@ -300,6 +389,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           const payload = packet.payload;
           if (
             remoteDigest(payload) !== packet.digest ||
+            (payload.file !== undefined && (!deps.files || !validManifest(payload.file))) ||
             (payload.operation === "delegate" && !payload.acceptance?.trim())
           )
             return yield* error("invalid", "Invalid remote request.");
@@ -316,12 +406,13 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           const [grant] = yield* sql<{
             id: string;
           }>`SELECT id FROM bot_remote_grants WHERE publication_id = ${pub.id} AND authority = ${peer.authority} AND peer_id = ${peer.peerId} AND source_bot_id = ${payload.sourceBotId} AND source_label = ${payload.sourceLabel} AND operation = ${payload.operation} AND active = 1 LIMIT 1`;
-          const command = grant
+          const effectiveGrant = payload.file ? undefined : grant;
+          const command = effectiveGrant
             ? CommandId.make(`bot-remote-dispatch:${hash(peer.authority, packet.requestId)}`)
             : null;
           const ids = command ? botWorkerIds(command) : null;
           yield* sql`INSERT INTO bot_remote_inbox (authority, request_id, digest, peer_id, publication_id, payload_json, target_bot_id, target_label, project_id, state, grant_id, created_at, dispatch_command, thread_id, message_id)
-      VALUES (${peer.authority}, ${packet.requestId}, ${packet.digest}, ${peer.peerId}, ${pub.id}, ${yield* Schema.encodeEffect(payloadJson)(payload)}, ${pub.bot_id}, ${pub.label}, ${pub.project_id}, ${grant ? "running" : "pending"}, ${grant?.id ?? null}, ${DateTime.formatIso(yield* DateTime.now)}, ${command}, ${ids?.threadId ?? null}, ${ids?.messageId ?? null})`;
+      VALUES (${peer.authority}, ${packet.requestId}, ${packet.digest}, ${peer.peerId}, ${pub.id}, ${yield* Schema.encodeEffect(payloadJson)(payload)}, ${pub.bot_id}, ${pub.label}, ${pub.project_id}, ${effectiveGrant ? "running" : "pending"}, ${effectiveGrant?.id ?? null}, ${DateTime.formatIso(yield* DateTime.now)}, ${command}, ${ids?.threadId ?? null}, ${ids?.messageId ?? null})`;
           yield* deps.notify;
           return receipt((yield* get(peer.authority, packet.requestId))!);
         }),
@@ -377,6 +468,16 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
               yield* sql`UPDATE bot_remote_inbox SET state = 'denied' WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state = 'pending'`;
             } else {
               const payload = yield* Schema.decodeEffect(payloadJson)(row.payload_json);
+              if (
+                remoteDigest(payload) !== row.digest ||
+                (payload.file && (!deps.files || !validManifest(payload.file)))
+              )
+                return yield* error("invalid", "Invalid remote request.");
+              if (
+                (payload.file && action.decision !== "file-once") ||
+                (!payload.file && action.decision === "file-once")
+              )
+                return yield* error("forbidden", "Files require one-time approval.");
               const command = CommandId.make(
                 `bot-remote-dispatch:${hash(row.authority, row.request_id)}`,
               );
@@ -399,7 +500,10 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
                       yield* sql`INSERT INTO bot_remote_grants (id, publication_id, authority, peer_id, source_bot_id, source_label, operation) VALUES (${grantId}, ${pub.id}, ${row.authority}, ${row.peer_id}, ${payload.sourceBotId}, ${payload.sourceLabel}, ${payload.operation})`;
                     }
                   }
-                  yield* sql`UPDATE bot_remote_inbox SET state = 'running', grant_id = ${grantId}, dispatch_command = ${command}, thread_id = ${ids.threadId}, message_id = ${ids.messageId} WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state = 'pending'`;
+                  const deadline = payload.file
+                    ? (yield* Clock.currentTimeMillis) + REMOTE_FILE_TTL_MS
+                    : null;
+                  yield* sql`UPDATE bot_remote_inbox SET state = ${payload.file ? "transferring" : "running"}, file_base64 = ${payload.file ? "" : null}, file_deadline = ${deadline}, grant_id = ${grantId}, dispatch_command = ${command}, thread_id = ${ids.threadId}, message_id = ${ids.messageId} WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state = 'pending'`;
                 }),
               );
             }
@@ -447,7 +551,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
         operation: "consult" | "delegate";
       }>`SELECT * FROM bot_remote_grants WHERE active = 1 ORDER BY rowid DESC LIMIT 200`;
       const rows =
-        yield* sql<Row>`SELECT * FROM bot_remote_inbox WHERE payload_json IS NOT NULL ORDER BY rowid DESC LIMIT 200`;
+        yield* sql<Row>`SELECT authority, request_id, digest, peer_id, publication_id, payload_json, target_bot_id, target_label, project_id, state, grant_id, created_at, dispatch_command, thread_id, message_id, work_id, stop_requested, dispatch_attempts, reply FROM bot_remote_inbox WHERE payload_json IS NOT NULL ORDER BY rowid DESC LIMIT 200`;
       return {
         publications: pubs.map((p) => ({
           peerId: p.peer_id,
@@ -473,7 +577,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
   const readPending: typeof read = db(
     Effect.gen(function* () {
       const rows =
-        yield* sql<Row>`SELECT * FROM bot_remote_inbox WHERE state = 'pending' AND payload_json IS NOT NULL ORDER BY rowid DESC LIMIT 200`;
+        yield* sql<Row>`SELECT authority, request_id, digest, peer_id, publication_id, payload_json, target_bot_id, target_label, project_id, state, grant_id, created_at, dispatch_command, thread_id, message_id, work_id, stop_requested, dispatch_attempts, reply FROM bot_remote_inbox WHERE state = 'pending' AND payload_json IS NOT NULL ORDER BY rowid DESC LIMIT 200`;
       return { publications: [], grants: [], incoming: yield* incoming(rows) };
     }),
   );
@@ -520,6 +624,16 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
               (worker.state !== "pending" && worker.state !== "failed")))
         )
           return false;
+        if (row.payload_json) {
+          const payload = yield* Schema.decodeEffect(payloadJson)(row.payload_json);
+          if (payload.file) {
+            if (!deps.files || !validManifest(payload.file) || remoteDigest(payload) !== row.digest)
+              return yield* error("invalid", "Cannot safely discard remote file.");
+            yield* deps.files.discard(ThreadId.make(threadId), payload.file);
+          }
+        } else if (row.file_base64 !== null) {
+          return yield* error("invalid", "Cannot safely discard remote file.");
+        }
         yield* sql`UPDATE bot_work_workers SET state = 'failed', delivery_error = 'Worker launch was not accepted.' WHERE command_id = ${command} AND thread_id = ${threadId} AND message_id = ${messageId} AND state = 'pending' AND run_id IS NULL`;
         yield* sql`UPDATE bot_remote_inbox SET state = ${receipt ? (state === "revoked" ? "revoked" : "failed") : state}, reply = NULL, stop_requested = 0 WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state IN ('running', 'revoked-running')`;
         return true;
@@ -529,6 +643,21 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
   const tick: Effect.Effect<boolean, BotError> = db(
     deps.profiles.withAdmission(
       Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const expired = yield* sql<{
+          request_id: string;
+        }>`UPDATE bot_remote_inbox SET state = 'failed' WHERE state = 'transferring' AND (file_deadline IS NULL OR file_deadline <= ${now}) RETURNING request_id`;
+        let changed = expired.length > 0;
+        for (const peer of deps.carrier.peers()) {
+          const invalidated = yield* sql<{
+            request_id: string;
+          }>`UPDATE bot_remote_inbox SET state = 'revoked' WHERE state = 'transferring' AND peer_id = ${peer.peerId} AND authority != ${peer.authority} RETURNING request_id`;
+          changed ||= invalidated.length > 0;
+        }
+        if (changed) yield* deps.notify;
+        const [partial] = yield* sql<{
+          present: number;
+        }>`SELECT 1 AS present FROM bot_remote_inbox WHERE state = 'transferring' LIMIT 1`;
         let [row] = yield* sql<
           Row & { cursor: number }
         >`SELECT *, rowid AS cursor FROM bot_remote_inbox WHERE state IN ('running', 'revoked-running') AND thread_id IS NOT NULL AND message_id IS NOT NULL AND dispatch_command IS NOT NULL AND rowid > ${lastRow} ORDER BY rowid LIMIT 1`;
@@ -545,7 +674,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           !row.target_bot_id ||
           !row.project_id
         )
-          return false;
+          return changed || partial !== undefined;
         lastRow = row.cursor;
         const threadId = ThreadId.make(row.thread_id);
         const messageId = MessageId.make(row.message_id);
@@ -642,6 +771,22 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           }
           yield* sql`UPDATE bot_remote_inbox SET dispatch_attempts = dispatch_attempts + 1 WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state = 'running'`;
           const payload = yield* Schema.decodeEffect(payloadJson)(row.payload_json);
+          if (
+            remoteDigest(payload) !== row.digest ||
+            (payload.file &&
+              (!deps.files ||
+                row.file_base64 === null ||
+                !validManifest(payload.file) ||
+                !validRemoteContent(payload.file, row.file_base64)))
+          ) {
+            yield* finishUnlaunched(row, "failed");
+            yield* deps.notify;
+            return true;
+          }
+          const attachments =
+            payload.file && deps.files
+              ? [yield* deps.files.materialize(threadId, payload.file, row.file_base64!)]
+              : undefined;
           const created = yield* deps.work
             .createLocked({
               commandId: CommandId.make(`bot-remote-create:${hash(row.authority, row.request_id)}`),
@@ -667,14 +812,37 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
           }
           const item = created.success;
           yield* sql`UPDATE bot_remote_inbox SET work_id = ${item.id} WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state = 'running'`;
+          const current = yield* get(row.authority, row.request_id);
+          const [currentPub] =
+            yield* sql<Publication>`SELECT * FROM bot_remote_publications WHERE id = ${row.publication_id}`;
+          const [currentGrant] = current?.grant_id
+            ? yield* sql<{
+                active: number;
+              }>`SELECT active FROM bot_remote_grants WHERE id = ${current.grant_id}`
+            : [undefined];
+          if (
+            !current ||
+            current.state !== "running" ||
+            current.stop_requested !== 0 ||
+            !currentPub ||
+            !(yield* validPublication(currentPub)) ||
+            (current.grant_id !== null && currentGrant?.active !== 1) ||
+            (payload.file &&
+              (current.file_base64 !== row.file_base64 ||
+                !validRemoteContent(payload.file, current.file_base64 ?? "")))
+          )
+            return true;
           const dispatched = yield* deps.work
-            .dispatchLocked({
-              commandId: CommandId.make(row.dispatch_command),
-              workId: item.id,
-              text: payload.text,
-              mode: "worktree",
-              expectedRuntimeMode: pub.runtime_mode as RuntimeMode,
-            })
+            .dispatchLocked(
+              {
+                commandId: CommandId.make(row.dispatch_command),
+                workId: item.id,
+                text: payload.text,
+                mode: "worktree",
+                expectedRuntimeMode: pub.runtime_mode as RuntimeMode,
+              },
+              attachments,
+            )
             .pipe(Effect.result);
           if (dispatched._tag === "Failure") {
             const [worker] = yield* sql<{

@@ -43,7 +43,13 @@ function TemplateContents({ template }: { template: BotTemplate }) {
   );
 }
 
-export function BotTemplateActions({ template }: { template: BotTemplate }) {
+export function BotTemplateActions({
+  template,
+  onCopy,
+}: {
+  template: BotTemplate;
+  onCopy?: (template: BotTemplate) => void;
+}) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +67,7 @@ export function BotTemplateActions({ template }: { template: BotTemplate }) {
             setExported(false);
           }}
         >
-          <T>Save or export template</T>
+          <T>Save, export or copy</T>
         </Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -95,6 +101,24 @@ export function BotTemplateActions({ template }: { template: BotTemplate }) {
             ) : null}
           </DialogPanel>
           <DialogFooter>
+            {onCopy ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setOpen(false);
+                  onCopy({
+                    version: 1,
+                    displayName: template.displayName,
+                    avatar: template.avatar,
+                    purpose: template.purpose,
+                  });
+                }}
+              >
+                <T>Copy to another device</T>
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"

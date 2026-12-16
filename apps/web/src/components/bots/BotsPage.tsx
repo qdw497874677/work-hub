@@ -74,6 +74,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { BotActiveWorkers } from "./BotActiveWorkers";
 import { BotAttention } from "./BotAttention";
+import { BotCopyDialog } from "./BotCopyDialog";
 import { BotHomeEditor } from "./BotHomeEditor";
 import { BotItems } from "./BotItems";
 import { BotEmergencyStop, BotPolicySettings } from "./BotOperations";
@@ -222,6 +223,7 @@ function BotsWorkspace({
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [initialTemplate, setInitialTemplate] = useState<BotTemplate | null>(null);
+  const [copyTemplate, setCopyTemplate] = useState<BotTemplate | null>(null);
   const { attention, attentionError, refresh: refreshAttention } = useBotAttention(environmentId);
   const [attentionReloadKey, setAttentionReloadKey] = useState(0);
   const shells = useQuietThreadShells();
@@ -543,6 +545,7 @@ function BotsWorkspace({
               </p>
             ) : remote ? (
               <BotRemotePanel
+                environmentId={environmentId}
                 snapshot={remote}
                 bots={bots}
                 projects={projects}
@@ -1046,6 +1049,7 @@ function BotsWorkspace({
                       title={gt`Personal template`}
                       control={
                         <BotTemplateActions
+                          onCopy={setCopyTemplate}
                           template={{
                             version: 1,
                             displayName: bot.displayName,
@@ -1283,6 +1287,13 @@ function BotsWorkspace({
           }
         }}
       />
+      {copyTemplate ? (
+        <BotCopyDialog
+          sourceEnvironmentId={environmentId}
+          template={copyTemplate}
+          onClose={() => setCopyTemplate(null)}
+        />
+      ) : null}
     </SidebarInset>
   );
 }

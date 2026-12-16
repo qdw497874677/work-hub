@@ -9,6 +9,7 @@ import {
   type BotGrantMode,
   type BotId,
   type BotProfile,
+  type ChatFileAttachment,
   type ProjectId,
 } from "@t3tools/contracts";
 import {
@@ -479,6 +480,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
   const dispatchImpl = Effect.fn("BotWork.dispatchImpl")(function* (
     input: BotWorkDispatchInput,
     owner: boolean,
+    attachments: readonly ChatFileAttachment[] = [],
   ) {
     if (owner && input.commandId.startsWith("bot-remote-dispatch:"))
       return yield* invalid("Remote dispatches must be authorized by the receiving Bot.");
@@ -573,7 +575,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         initialMessage: {
           messageId,
           text: `${input.text}\n\nCompletion criteria: ${work.acceptance}`,
-          attachments: [],
+          attachments,
         },
         createdBy: "system",
         creationSource: "server",
@@ -592,7 +594,10 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
       yield* sql`UPDATE bot_work_workers SET run_id = ${run.runId} WHERE command_id = ${input.commandId}`;
     return { threadId, runId: run?.runId ?? null };
   });
-  const dispatchLocked = (input: BotWorkDispatchInput) => dispatchImpl(input, false);
+  const dispatchLocked = (
+    input: BotWorkDispatchInput,
+    attachments?: readonly ChatFileAttachment[],
+  ) => dispatchImpl(input, false, attachments);
   const dispatch = (input: BotWorkDispatchInput) => deps.withAdmission(dispatchImpl(input, true));
   const instruct = Effect.fn("BotWork.instruct")(function* (input: BotWorkInstructInput) {
     return yield* deps.withAdmission(

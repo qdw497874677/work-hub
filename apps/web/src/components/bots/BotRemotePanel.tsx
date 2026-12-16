@@ -1,16 +1,43 @@
 import {
+  BOT_REMOTE_FILE_BYTES,
   BotId,
+  ChatFileAttachment,
   ProjectId,
+  botRemoteFileMimeType,
   type BotDetail,
   type BotProfile,
   type BotRemoteAction,
   type BotRemoteIncoming,
   type BotRemoteSnapshot,
+  type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ComposerFileAttachment } from "~/composerDraftStore";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { m } from "~/i18n/messages";
+import {
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
+  releaseDraftAttachments,
+  retryAttachmentUpload,
+  startAttachmentUpload,
+  useAttachmentUploadStore,
+} from "~/lib/attachmentUploadQueue";
+import { attachmentUploadFailureText } from "~/lib/attachmentUploadState";
+import { randomUUID } from "~/lib/utils";
+import { environmentServerConfigsAtom } from "~/state/server";
 import { requestConfirmDialog } from "../../confirmDialog";
+import { ComposerAttachButton, ComposerAttachInput } from "../chat/ComposerAttachmentStrip";
+import {
+  classifyComposerAttachmentFile,
+  fileAttachmentCapabilityBlockReason,
+} from "../chat/composerAttachmentFiles";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
@@ -22,6 +49,7 @@ import { createRetryableItemCommand } from "./retryableItemCommand";
 
 type Project = { id: ProjectId; title: string };
 type Act = (action: BotRemoteAction) => Promise<void>;
+const isChatFileAttachment = Schema.is(ChatFileAttachment);
 
 function shortId(id: string) {
   return id.length > 12 ? id.slice(-12) : id;
@@ -39,15 +67,8 @@ async function confirm(prompt: string) {
   return (await requestConfirmDialog(prompt)) ?? window.confirm(prompt);
 }
 
-export function BotRemotePanel({
-  snapshot,
-  bots,
-  projects,
-  canRemote,
-  act,
-  openThread,
-  localThreads,
-}: {
+type PanelProps = {
+  environmentId: EnvironmentId;
   snapshot: BotRemoteSnapshot;
   bots: readonly BotProfile[];
   projects: readonly Project[];
@@ -55,8 +76,32 @@ export function BotRemotePanel({
   act: Act;
   openThread: (threadId: ThreadId) => void;
   localThreads: readonly ThreadId[];
-}) {
+};
+
+export function BotRemotePanel(props: PanelProps) {
+  return <BotRemotePanelContent key={props.environmentId} {...props} />;
+}
+
+function BotRemotePanelContent({
+  environmentId,
+  snapshot,
+  bots,
+  projects,
+  canRemote,
+  act,
+  openThread,
+  localThreads,
+}: PanelProps) {
   const gt = useGT();
+  const locale = useFormattingLocale();
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const uploads = useAttachmentUploadStore((state) => state.uploadsByImageId);
+  const [file, setFile] = useState<ComposerFileAttachment | null>(null);
+  const upload = file ? uploads[file.id] : undefined;
+  const fileRef = useRef<ComposerFileAttachment | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const alive = useRef(true);
+  const sending = useRef(false);
   const [peerKey, setPeerKey] = useState("");
   const [sharingPeerKey, setSharingPeerKey] = useState("");
   const [source, setSource] = useState("");
@@ -83,15 +128,85 @@ export function BotRemotePanel({
   const sourceBot = activeBots.find((bot) => bot.id === source);
   const destination = activeBots.find((bot) => bot.id === publishBot);
   const selectedProject = projects.find((p) => p.id === project);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release pending uploads when leaving this environment
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (!sending.current && fileRef.current) {
+        releaseDraftAttachments([fileRef.current]);
+        fileRef.current = null;
+      }
+    };
+  }, []);
+
+  function removeFile() {
+    if (fileRef.current) releaseDraftAttachments([fileRef.current]);
+    fileRef.current = null;
+    setFile(null);
+    sendCommand.invalidate();
+  }
+
+  function addFile(files: File[]) {
+    if (busy || !canRemote || files.length === 0) return;
+    setError(null);
+    const sourceFile = files[0];
+    const mimeType = sourceFile ? botRemoteFileMimeType(sourceFile.name) : undefined;
+    if (
+      files.length !== 1 ||
+      !sourceFile ||
+      fileRef.current ||
+      !sourceFile.size ||
+      sourceFile.size > BOT_REMOTE_FILE_BYTES ||
+      !mimeType ||
+      classifyComposerAttachmentFile(sourceFile) !== "file"
+    ) {
+      setError(
+        gt`Choose one non-empty TXT, MD, JSON, CSV or PDF file up to 256 KiB with a valid file name.`,
+      );
+      return;
+    }
+    const config = configs.get(environmentId);
+    const reason = fileAttachmentCapabilityBlockReason({
+      files: [{ name: sourceFile.name, sizeBytes: sourceFile.size }],
+      attachmentUploadsCapabilityKnown: config !== undefined,
+      supportsAttachmentUploads: config !== undefined,
+      maxFileAttachmentBytes:
+        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+    });
+    if (reason) {
+      setError(reason);
+      return;
+    }
+    const uploadFile =
+      sourceFile.type === mimeType
+        ? sourceFile
+        : new File([sourceFile], sourceFile.name, {
+            type: mimeType,
+            lastModified: sourceFile.lastModified,
+          });
+    const attachment: ComposerFileAttachment = {
+      type: "file",
+      id: randomUUID(),
+      name: uploadFile.name,
+      mimeType,
+      sizeBytes: uploadFile.size,
+      file: uploadFile,
+    };
+    fileRef.current = attachment;
+    setFile(attachment);
+    sendCommand.invalidate();
+    startAttachmentUpload({ environmentId, image: attachment });
+  }
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (alive.current) setError(e instanceof Error ? e.message : String(e));
     }
-    setBusy(false);
+    if (alive.current) setBusy(false);
   }
   return (
     <div className="space-y-6">
@@ -99,6 +214,7 @@ export function BotRemotePanel({
         <Button
           size="sm"
           variant={view === "requests" ? "default" : "outline"}
+          disabled={busy}
           onClick={() => setView("requests")}
         >
           <T>Requests</T>
@@ -106,6 +222,7 @@ export function BotRemotePanel({
         <Button
           size="sm"
           variant={view === "sharing" ? "default" : "outline"}
+          disabled={busy}
           onClick={() => setView("sharing")}
         >
           <T>Sharing settings</T>
@@ -120,7 +237,7 @@ export function BotRemotePanel({
         <>
           <SettingsSection
             title={gt`Send a request`}
-            description={gt`Send only the text below. A question does not authorize further delegation. Remote work does not appear in your local chat.`}
+            description={gt`Send the text below and, optionally, one file. A question does not authorize further delegation. Remote work does not appear in your local chat.`}
           >
             <div className="space-y-4 p-4">
               <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
@@ -130,6 +247,7 @@ export function BotRemotePanel({
                   </span>
                   <Select
                     value={peerKey}
+                    disabled={busy}
                     onValueChange={(v) => {
                       setPeerKey(v ?? "");
                       setTarget("");
@@ -179,7 +297,7 @@ export function BotRemotePanel({
                   <span>
                     <T>From bot</T>
                   </span>
-                  <Select value={source} onValueChange={(v) => setSource(v ?? "")}>
+                  <Select value={source} disabled={busy} onValueChange={(v) => setSource(v ?? "")}>
                     <SelectTrigger className="min-w-0">
                       <SelectValue placeholder={gt`Choose your bot`}>
                         {sourceBot ? botLabel(sourceBot.displayName, sourceBot.id) : null}
@@ -206,7 +324,7 @@ export function BotRemotePanel({
                   <Select
                     value={listing ? target : ""}
                     onValueChange={(v) => setTarget(v ?? "")}
-                    disabled={!peer || targets.length === 0}
+                    disabled={busy || !peer || targets.length === 0}
                   >
                     <SelectTrigger className="min-w-0">
                       <SelectValue placeholder={gt`Choose a published bot`}>
@@ -236,6 +354,7 @@ export function BotRemotePanel({
                   </span>
                   <Select
                     value={operation}
+                    disabled={busy}
                     onValueChange={(v) => {
                       if (v === "consult" || v === "delegate") setOperation(v);
                     }}
@@ -260,7 +379,12 @@ export function BotRemotePanel({
                 <span>
                   <T>Request</T>
                 </span>
-                <Textarea value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
+                <Textarea
+                  value={text}
+                  disabled={busy}
+                  maxLength={2000}
+                  onChange={(e) => setText(e.target.value)}
+                />
               </label>
               {operation === "delegate" ? (
                 <label className="block space-y-1 text-sm">
@@ -269,14 +393,59 @@ export function BotRemotePanel({
                   </span>
                   <Textarea
                     value={acceptance}
+                    disabled={busy}
                     maxLength={500}
                     onChange={(e) => setAcceptance(e.target.value)}
                   />
                 </label>
               ) : null}
+              <div className="space-y-2 text-sm">
+                <p className="text-muted-foreground">
+                  <T>
+                    Optional: one TXT, MD, JSON, CSV or PDF file, up to 256 KiB. The other device
+                    must approve each file transfer.
+                  </T>
+                </p>
+                <ComposerAttachInput ref={inputRef} onPickFiles={addFile} />
+                {file ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
+                    <span className="min-w-0 break-all">
+                      {file.name} · {formatAttachmentSize(file.sizeBytes, m, locale)}
+                    </span>
+                    {upload?.status === "uploading" ? (
+                      <span className="text-muted-foreground">
+                        <T>Uploading…</T>
+                      </span>
+                    ) : null}
+                    {upload?.status === "failed" ? (
+                      <>
+                        <span role="alert" className="text-destructive">
+                          {attachmentUploadFailureText(upload, m)}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => retryAttachmentUpload({ environmentId, image: file })}
+                        >
+                          <T>Retry</T>
+                        </Button>
+                      </>
+                    ) : null}
+                    <Button size="xs" variant="ghost" disabled={busy} onClick={removeFile}>
+                      <T>Remove</T>
+                    </Button>
+                  </div>
+                ) : (
+                  <ComposerAttachButton
+                    disabled={busy || !canRemote}
+                    onOpenPicker={() => inputRef.current?.click()}
+                  />
+                )}
+              </div>
               {peer && !peer.connected ? (
                 <label className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={queue} onCheckedChange={setQueue} />
+                  <Checkbox checked={queue} disabled={busy} onCheckedChange={setQueue} />
                   <T>Send when this device reconnects</T>
                 </label>
               ) : null}
@@ -293,32 +462,74 @@ export function BotRemotePanel({
                   (!peer.connected && !queue)
                 }
                 onClick={() => {
-                  if (!peer || !sourceBot || !listing) return;
+                  if (!peer || !sourceBot || !listing || sending.current) return;
+                  sending.current = true;
+                  const staged = fileRef.current;
                   void run(async () => {
-                    if (
-                      !(await confirm(
-                        gt`Send this text to ${{ bot: remoteLabel(listing.label, listing.botId, listing.publicationId) }} on device ${{ device: peer.peerId }}?` +
-                          `\n${listing.botId} / ${listing.publicationId}`,
-                      ))
-                    )
-                      return;
-                    await sendCommand.run(
-                      {
-                        type: "send" as const,
-                        peerId: peer.peerId,
-                        authority: peer.authority,
-                        sourceBotId: sourceBot.id,
-                        publicationId: listing.publicationId,
-                        operation,
-                        text: text.trim(),
-                        acceptance: operation === "delegate" ? acceptance.trim() : null,
-                        queueIfOffline: queue,
-                      },
-                      act,
-                    );
-                    setText("");
-                    setAcceptance("");
-                    setQueue(false);
+                    try {
+                      const destinationText = gt`Send this request to ${{ bot: remoteLabel(listing.label, listing.botId, listing.publicationId) }} on device ${{ device: peer.peerId }}?`;
+                      const fileText = staged
+                        ? `\n${gt`File`}: ${staged.name} · ${formatAttachmentSize(staged.sizeBytes, m, locale)}`
+                        : "";
+                      if (
+                        !(await confirm(
+                          destinationText +
+                            `\n${listing.botId} / ${listing.publicationId}` +
+                            fileText,
+                        )) ||
+                        !alive.current
+                      )
+                        return;
+                      let attachment: ChatFileAttachment | undefined;
+                      if (staged) {
+                        startAttachmentUpload({ environmentId, image: staged });
+                        await awaitAttachmentUploads([staged.id]);
+                        await refreshExpiredAttachmentUploads({ environmentId, images: [staged] });
+                        if (!alive.current) return;
+                        const uploaded = getUploadedAttachments({
+                          environmentId,
+                          images: [staged],
+                        });
+                        const uploadedFile = uploaded?.[0];
+                        if (!isChatFileAttachment(uploadedFile)) {
+                          setError(gt`Retry or remove failed uploads before sending.`);
+                          return;
+                        }
+                        attachment = uploadedFile;
+                      }
+                      await sendCommand.run(
+                        {
+                          type: staged ? ("send-file" as const) : ("send" as const),
+                          peerId: peer.peerId,
+                          authority: peer.authority,
+                          sourceBotId: sourceBot.id,
+                          publicationId: listing.publicationId,
+                          operation,
+                          text: text.trim(),
+                          acceptance: operation === "delegate" ? acceptance.trim() : null,
+                          queueIfOffline: queue,
+                          draftFileId: staged?.id ?? null,
+                        },
+                        ({ draftFileId: _draftFileId, ...action }) =>
+                          act({ ...action, ...(attachment ? { attachment } : {}) }),
+                      );
+                      if (staged) {
+                        releaseDraftAttachments([staged]);
+                        fileRef.current = null;
+                      }
+                      if (alive.current) {
+                        setFile(null);
+                        setText("");
+                        setAcceptance("");
+                        setQueue(false);
+                      }
+                    } finally {
+                      sending.current = false;
+                      if (!alive.current && fileRef.current) {
+                        releaseDraftAttachments([fileRef.current]);
+                        fileRef.current = null;
+                      }
+                    }
                   });
                 }}
               >
@@ -351,6 +562,7 @@ export function BotRemotePanel({
                   </p>
                   <p className="break-all text-xs text-muted-foreground">{entry.peerId}</p>
                   <p className="whitespace-pre-wrap break-words text-sm">{entry.text}</p>
+                  {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
                   {entry.reply ? (
                     <div className="space-y-1">
                       <p className="text-xs font-medium">
@@ -405,9 +617,14 @@ export function BotRemotePanel({
                         <T>Retry same request</T>
                       </Button>
                     ) : null}
-                    {["queued", "uncertain", "pending", "running", "revoked-running"].includes(
-                      entry.state,
-                    ) ? (
+                    {[
+                      "queued",
+                      "uncertain",
+                      "pending",
+                      "transferring",
+                      "running",
+                      "revoked-running",
+                    ].includes(entry.state) ? (
                       <Button
                         size="sm"
                         variant="outline"
@@ -468,6 +685,7 @@ export function BotRemotePanel({
                   </p>
                   <p className="break-all text-xs text-muted-foreground">{entry.peerId}</p>
                   <p className="whitespace-pre-wrap break-words text-sm">{entry.text}</p>
+                  {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
                   {entry.reply ? (
                     <div>
                       <p className="text-xs font-medium">
@@ -682,6 +900,19 @@ export function BotRemotePanel({
   );
 }
 
+function RemoteFileInfo({ file }: { file: NonNullable<BotRemoteIncoming["file"]> }) {
+  const locale = useFormattingLocale();
+  return (
+    <p className="break-all text-sm">
+      <T>File</T>: {file.name} · {formatAttachmentSize(file.sizeBytes, m, locale)} · {file.mimeType}
+      <br />
+      <span className="text-xs text-muted-foreground">
+        <T>SHA-256</T>: {file.sha256}
+      </span>
+    </p>
+  );
+}
+
 function RemoteState({ state }: { state: BotRemoteSnapshot["outgoing"][number]["state"] }) {
   switch (state) {
     case "queued":
@@ -692,6 +923,8 @@ function RemoteState({ state }: { state: BotRemoteSnapshot["outgoing"][number]["
       return <T>Stop awaiting confirmation</T>;
     case "pending":
       return <T>Waiting for owner approval</T>;
+    case "transferring":
+      return <T>Transferring file</T>;
     case "running":
       return <T>Running</T>;
     case "completed":
@@ -785,7 +1018,8 @@ function BotRemoteApproval({
     };
   }, [detail, entry.targetBotId]);
   const grant = profile?.grants.find((g) => g.projectId === entry.projectId);
-  async function decide(decision: "deny" | "once" | "always") {
+  async function decide(decision: "deny" | "once" | "file-once" | "always") {
+    if (decision === "always" && entry.file) return;
     setBusy(true);
     setError(null);
     try {
@@ -890,11 +1124,19 @@ function BotRemoteApproval({
             <p className="whitespace-pre-wrap break-words text-sm">{entry.acceptance}</p>
           </div>
         ) : null}
+        {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
         <p className="text-xs text-muted-foreground">
-          <T>
-            Only a result summary is returned to the other device. Always allow applies to this
-            device, source bot, project and request type; it can be revoked in sharing settings.
-          </T>
+          {entry.file ? (
+            <T>
+              Allow once approves this file transfer and request only. Each file transfer requires
+              approval.
+            </T>
+          ) : (
+            <T>
+              Only a result summary is returned to the other device. Always allow applies to this
+              device, source bot, project and request type; it can be revoked in sharing settings.
+            </T>
+          )}
         </p>
         {error ? (
           <p role="alert" className="text-sm text-destructive">
@@ -913,18 +1155,20 @@ function BotRemoteApproval({
           <Button
             size="sm"
             disabled={!canRemote || busy || !profile || !grant}
-            onClick={() => void decide("once")}
+            onClick={() => void decide(entry.file ? "file-once" : "once")}
           >
             <T>Allow once</T>
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canRemote || busy || !profile || !grant}
-            onClick={() => void decide("always")}
-          >
-            <T>Always allow</T>
-          </Button>
+          {!entry.file ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canRemote || busy || !profile || !grant}
+              onClick={() => void decide("always")}
+            >
+              <T>Always allow</T>
+            </Button>
+          ) : null}
         </div>
       </div>
     </SettingsGroup>

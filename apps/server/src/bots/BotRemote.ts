@@ -6,6 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { BotCarrier } from "../personalCluster/botCarrier.ts";
 import { PersonalCluster } from "../personalCluster/runtime.ts";
+import { makeRemoteFiles } from "./BotRemoteFile.ts";
 import { makeRemoteInbox } from "./BotRemoteInbox.ts";
 import { makeRemoteOutbox } from "./BotRemoteOutbox.ts";
 
@@ -45,8 +46,9 @@ export const makeBotRemote = Effect.fn("BotRemote.make")(function* (
   const sql = yield* SqlClient.SqlClient;
   const cluster = Option.getOrUndefined(yield* Effect.serviceOption(PersonalCluster));
   const carrier = cluster?.botCarrier ?? disconnected;
-  const inbox = yield* makeRemoteInbox({ ...deps, carrier });
-  const outbox = yield* makeRemoteOutbox({ ...deps, carrier });
+  const files = yield* makeRemoteFiles;
+  const inbox = yield* makeRemoteInbox({ ...deps, carrier, files });
+  const outbox = yield* makeRemoteOutbox({ ...deps, carrier, files });
   const wakeInbox = yield* startRecovery(inbox.tick);
   const wakeOutbox = yield* startRecovery(outbox.tick);
   if (cluster?.botPeerChanges) {
@@ -61,8 +63,14 @@ export const makeBotRemote = Effect.fn("BotRemote.make")(function* (
     inbox
       .receive(peer, packet)
       .pipe(
-        Effect.tap(() =>
-          packet.type === "submit" || packet.type === "stop" ? wakeInbox : Effect.void,
+        Effect.tap((response) =>
+          packet.type === "status" ||
+          packet.type === "directory" ||
+          (packet.type === "chunk" &&
+            response.type === "receipt" &&
+            response.state === "transferring")
+            ? Effect.void
+            : wakeInbox,
         ),
       ),
   );
@@ -103,7 +111,7 @@ export const makeBotRemote = Effect.fn("BotRemote.make")(function* (
   const invalidateLocked = Effect.gen(function* () {
     yield* sql`UPDATE bot_remote_publications SET active = 0 WHERE active = 1`;
     yield* sql`UPDATE bot_remote_outbox SET state = CASE WHEN attempted = 0 THEN 'stopped' ELSE 'stopping' END
-      WHERE state IN ('queued', 'uncertain', 'pending', 'running', 'revoked-running')`;
+      WHERE state IN ('queued', 'uncertain', 'pending', 'transferring', 'running', 'revoked-running')`;
   });
   return { remote, stopRemoteLocked: outbox.stopAll, invalidateLocked, wakeOutbox };
 });

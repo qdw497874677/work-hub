@@ -4,6 +4,7 @@ import {
   BotError,
   BotId,
   BotWorkId,
+  ChatAttachmentId,
   CommandId,
   MessageId,
   ProjectId,
@@ -12,13 +13,452 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { remoteInboxMigration } from "../persistence/Migrations/BotRemoteInboxSchema.ts";
+import { inboxFilesMigration } from "../persistence/Migrations/156_BotRemoteFiles.ts";
 import { canStartRemoteWorker, makeRemoteInbox } from "./BotRemoteInbox.ts";
 import { remoteDigest } from "./BotRemoteDigest.ts";
 import type { BotProfiles } from "./BotProfiles.ts";
 import type { makeBotThreads } from "./BotThreads.ts";
 import { botWorkerIds, type makeBotWork } from "./BotWork.ts";
+
+it.effect(
+  "requires one-time approval, verifies transfer retries, and dispatches only verified files",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE bot_profiles (id TEXT PRIMARY KEY, model_selection_json TEXT, runtime_mode TEXT, policy_json TEXT, paused INTEGER, archived_at TEXT, deleted_at TEXT)`;
+      yield* sql`CREATE TABLE bot_project_grants (bot_id TEXT, project_id TEXT, mode TEXT)`;
+      yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT)`;
+      yield* sql`CREATE TABLE orchestration_command_receipts (command_id TEXT, aggregate_kind TEXT, aggregate_id TEXT, command_type TEXT, status TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_messages (thread_id TEXT, message_id TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, payload_json TEXT)`;
+      yield* sql`CREATE TABLE bot_work_workers (command_id TEXT, thread_id TEXT, message_id TEXT, state TEXT, run_id TEXT, delivery_error TEXT)`;
+      yield* remoteInboxMigration;
+      yield* inboxFilesMigration;
+      const model = { instanceId: ProviderInstanceId.make("test"), model: "model" };
+      yield* sql`INSERT INTO bot_profiles VALUES ('bot', ${JSON.stringify(model)}, 'full-access', NULL, 0, NULL, NULL)`;
+      yield* sql`INSERT INTO bot_project_grants VALUES ('bot', 'project', 'worktree')`;
+      yield* sql`INSERT INTO projection_projects VALUES ('project', NULL, NULL)`;
+      yield* sql`INSERT INTO bot_remote_publications VALUES ('pub', 'peer', 'authority', 'bot', 'project', 'Bot', ${JSON.stringify(model)}, 'full-access', 'worktree', 1)`;
+      yield* sql`INSERT INTO bot_remote_grants VALUES ('grant', 'pub', 'authority', 'peer', 'source', 'Source', 'consult', 1)`;
+      const peer = { peerId: "peer", authority: "authority", connected: true };
+      let peers = [peer];
+      const carrier = {
+        peers: () => peers,
+        call: () => Effect.die("unused"),
+        register: () => Effect.void,
+      };
+      const profiles = {
+        withAdmission: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
+        requireActive: () =>
+          Effect.succeed({
+            id: BotId.make("bot"),
+            runtimeMode: "full-access",
+            modelSelection: model,
+          }),
+        getGrant: () => Effect.succeed("worktree" as const),
+      } as unknown as BotProfiles["Service"];
+      const native = {
+        findRun: () => Effect.succeed(null),
+        cancel: () => Effect.void,
+      } as unknown as Effect.Success<typeof makeBotThreads>;
+      let dispatches = 0;
+      let received = "";
+      let discarded = 0;
+      let discardFails = false;
+      const attachment = {
+        type: "file" as const,
+        id: ChatAttachmentId.make("attachment"),
+        name: "note.txt",
+        mimeType: "text/plain",
+        sizeBytes: 4000,
+      };
+      const files = {
+        stage: () => Effect.die("unused"),
+        materialize: (_thread: ThreadId, _file: unknown, base64: string) =>
+          Effect.sync(() => {
+            received = base64;
+            return attachment;
+          }),
+        discard: () =>
+          discardFails
+            ? Effect.fail(new BotError({ reason: "unavailable", detail: "test" }))
+            : Effect.sync(() => {
+                discarded++;
+              }),
+      };
+      const work = {
+        createLocked: () => Effect.succeed({ id: BotWorkId.make("work") }),
+        dispatchLocked: (_input: unknown, attachments: readonly unknown[]) =>
+          Effect.sync(() => {
+            expect(attachments).toEqual([attachment]);
+            dispatches++;
+          }),
+      } as unknown as Effect.Success<ReturnType<typeof makeBotWork>>;
+      const inbox = yield* makeRemoteInbox({
+        profiles,
+        native,
+        work,
+        carrier,
+        files,
+        notify: Effect.void,
+      });
+      const bytes = Buffer.alloc(4000, 65);
+      const file = {
+        name: "note.txt",
+        mimeType: "text/plain",
+        sizeBytes: bytes.length,
+        sha256: "0be9c4ddcb61a41f9ab4b420833c13b2f30312fac1231defce7b972b710c7d5e",
+      };
+      const payload = {
+        sourceBotId: BotId.make("source"),
+        sourceLabel: "Source",
+        publicationId: "pub",
+        operation: "consult" as const,
+        text: "Question?",
+        acceptance: null,
+        file,
+      };
+      const digest = remoteDigest(payload);
+      const requestId = "00000000-0000-4000-8000-000000000011";
+      const submit = { type: "submit" as const, requestId, digest, payload };
+      const chunk = {
+        type: "chunk" as const,
+        requestId,
+        digest,
+        offset: 0,
+        data: bytes.subarray(0, 3072).toString("base64"),
+      };
+      expect(yield* inbox.receive(peer, submit)).toMatchObject({ state: "pending" });
+      const denyId = "00000000-0000-4000-8000-000000000020";
+      yield* inbox.receive(peer, { ...submit, requestId: denyId });
+      yield* inbox.act({ type: "decide", ...peer, requestId: denyId, digest, decision: "deny" });
+      expect(
+        yield* inbox.receive(peer, { type: "status", requestId: denyId, digest }),
+      ).toMatchObject({ state: "denied" });
+      expect((yield* inbox.receive(peer, chunk).pipe(Effect.result))._tag).toBe("Failure");
+      expect(
+        (yield* inbox
+          .act({ type: "decide", ...peer, requestId, digest, decision: "always" })
+          .pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* inbox
+          .act({ type: "decide", ...peer, requestId, digest, decision: "once" })
+          .pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      yield* inbox.act({ type: "decide", ...peer, requestId, digest, decision: "file-once" });
+      expect(yield* inbox.tick).toBe(true);
+      expect(yield* inbox.receive(peer, chunk)).toMatchObject({
+        state: "transferring",
+        nextOffset: 3072,
+      });
+      expect(
+        (yield* inbox
+          .receive(peer, { ...chunk, data: Buffer.alloc(3072, 66).toString("base64") })
+          .pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      const restarted = yield* makeRemoteInbox({
+        profiles,
+        native,
+        work,
+        carrier,
+        files,
+        notify: Effect.void,
+      });
+      expect(yield* restarted.receive(peer, { type: "status", requestId, digest })).toMatchObject({
+        state: "transferring",
+        nextOffset: 3072,
+      });
+      expect(yield* inbox.receive(peer, chunk)).toMatchObject({
+        state: "transferring",
+        nextOffset: 3072,
+      });
+      expect(yield* inbox.receive(peer, { ...chunk, offset: 3999 })).toMatchObject({
+        state: "transferring",
+        nextOffset: 3072,
+      });
+      expect(
+        (yield* inbox.receive(peer, { ...chunk, digest: "0".repeat(64) }).pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* inbox.receive(peer, { ...chunk, offset: 3072, data: "!!!!" }).pipe(Effect.result))
+          ._tag,
+      ).toBe("Failure");
+      expect(
+        yield* inbox.receive(peer, {
+          ...chunk,
+          offset: 3072,
+          data: bytes.subarray(3072).toString("base64"),
+        }),
+      ).toMatchObject({ state: "running" });
+      yield* inbox.tick;
+      expect(dispatches).toBe(1);
+      expect(received).toBe(bytes.toString("base64"));
+
+      const badId = "00000000-0000-4000-8000-000000000012";
+      yield* inbox.receive(peer, { ...submit, requestId: badId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: badId,
+        digest,
+        decision: "file-once",
+      });
+      yield* inbox.receive(peer, { ...chunk, requestId: badId });
+      const bad = Buffer.alloc(bytes.length - 3072, 66).toString("base64");
+      expect(
+        yield* inbox.receive(peer, { ...chunk, requestId: badId, offset: 3072, data: bad }),
+      ).toMatchObject({ state: "failed" });
+      const [failed] = yield* sql<{
+        file_base64: string | null;
+      }>`SELECT file_base64 FROM bot_remote_inbox WHERE request_id = ${badId}`;
+      expect(failed?.file_base64).toBeNull();
+
+      const stopId = "00000000-0000-4000-8000-000000000013";
+      yield* inbox.receive(peer, { ...submit, requestId: stopId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: stopId,
+        digest,
+        decision: "file-once",
+      });
+      yield* inbox.receive(peer, { ...chunk, requestId: stopId });
+      expect(yield* inbox.receive(peer, { type: "stop", requestId: stopId, digest })).toMatchObject(
+        { state: "stopped" },
+      );
+      expect(
+        yield* inbox.receive(peer, {
+          ...chunk,
+          requestId: stopId,
+          offset: 3072,
+          data: bytes.subarray(3072).toString("base64"),
+        }),
+      ).toMatchObject({ state: "stopped" });
+      const [stopped] = yield* sql<{
+        file_base64: string | null;
+      }>`SELECT file_base64 FROM bot_remote_inbox WHERE request_id = ${stopId}`;
+      expect(stopped?.file_base64).toBeNull();
+
+      const textPayload = {
+        sourceBotId: payload.sourceBotId,
+        sourceLabel: payload.sourceLabel,
+        publicationId: payload.publicationId,
+        operation: payload.operation,
+        text: payload.text,
+        acceptance: payload.acceptance,
+      };
+      const textId = "00000000-0000-4000-8000-000000000015";
+      const textDigest = remoteDigest(textPayload);
+      yield* inbox.receive(peer, {
+        type: "submit",
+        requestId: textId,
+        digest: textDigest,
+        payload: textPayload,
+      });
+      // The existing grant authorizes text automatically; remove it to exercise a pending decision.
+      yield* sql`UPDATE bot_remote_grants SET active = 0 WHERE id = 'grant'`;
+      const pendingTextId = "00000000-0000-4000-8000-000000000016";
+      yield* inbox.receive(peer, {
+        type: "submit",
+        requestId: pendingTextId,
+        digest: textDigest,
+        payload: textPayload,
+      });
+      expect(
+        (yield* inbox
+          .act({
+            type: "decide",
+            ...peer,
+            requestId: pendingTextId,
+            digest: textDigest,
+            decision: "file-once",
+          })
+          .pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: pendingTextId,
+        digest: textDigest,
+        decision: "deny",
+      });
+
+      const expireId = "00000000-0000-4000-8000-000000000017";
+      yield* inbox.receive(peer, { ...submit, requestId: expireId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: expireId,
+        digest,
+        decision: "file-once",
+      });
+      yield* inbox.receive(peer, { ...chunk, requestId: expireId });
+      peers = [];
+      yield* TestClock.adjust("23 hours");
+      yield* inbox.receive(peer, chunk).pipe(Effect.result);
+      const [beforeExpiry] = yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_remote_inbox WHERE request_id = ${expireId}`;
+      expect(beforeExpiry?.state).toBe("transferring");
+      expect(yield* inbox.tick).toBe(true);
+      const [offline] = yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_remote_inbox WHERE request_id = ${expireId}`;
+      expect(offline?.state).toBe("transferring");
+      peers = [peer];
+      yield* inbox.receive(peer, { ...chunk, requestId: expireId });
+      yield* TestClock.adjust("2 hours");
+      expect(
+        yield* inbox.receive(peer, {
+          ...chunk,
+          requestId: expireId,
+          offset: 3072,
+          data: bytes.subarray(3072).toString("base64"),
+        }),
+      ).toMatchObject({ state: "failed" });
+      const expireTickId = "00000000-0000-4000-8000-000000000021";
+      yield* inbox.receive(peer, { ...submit, requestId: expireTickId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: expireTickId,
+        digest,
+        decision: "file-once",
+      });
+      yield* inbox.receive(peer, { ...chunk, requestId: expireTickId });
+      peers = [];
+      yield* TestClock.adjust("25 hours");
+      const restartedExpired = yield* makeRemoteInbox({
+        profiles,
+        native,
+        work,
+        carrier,
+        files,
+        notify: Effect.void,
+      });
+      yield* restartedExpired.tick;
+      const [expired] = yield* sql<{
+        state: string;
+        file_base64: string | null;
+      }>`SELECT state, file_base64 FROM bot_remote_inbox WHERE request_id = ${expireTickId}`;
+      expect(expired).toEqual({ state: "failed", file_base64: null });
+      peers = [peer];
+
+      const changedId = "00000000-0000-4000-8000-000000000018";
+      yield* inbox.receive(peer, { ...submit, requestId: changedId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: changedId,
+        digest,
+        decision: "file-once",
+      });
+      peers = [{ ...peer, authority: "new-authority" }];
+      yield* inbox.tick;
+      const [changed] = yield* sql<{
+        state: string;
+        file_base64: string | null;
+      }>`SELECT state, file_base64 FROM bot_remote_inbox WHERE request_id = ${changedId}`;
+      expect(changed).toEqual({ state: "revoked", file_base64: null });
+      peers = [peer];
+
+      // A verified but unlaunched file stays retryable if discard fails.
+      const cleanupId = "00000000-0000-4000-8000-000000000019";
+      yield* inbox.receive(peer, { ...submit, requestId: cleanupId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: cleanupId,
+        digest,
+        decision: "file-once",
+      });
+      yield* inbox.receive(peer, { ...chunk, requestId: cleanupId });
+      yield* inbox.receive(peer, {
+        ...chunk,
+        requestId: cleanupId,
+        offset: 3072,
+        data: bytes.subarray(3072).toString("base64"),
+      });
+      yield* inbox.receive(peer, { type: "stop", requestId: cleanupId, digest });
+      discardFails = true;
+      // Other rows may be selected first by the round-robin tick.
+      for (let i = 0; i < 4; i++) yield* inbox.tick.pipe(Effect.result);
+      const [stillRunning] = yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_remote_inbox WHERE request_id = ${cleanupId}`;
+      expect(stillRunning?.state).toBe("running");
+      discardFails = false;
+      for (let i = 0; i < 4; i++) yield* inbox.tick.pipe(Effect.result);
+      const [cleaned] = yield* sql<{
+        state: string;
+        file_base64: string | null;
+      }>`SELECT state, file_base64 FROM bot_remote_inbox WHERE request_id = ${cleanupId}`;
+      expect(cleaned).toEqual({ state: "stopped", file_base64: null });
+      expect(discarded).toBeGreaterThan(0);
+
+      const acceptedId = "00000000-0000-4000-8000-000000000022";
+      yield* inbox.receive(peer, { ...submit, requestId: acceptedId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: acceptedId,
+        digest,
+        decision: "file-once",
+      });
+      yield* inbox.receive(peer, { ...chunk, requestId: acceptedId });
+      yield* inbox.receive(peer, {
+        ...chunk,
+        requestId: acceptedId,
+        offset: 3072,
+        data: bytes.subarray(3072).toString("base64"),
+      });
+      const [reserved] = yield* sql<{
+        dispatch_command: string;
+        thread_id: string;
+      }>`SELECT dispatch_command, thread_id FROM bot_remote_inbox WHERE request_id = ${acceptedId}`;
+      const launchCommand = botWorkerIds(CommandId.make(reserved!.dispatch_command)).launchCommand;
+      yield* sql`INSERT INTO orchestration_command_receipts VALUES (${launchCommand}, 'thread', ${reserved!.thread_id}, 'thread.create', 'accepted')`;
+      yield* inbox.receive(peer, { type: "stop", requestId: acceptedId, digest });
+      const discardedBeforeAccepted = discarded;
+      for (let i = 0; i < 4; i++) yield* inbox.tick.pipe(Effect.result);
+      expect(discarded).toBe(discardedBeforeAccepted);
+      const [accepted] = yield* sql<{
+        state: string;
+        file_base64: string | null;
+      }>`SELECT state, file_base64 FROM bot_remote_inbox WHERE request_id = ${acceptedId}`;
+      expect(accepted?.state).toBe("running");
+      expect(accepted?.file_base64).not.toBeNull();
+
+      const revokedId = "00000000-0000-4000-8000-000000000014";
+      yield* inbox.receive(peer, { ...submit, requestId: revokedId });
+      yield* inbox.act({
+        type: "decide",
+        ...peer,
+        requestId: revokedId,
+        digest,
+        decision: "file-once",
+      });
+      yield* inbox.receive(peer, { ...chunk, requestId: revokedId });
+      yield* inbox.act({ type: "unpublish", publicationId: "pub" });
+      expect(
+        yield* inbox.receive(peer, {
+          ...chunk,
+          requestId: revokedId,
+          offset: 3072,
+          data: bytes.subarray(3072).toString("base64"),
+        }),
+      ).toMatchObject({ state: "revoked" });
+      const [revoked] = yield* sql<{
+        file_base64: string | null;
+      }>`SELECT file_base64 FROM bot_remote_inbox WHERE request_id = ${revokedId}`;
+      expect(revoked?.file_base64).toBeNull();
+      expect(dispatches).toBe(1);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
 
 it.effect(
   "reserves each remote request once and invalidates provider admission on privilege changes",
@@ -29,6 +469,7 @@ it.effect(
       yield* sql`CREATE TABLE bot_project_grants (bot_id TEXT, project_id TEXT, mode TEXT)`;
       yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT)`;
       yield* remoteInboxMigration;
+      yield* inboxFilesMigration;
       const model = { instanceId: ProviderInstanceId.make("test"), model: "model" };
       const json = JSON.stringify(model);
       yield* sql`INSERT INTO bot_profiles VALUES ('bot', ${json}, 'full-access', NULL, 0, NULL, NULL)`;
@@ -88,6 +529,7 @@ it.effect(
       yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, payload_json TEXT)`;
       yield* sql`CREATE TABLE bot_work_workers (command_id TEXT, thread_id TEXT, message_id TEXT, state TEXT, run_id TEXT, delivery_error TEXT)`;
       yield* remoteInboxMigration;
+      yield* inboxFilesMigration;
       const model = { instanceId: ProviderInstanceId.make("test"), model: "model" };
       const bot = {
         id: BotId.make("bot"),
@@ -247,6 +689,7 @@ it.effect("recovers the same isolated dispatch and reports only the original fin
     yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, payload_json TEXT)`;
     yield* sql`CREATE TABLE bot_work_workers (command_id TEXT, thread_id TEXT, message_id TEXT, state TEXT, run_id TEXT, delivery_error TEXT)`;
     yield* remoteInboxMigration;
+    yield* inboxFilesMigration;
     const model = { instanceId: ProviderInstanceId.make("test"), model: "model" };
     const bot = {
       id: BotId.make("bot"),
@@ -483,6 +926,7 @@ it.effect(
       yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, payload_json TEXT)`;
       yield* sql`CREATE TABLE bot_work_workers (command_id TEXT, thread_id TEXT, message_id TEXT, state TEXT, run_id TEXT, delivery_error TEXT)`;
       yield* remoteInboxMigration;
+      yield* inboxFilesMigration;
       const model = { instanceId: ProviderInstanceId.make("test"), model: "model" };
       const bot = {
         id: BotId.make("bot"),
