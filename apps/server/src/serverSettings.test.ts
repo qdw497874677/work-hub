@@ -435,6 +435,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect(
+    "invalidates queued work before a rapid external disable and re-enable can release it",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* service.updateSettings({ botsEnabled: true });
+        const queue = (id: string) =>
+          sql`INSERT INTO bot_action_store
+          (receipt,thread_id,provider_session_id,request_sha256,request,created_at,run_id,queued_work_id)
+          VALUES (${id},'chat','session','hash','{}',0,'run','work')`;
+        yield* queue("first");
+        yield* service.updateSettings({ botsEnabled: false });
+        yield* service.updateSettings({ botsEnabled: true });
+        yield* queue("second");
+        yield* writeFileStringAtomically({
+          filePath: config.settingsPath,
+          contents: `{ "botsEnabled": false }`,
+        });
+        yield* service.updateSettings({ botsEnabled: true });
+        const remaining = yield* service.withSettingsSnapshot((settings) =>
+          Effect.gen(function* () {
+            assert.isTrue(settings.botsEnabled);
+            return yield* sql`SELECT receipt FROM bot_action_store WHERE completed_at IS NULL`;
+          }),
+        );
+        assert.deepEqual(remaining, []);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("keeps an external settings edit that the watcher has not reloaded yet", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

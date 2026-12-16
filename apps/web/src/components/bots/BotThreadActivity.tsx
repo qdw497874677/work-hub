@@ -220,6 +220,11 @@ function BotThreadActivityContent({
             <ThreadDetailsControl key={work.id} part="row" multiline onClick={() => openItem(work)}>
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate">{work.title}</span>
+                {(work.queuedWorkers ?? 0) > 0 ? (
+                  <span className="block truncate text-2xs text-muted-foreground">
+                    {gt`Workers waiting to start: ${{ count: work.queuedWorkers ?? 0 }}`}
+                  </span>
+                ) : null}
                 {work.waitingReason ? (
                   <span className="block truncate text-2xs text-muted-foreground">
                     {work.waitingReason}
@@ -257,6 +262,11 @@ function BotThreadActivityContent({
             <ThreadDetailsControl key={work.id} part="row" multiline onClick={() => openItem(work)}>
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate">{work.title}</span>
+                {(work.queuedWorkers ?? 0) > 0 ? (
+                  <span className="block truncate text-2xs text-muted-foreground">
+                    {gt`Workers waiting to start: ${{ count: work.queuedWorkers ?? 0 }}`}
+                  </span>
+                ) : null}
                 {work.waitingReason ? (
                   <span className="block truncate text-2xs text-muted-foreground">
                     {work.waitingReason}

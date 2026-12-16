@@ -204,8 +204,9 @@ export function BotItems({
 
   const selectedWork = detail?.work.id === selected ? detail : null;
   const closed = selectedWork?.work.status === "done" || selectedWork?.work.status === "cancelled";
+  const queued = (selectedWork?.work.queuedWorkers ?? 0) > 0;
   const canUpdate = commands.canWrite && (!closed || commands.canAcceptWork);
-  const canMarkDone = commands.canAcceptWork && selectedWork?.workers.length === 0;
+  const canMarkDone = commands.canAcceptWork && selectedWork?.workers.length === 0 && !queued;
   const canSaveProgress = canUpdate && !busy && (status !== "done" || canMarkDone);
   const selectedModel = retryModel ?? workerModel ?? bot.bot.modelSelection;
   const selectedProvider = entries.find((entry) => entry.instanceId === selectedModel.instanceId);
@@ -308,6 +309,11 @@ export function BotItems({
                 <Badge variant={statusBadgeVariant(selectedWork.work.status)} size="sm">
                   <Status value={selectedWork.work.status} />
                 </Badge>
+                {queued ? (
+                  <Badge variant="secondary" size="sm">
+                    <T>Waiting to start</T>
+                  </Badge>
+                ) : null}
               </div>
               <p className="text-xs text-muted-foreground">
                 {projectLabel(selectedWork.work.projectId)}
@@ -380,10 +386,10 @@ export function BotItems({
                   </Button>
                   <Button
                     size="sm"
-                    disabled={!commands.canAcceptWork || busy}
+                    disabled={!commands.canAcceptWork || busy || queued}
                     onClick={() =>
                       void act(async () => {
-                        if (!selectedWork.review) return;
+                        if (!selectedWork.review || queued) return;
                         await acceptCommand.current.run(
                           {
                             workId: selectedWork.work.id,
@@ -520,11 +526,19 @@ export function BotItems({
           </SettingsSection>
 
           <SettingsSection title={gt`Workers`} variant="plain">
-            {selectedWork.workers.length === 0 ? (
+            {queued ? (
+              <SettingsGroup className="px-4 py-3 text-sm text-muted-foreground" divided={false}>
+                <p>{gt`Workers waiting to start: ${{ count: selectedWork.work.queuedWorkers ?? 0 }}`}</p>
+                <p className="mt-1 text-xs">
+                  <T>To cancel, change the item status to Cancelled.</T>
+                </p>
+              </SettingsGroup>
+            ) : null}
+            {selectedWork.workers.length === 0 && !queued ? (
               <SettingsGroup className="px-4 py-3 text-sm text-muted-foreground" divided={false}>
                 <T>No workers yet.</T>
               </SettingsGroup>
-            ) : (
+            ) : selectedWork.workers.length > 0 ? (
               <div className="space-y-3">
                 {selectedWork.workers.map((worker) => (
                   <WorkerRow
@@ -537,7 +551,7 @@ export function BotItems({
                   />
                 ))}
               </div>
-            )}
+            ) : null}
             <BotActiveWorkers
               environmentId={environmentId}
               botId={bot.bot.id}
@@ -548,7 +562,7 @@ export function BotItems({
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (acting.current || !canLaunchModel || closed) return;
+                  if (acting.current || !canLaunchModel || closed || queued) return;
                   void act(async () => {
                     if (mode === "direct") {
                       const prompt = gt`Start this worker in the original project directory?`;
@@ -734,6 +748,7 @@ export function BotItems({
                     busy ||
                     bot.bot.paused ||
                     closed ||
+                    queued ||
                     !grant ||
                     !canLaunchModel ||
                     (mode === "direct" && grant.mode !== "direct") ||
@@ -804,6 +819,11 @@ export function BotItems({
                       <Badge variant={statusBadgeVariant(item.status)} size="sm">
                         <Status value={item.status} />
                       </Badge>
+                      {(item.queuedWorkers ?? 0) > 0 ? (
+                        <Badge variant="secondary" size="sm">
+                          <T>Waiting to start</T>
+                        </Badge>
+                      ) : null}
                     </div>
                     <p className="truncate text-xs text-muted-foreground">
                       {projectLabel(item.projectId)}

@@ -6,6 +6,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import profiles from "../persistence/Migrations/132_BotProfiles.ts";
 import work from "../persistence/Migrations/134_BotWork.ts";
+import actions from "../persistence/Migrations/137_BotActionStore.ts";
+import { queuedActionsMigration } from "../persistence/Migrations/158_BotWorkerQueue.ts";
 import instructions from "../persistence/Migrations/148_BotWorkerReservations.ts";
 import archive from "../persistence/Migrations/149_BotArchive.ts";
 import operations from "../persistence/Migrations/152_BotOperations.ts";
@@ -18,6 +20,8 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       yield* profiles;
       yield* work;
+      yield* actions;
+      yield* queuedActionsMigration;
       yield* instructions;
       yield* archive;
       yield* operations;
@@ -41,6 +45,10 @@ it.effect(
       expect(first.inspections.map(({ workId, reason }) => ({ workId, reason }))).toEqual([
         { workId: "idle", reason: "idle" },
       ]);
+      yield* sql`INSERT INTO bot_action_store (receipt,thread_id,provider_session_id,request_sha256,request,created_at,run_id,queued_work_id)
+        VALUES ('queued','thread','session','digest','{}',1,'run','review')`;
+      expect((yield* readBotInspections()).reviews).toEqual([]);
+      yield* sql`UPDATE bot_action_store SET completed_at = 2 WHERE receipt = 'queued'`;
       yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json) VALUES ('rr2', 'tr', 2, 'running', '{"userMessageId":"followup"}')`;
       expect((yield* readBotInspections()).reviews).toEqual([]);
       yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'rr2'`;

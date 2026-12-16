@@ -48,6 +48,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import { cancelQueuedBotActions } from "./bots/BotActionStore.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
@@ -985,8 +986,19 @@ const make = Effect.gen(function* () {
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
 
-  const emitChange = (settings: ServerSettings) =>
-    PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
+  // Invalidate under the same write lock as Worker reservation. A subscriber
+  // waiting for Bot admission can otherwise miss an entire off/on interval.
+  const invalidateBotQueue = cancelQueuedBotActions(sql).pipe(
+    Effect.mapError(
+      (cause) => new ServerSettingsError({ settingsPath, operation: "write-file", cause }),
+    ),
+  );
+  let lastBotsEnabled: boolean | undefined;
+  const emitChange = Effect.fn("serverSettings.emitChange")(function* (settings: ServerSettings) {
+    if (!settings.botsEnabled && lastBotsEnabled !== false) yield* invalidateBotQueue;
+    lastBotsEnabled = settings.botsEnabled;
+    yield* PubSub.publish(changesPubSub, settings);
+  });
 
   const readConfigExists = fs.exists(settingsPath).pipe(
     Effect.mapError(
@@ -1589,6 +1601,8 @@ const make = Effect.gen(function* () {
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
         const next = yield* normalizeServerSettings(persisted.settings);
+        if (!current.botsEnabled && next.botsEnabled && !managed.applyLocks(current).botsEnabled)
+          yield* invalidateBotQueue;
         const resolved = yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;

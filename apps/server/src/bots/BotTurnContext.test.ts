@@ -85,6 +85,17 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
           '"type":"ask_bot"',
         );
         expect(yield* service.read({ ...input, botToolsAvailable: true })).toContain('botId="a"');
+        const firstBot = { ...input, text: "Please create a Bot", botToolsAvailable: true };
+        expect(yield* service.read(firstBot)).toContain('"type":"propose_bot"');
+        expect(yield* service.read(firstBot)).not.toContain('"type":"ask_bot"');
+        expect(yield* service.read({ ...firstBot, creationSource: "mobile" })).toContain(
+          '"type":"propose_bot"',
+        );
+        expect(yield* service.read({ ...firstBot, guestVisible: true })).toBe("");
+        expect(yield* service.read({ ...firstBot, scheduledTaskId: "daily" })).toBe("");
+        expect(yield* service.read({ ...firstBot, senderThreadId: ThreadId.make("other") })).toBe(
+          "",
+        );
         for (const payload of [
           '{"linkOrigin":{"sessionId":"remote"}}',
           '{"handoff":{"state":"departing"}}',
@@ -94,6 +105,7 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
           expect(yield* service.read({ ...input, botToolsAvailable: true })).not.toContain(
             "Coordinator hint",
           );
+          expect(yield* service.read(firstBot)).not.toContain('"type":"propose_bot"');
         }
         yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = 'ordinary'`;
         expect(

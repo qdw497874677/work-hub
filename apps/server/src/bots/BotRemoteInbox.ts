@@ -40,6 +40,7 @@ type Dependencies = {
   work: Effect.Success<ReturnType<typeof makeBotWork>>;
   carrier: BotCarrier;
   notify: Effect.Effect<void>;
+  onSlotReleased?: (threadId: ThreadId) => Effect.Effect<void>;
   files?: RemoteFiles;
 };
 type Publication = {
@@ -609,7 +610,7 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
     const threadId = row.thread_id;
     const messageId = row.message_id;
     const launchCommand = botWorkerIds(CommandId.make(command)).launchCommand;
-    return yield* sql.withTransaction(
+    const finished = yield* sql.withTransaction(
       Effect.gen(function* () {
         const [receipt] = yield* sql<{
           aggregate_kind: string;
@@ -654,9 +655,12 @@ export const makeRemoteInbox = Effect.fn("BotRemoteInbox.make")(function* (deps:
         }
         yield* sql`UPDATE bot_work_workers SET state = 'failed', delivery_error = 'Worker launch was not accepted.' WHERE command_id = ${command} AND thread_id = ${threadId} AND message_id = ${messageId} AND state = 'pending' AND run_id IS NULL`;
         yield* sql`UPDATE bot_remote_inbox SET state = ${receipt ? (state === "revoked" ? "revoked" : "failed") : state}, reply = NULL, stop_requested = 0 WHERE authority = ${row.authority} AND request_id = ${row.request_id} AND state IN ('running', 'revoked-running')`;
-        return true;
+        return worker?.state === "pending" ? "released" : "finished";
       }),
     );
+    if (finished === "released" && deps.onSlotReleased)
+      yield* deps.onSlotReleased(ThreadId.make(threadId));
+    return finished !== false;
   });
   const tick: Effect.Effect<boolean, BotError> = db(
     deps.profiles.withAdmission(

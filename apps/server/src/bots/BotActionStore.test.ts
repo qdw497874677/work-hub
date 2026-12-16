@@ -20,8 +20,13 @@ import workMigration from "../persistence/Migrations/134_BotWork.ts";
 import migration from "../persistence/Migrations/137_BotActionStore.ts";
 import stagedRunMigration from "../persistence/Migrations/140_BotActionStagedRun.ts";
 import offersMigration from "../persistence/Migrations/147_BotOffers.ts";
+import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
 import coordinationMigration from "../persistence/Migrations/150_BotCoordination.ts";
 import memoryMigration from "../persistence/Migrations/151_BotMemory.ts";
+import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
+import queueMigration, {
+  queuedActionsMigration,
+} from "../persistence/Migrations/158_BotWorkerQueue.ts";
 import { makeBotActions } from "./BotActions.ts";
 import { makeBotActionStore } from "./BotActionStore.ts";
 import { decodeBotActionRequest } from "./BotActionRequest.ts";
@@ -89,6 +94,7 @@ it.effect(
     Effect.gen(function* () {
       yield* migration;
       yield* stagedRunMigration;
+      yield* queuedActionsMigration;
       const store = yield* makeBotActionStore;
       const request = '{"text":"hello"}';
       const receipt = yield* store.stage({
@@ -152,10 +158,74 @@ it.effect(
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
+it.effect("transfers waiting actions once and never revives them on regrant or reopen", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* profilesMigration;
+    yield* roomsMigration;
+    yield* workMigration;
+    yield* migration;
+    yield* stagedRunMigration;
+    yield* archiveMigration;
+    yield* operationsMigration;
+    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT)`;
+    yield* queueMigration;
+    yield* sql`INSERT INTO bot_profiles (id,command_id,handle,display_name,avatar,purpose,model_selection_json,runtime_mode,created_at)
+      VALUES ('bot','create','helper','Helper','','','{}','full-access','now')`;
+    yield* sql`INSERT INTO bot_project_grants VALUES ('bot','project','worktree')`;
+    yield* sql`INSERT INTO bot_work VALUES ('work','create','bot','project','{"status":"open"}')`;
+
+    const store = yield* makeBotActionStore;
+    const enqueue = Effect.gen(function* () {
+      const source = { threadId: "chat", providerSessionId: "session", request: "dispatch" };
+      const receipt = yield* store.stage(source);
+      yield* store.claim({
+        ...source,
+        runId: "run",
+        receipts: [{ receipt, requestSha256: hash(source.request) }],
+      });
+      yield* store.queue({ receipt, runId: "run", workId: "work", rootId: null });
+      return receipt;
+    });
+    const reserve = (receipt: string) =>
+      sql`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, request)
+        VALUES (${receipt}, 'work', ${receipt}, ${receipt}, 'pending', '{}')`;
+    const revoked = yield* enqueue;
+    yield* sql`DELETE FROM bot_project_grants`;
+    yield* sql`INSERT INTO bot_project_grants VALUES ('bot','project','worktree')`;
+    const cancelled = yield* enqueue;
+    yield* sql`UPDATE bot_work SET data = '{"status":"cancelled"}'`;
+    yield* sql`UPDATE bot_work SET data = '{"status":"open"}'`;
+    const paused = yield* enqueue;
+    yield* sql`UPDATE bot_profiles SET paused = 1`;
+    yield* sql`UPDATE bot_profiles SET paused = 0`;
+    yield* sql`UPDATE bot_project_grants SET mode = 'direct'`;
+    const downgraded = yield* enqueue;
+    yield* sql`UPDATE bot_project_grants SET mode = 'worktree'`;
+    const next = yield* enqueue;
+    yield* sql`UPDATE bot_project_grants SET mode = 'direct'`;
+    yield* sql`UPDATE bot_profiles SET policy_json = '{"workerLimit":3}'`;
+    const restored = yield* makeBotActionStore;
+    expect(yield* restored.pending({ threadId: "chat" })).toEqual([]);
+    const eligible = yield* restored.pending({ threadId: "other-worker", includeQueued: true });
+    expect(eligible.map(({ receipt }) => receipt)).toEqual([next]);
+    expect((yield* reserve(revoked).pipe(Effect.result))._tag).toBe("Failure");
+    expect((yield* reserve(`${cancelled}:dispatch`).pipe(Effect.result))._tag).toBe("Failure");
+    expect((yield* reserve(paused).pipe(Effect.result))._tag).toBe("Failure");
+    expect((yield* reserve(downgraded).pipe(Effect.result))._tag).toBe("Failure");
+    yield* reserve(`${next}:dispatch`);
+    expect(yield* restored.pending({})).toEqual([]);
+    expect(yield* sql`SELECT command_id FROM bot_work_workers`).toEqual([
+      { command_id: `${next}:dispatch` },
+    ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 it.effect("bounds and expires only unclaimed reservations", () =>
   Effect.gen(function* () {
     yield* migration;
     yield* stagedRunMigration;
+    yield* queuedActionsMigration;
     const store = yield* makeBotActionStore;
     const input = { threadId: "thread", providerSessionId: "session", request: "data" };
     expect(
@@ -194,6 +264,7 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     yield* workMigration;
     yield* migration;
     yield* stagedRunMigration;
+    yield* queuedActionsMigration;
     yield* offersMigration;
     yield* coordinationMigration;
     yield* memoryMigration;
@@ -590,7 +661,87 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     ).toBe("Failure");
     expect(sent).toHaveLength(1);
     expect((sent[0] as { text: string }).text).toBe("from ok run");
+    yield* seedRun("run-ordinary-proposal", "completed", "default");
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_set(payload_json, '$.text', 'Create a Bot') WHERE message_id = 'msg-run-ordinary-proposal'`;
+    const proposalRequest =
+      '{"type":"propose_bot","handle":"helper","displayName":"Helper","purpose":"Help"}';
+    yield* seedRun("run-proposal-changed", "completed", "default");
+    const changedProposal = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      request: proposalRequest,
+      stagedRunId: RunId.make("run-proposal-changed"),
+    });
     ownerBinding = true;
+    yield* actions.reconcile(threadId);
+    expect((yield* actions.offers).some((offer) => offer.receipt === changedProposal)).toBe(false);
+    ownerBinding = false;
+    yield* sql`DELETE FROM bot_action_store WHERE receipt = ${changedProposal}`;
+    const ordinaryProposal = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      request: proposalRequest,
+      stagedRunId: RunId.make("run-ordinary-proposal"),
+    });
+    yield* actions.reconcile(threadId);
+    expect((yield* actions.offers).some((offer) => offer.receipt === ordinaryProposal)).toBe(true);
+    const createProposal = {
+      receipt: ordinaryProposal,
+      sourceThreadId: threadId,
+      decision: "create" as const,
+      profile: {
+        handle: "newhelper",
+        displayName: "Helper",
+        purpose: "Help",
+        avatar: "",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        runtimeMode: "full-access" as const,
+      },
+    };
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_set(payload_json, '$.creationSource', 'mcp') WHERE message_id = 'msg-run-ordinary-proposal'`;
+    expect((yield* actions.decideOffer(createProposal).pipe(Effect.result))._tag).toBe("Failure");
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_set(payload_json, '$.creationSource', 'mobile') WHERE message_id = 'msg-run-ordinary-proposal'`;
+    expect((yield* actions.offers).some((offer) => offer.receipt === ordinaryProposal)).toBe(true);
+    yield* sql`UPDATE orchestration_v2_projection_run_attempts SET payload_json = json_set(payload_json, '$.startedModes.interactionMode', 'plan') WHERE run_id = 'run-ordinary-proposal'`;
+    expect((yield* actions.decideOffer(createProposal).pipe(Effect.result))._tag).toBe("Failure");
+    yield* sql`UPDATE orchestration_v2_projection_run_attempts SET payload_json = json_set(payload_json, '$.startedModes.interactionMode', 'default') WHERE run_id = 'run-ordinary-proposal'`;
+    for (const payload of [
+      '{"guestShare":{"id":"share"}}',
+      '{"linkOrigin":{"sessionId":"remote"}}',
+      '{"handoff":{"state":"departed"}}',
+    ]) {
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload} WHERE thread_id = ${threadId}`;
+      expect((yield* actions.offers).some((offer) => offer.receipt === ordinaryProposal)).toBe(
+        false,
+      );
+      expect((yield* actions.decideOffer(createProposal).pipe(Effect.result))._tag).toBe("Failure");
+      expect(
+        (yield* actions
+          .stage({ threadId, providerSessionId: "session", request: proposalRequest })
+          .pipe(Effect.result))._tag,
+      ).toBe("Failure");
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${threadId}`;
+    ownerBinding = true;
+    expect((yield* actions.decideOffer(createProposal).pipe(Effect.result))._tag).toBe("Failure");
+    ownerBinding = false;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = 'other' WHERE thread_id = ${threadId}`;
+    expect((yield* actions.decideOffer(createProposal).pipe(Effect.result))._tag).toBe("Failure");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = 'project' WHERE thread_id = ${threadId}`;
+    expect(yield* actions.decideOffer(createProposal)).toEqual({
+      status: "created",
+      botId: BotId.make("created"),
+    });
+    yield* sql`DELETE FROM bot_offers WHERE receipt = ${ordinaryProposal}`;
+    yield* sql`DELETE FROM bot_action_store WHERE receipt = ${ordinaryProposal}`;
+    ownerBinding = true;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{"guestShare":{"id":"share"}}' WHERE thread_id = ${threadId}`;
+    expect(
+      (yield* actions
+        .stage({ threadId, providerSessionId: "session", request: proposalRequest })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${threadId}`;
     const scheduleOfferReceipt = yield* actions.stage({
       threadId,
       providerSessionId: "session",
@@ -780,6 +931,11 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     const proposalOffer = (yield* actions.offers).find((offer) => offer.receipt === proposal);
     expect(proposalOffer?.type).toBe("propose_bot");
     if (proposalOffer?.type !== "propose_bot") return;
+    yield* sql`UPDATE bot_action_store SET coordination_marker = NULL WHERE receipt = ${proposal}`;
+    expect((yield* actions.offers).some((offer) => offer.receipt === proposal)).toBe(true);
+    ownerBinding = false;
+    expect((yield* actions.offers).some((offer) => offer.receipt === proposal)).toBe(false);
+    ownerBinding = true;
     expect(
       (yield* actions
         .decideOffer({

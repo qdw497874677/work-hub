@@ -9778,6 +9778,8 @@
   "22e18a62399d020f": "Koordinator",
   "d662023a222797a9": "Bot auswählen",
   "7813c83d52396258": "An Bot übergeben",
+  "03c02ef14f1f8e6f": "An ein anderes Gerät übergeben",
+  "6974f55b3e58211d": "Die andere Eigentümerperson kann diesem Angebot zustimmen. Es wird kein Gesprächsverlauf gesendet, und die Zustimmung startet keinen Worker. Die Koordination wird erst übertragen, nachdem dieses Gerät die Änderung bestätigt hat.",
   "5040375a42936800": "Wähle einen Bot zur Koordination dieser Unterhaltung. Die ursprüngliche Unterhaltung und ihr Verlauf bleiben hier. Dabei wird weder eine Nachricht gesendet noch laufende Arbeit gestoppt.",
   "8d82dfdf1f9c313c": [
     "Koordiniert von ",
@@ -9789,20 +9791,32 @@
   "b600065c5c2fea13": "Koordinator nicht verfügbar",
   "8844899accb66183": [
     "Koordination übertragen an ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " auf Gerät ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     "."
   ],
+  "11c797c6a431c680": "Stopp wartet auf Bestätigung",
   "4295b94037d3c6c9": [
     "Übergabe angeboten an ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " auf Gerät",
     " ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     ". Die Koordination wurde noch nicht übertragen; den Status finden Sie in den Remote-Anfragen."
   ],
-  "03c02ef14f1f8e6f": "An ein anderes Gerät übergeben",
   "510a4fe387212aba": "Der Status der Remote-Anfrage ist nicht verfügbar. Öffnen Sie diesen Dialog erneut, um es noch einmal zu versuchen.",
   "a17a4f2212697ae5": "Der Bot benötigt Zugriff auf dieses Projekt. Nur aktive Bots mit Projektzugriff können ausgewählt werden.",
   "5e78ab6f406678d0": "Informationen zum Projektzugriff sind nicht verfügbar. Aktualisiere den Server, bevor du einen Bot auswählst.",
@@ -9837,7 +9851,6 @@
     ["device"],
     " anbieten? Nur die Zusammenfassung und die Kriterien unten werden gesendet, nicht der Gesprächsverlauf."
   ],
-  "6974f55b3e58211d": "Die andere Eigentümerperson kann diesem Angebot zustimmen. Es wird kein Gesprächsverlauf gesendet, und die Zustimmung startet keinen Worker. Die Koordination wird erst übertragen, nachdem dieses Gerät die Änderung bestätigt hat.",
   "dd5072db8a6d46fa": "Zu sendende Zusammenfassung",
   "907b69c8a7f51573": "Abnahmekriterien",
   "b5baa94f1dda201d": "Senden, wenn dieses Gerät wieder verbunden ist",
@@ -9869,6 +9882,7 @@
   "e2308f51e089a1a7": "Optional",
   "2be14a0bc5001b34": "Add a progress update (optional)",
   "5a42afbd6757501c": "Workers",
+  "1064a29445cd8e0c": ["Auf den Start wartende Worker: ", ["count"]],
   "645073748d71b74d": "Start this worker in the original project directory?",
   "0e41d5b23fff4d46": "Anweisungen",
   "7976b2354980f646": "Give the worker clear instructions for this item...",
@@ -9890,6 +9904,7 @@
   "58a07cc4aae24645": "Back to items",
   "c9d2e17e73244e6c": "Open source thread",
   "2792258e2baf0dec": "Source: group room",
+  "85d14ede1192ac1e": "Wartet auf Start",
   "e070bc53aa794955": "Completion criteria",
   "dfc196d3c7b673a4": "Abgenommenes Ergebnis",
   "12d7e8f7e5ea78f0": "Abnahmenachweis",
@@ -9904,6 +9919,7 @@
   "dbf3a6e0cf847d66": "Waiting reason",
   "32ad6b9868508897": "Comment",
   "baa49c8dd2bdc6df": "Update item",
+  "10a0ccc7936390a6": "Zum Abbrechen den Status auf „Abgebrochen“ setzen.",
   "ad22fa80a7ceb256": "No workers yet.",
   "895da3b11cb3ab7d": "Start a worker",
   "89655f39de4a6c30": "Project access required in Bot settings",
@@ -10119,7 +10135,6 @@
   "818978c55b814a1f": "SHA-256",
   "650cf07d137ccbd8": "Für erneute Verbindung vorgemerkt",
   "8a755d3dd75c7d49": "Zustellung unbestätigt",
-  "11c797c6a431c680": "Stopp wartet auf Bestätigung",
   "9120238b44109f63": "Wartet auf Genehmigung durch den Eigentümer",
   "e30a8b91df4a1a53": "Datei wird übertragen",
   "622a159ad0eabdcb": "Läuft",
@@ -20536,8 +20551,10 @@
   "ca14743711c0ef6a": "Design-Einstellungen konnten nicht wiederhergestellt werden",
   "6fe6f36c8f891637": "Tage der Inaktivität bis zum automatischen Erledigen",
   "066e323b2a00dccd": "Aktiviere Bots und Gruppenchats auf diesem Gerät. Beim Ausschalten bleiben deine Daten erhalten. Pausiere Zeitpläne und stoppe laufende Worker separat.",
-  "6e66c24e5e4811bf": "Gilt für alle Projekte auf diesem Gerät. Eine Verringerung des Limits stoppt keine laufenden Worker.",
   "d42b998abb86a1b3": "Gleichzeitige Worker pro Bot",
+  "4608cc29df79d9ab": "Gilt pro Bot über alle Projekte hinweg. Ein niedrigeres Limit stoppt keine laufenden Worker.",
+  "69f8a0ef6cb7718c": "Gleichzeitige Worker auf diesem Gerät",
+  "bb888776d397994b": "Gilt für alle Bots auf diesem Gerät zusammen. Ein niedrigeres Limit stoppt keine laufenden Worker.",
   "6274c9c302ffafc6": "Seitenleiste",
   "d3fcfd3978110b84": "Projektgruppierung auf Standard zurücksetzen",
   "dc07aa37cbf0c321": "Projektgruppierung",
@@ -22532,6 +22549,7 @@
   "5100b41c18d510a4": "beta anderen rechner verknüpfen vps peer agenten dort arbeiten delegieren",
   "c542c8925c89fcf1": "Bots Gruppen Unterhaltungen",
   "60efd92cb483412b": "Bots Worker parallel Limit",
+  "65cb5b4d021f5243": "Bots Worker parallel Gerät gemeinsam Limit Warteschlange",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autovervollständigung nächste nachricht vorhersagen claude codex ghost text",

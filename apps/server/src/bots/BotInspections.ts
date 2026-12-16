@@ -128,6 +128,7 @@ export const readBotInspections = Effect.fn("BotInspections.read")(function* () 
       ORDER BY (json_extract(i.payload_json, '$.phase') = 'final_answer') DESC, i.ordinal DESC LIMIT 1
     )
     WHERE json_extract(w.data, '$.status') IN ('open', 'waiting-external')
+      AND NOT EXISTS (SELECT 1 FROM bot_action_store a WHERE a.queued_work_id = w.id AND a.completed_at IS NULL)
     ORDER BY w.rowid DESC LIMIT 500
   `;
   const inspections: BotInspection[] = [];

@@ -3,6 +3,7 @@ import {
   BotId,
   MessageId,
   RunId,
+  ServerSettingsError,
   ThreadId,
   type BotArchiveInput,
   type BotCoordinateInput,
@@ -22,6 +23,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -32,6 +34,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeBotActions } from "./BotActions.ts";
+import { cancelQueuedBotActions } from "./BotActionStore.ts";
 import { readBotAttentionFailures } from "./BotAttention.ts";
 import { makeBotCoordination } from "./BotCoordination.ts";
 import { makeBotEmergencyStop } from "./BotEmergencyStop.ts";
@@ -54,6 +57,7 @@ const disabled = new BotError({
 const storageError = () =>
   new BotError({ reason: "unavailable", detail: "Bot state is unavailable." });
 const isBotError = Schema.is(BotError);
+const isSettingsError = Schema.is(ServerSettingsError);
 
 const make = Effect.gen(function* () {
   const profiles = yield* BotProfiles;
@@ -107,6 +111,14 @@ const make = Effect.gen(function* () {
     admit: profiles.withAdmission,
   });
   const work = yield* makeBotWork({
+    // Settings file reloads bypass WS admission. Serialize the final reservation, not
+    // workspace preparation or the launch, with the settings service's write lock.
+    withWorkerReservation: <A, E, R>(reserve: Effect.Effect<A, E, R>) =>
+      settings
+        .withSettingsSnapshot<A, E | BotError, R>(({ botsEnabled }) =>
+          botsEnabled ? reserve : Effect.fail(disabled),
+        )
+        .pipe(Effect.mapError((error) => (isSettingsError(error) ? storageError() : error))),
     enqueueAcceptedWork: (work) =>
       enqueueAcceptedWork(work).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
@@ -117,6 +129,10 @@ const make = Effect.gen(function* () {
         Effect.map((value) => value.botWorkerLimit),
         Effect.mapError(storageError),
       ),
+    deviceLimit: settings.getSettings.pipe(
+      Effect.map((value) => value.botDeviceWorkerLimit),
+      Effect.mapError(storageError),
+    ),
     requireEnabled: profiles.requireEnabled,
     requireActive: profiles.requireActive,
     getGrant: profiles.getGrant,
@@ -198,7 +214,14 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.succeed({ ok: false as const, reason: error.message })),
     ),
   });
-  const remote = yield* makeBotRemote({ profiles, native, work, notify });
+  const releasedSlots = yield* Queue.sliding<ThreadId>(1);
+  const remote = yield* makeBotRemote({
+    profiles,
+    native,
+    work,
+    notify,
+    onSlotReleased: (id) => Queue.offer(releasedSlots, id).pipe(Effect.asVoid),
+  });
   const changedLinked = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     changed(effect).pipe(Effect.tap(() => remote.wakeOutbox));
   const emergencyStop = yield* makeBotEmergencyStop({
@@ -233,6 +256,7 @@ const make = Effect.gen(function* () {
   });
   const invalidatePending = sql.withTransaction(
     invalidateDisabledBotWorkSchedules().pipe(
+      Effect.andThen(cancelQueuedBotActions(sql)),
       Effect.andThen(invalidateMemoryDrafts()),
       Effect.andThen(remote.invalidateLocked),
       Effect.provideService(SqlClient.SqlClient, sql),
@@ -287,8 +311,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((error) => (isBotError(error) ? error : storageError())));
   });
   const settle = Effect.fn("Bots.settle")(function* (threadId?: ThreadId) {
+    const workerThread =
+      threadId === undefined ||
+      (yield* sql<{ found: number }>`
+      SELECT 1 AS found FROM bot_work_workers WHERE thread_id = ${threadId}
+    `.pipe(Effect.map(([row]) => row !== undefined)));
     const actionChanged = yield* actions
-      .reconcile(threadId)
+      .reconcile(threadId, workerThread)
       .pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Bot action reconciliation did not complete", cause).pipe(
@@ -297,11 +326,6 @@ const make = Effect.gen(function* () {
         ),
       );
     const roomThread = threadId === undefined || (yield* rooms.ownsThread(threadId));
-    const workerThread =
-      threadId === undefined ||
-      (yield* sql<{ found: number }>`
-      SELECT 1 AS found FROM bot_work_workers WHERE thread_id = ${threadId}
-    `.pipe(Effect.map(([row]) => row !== undefined)));
     const answerThreads = workerThread ? yield* work.reconcile() : [];
     if (roomThread) yield* rooms.reconcile(threadId);
     if (threadId !== undefined)
@@ -312,6 +336,18 @@ const make = Effect.gen(function* () {
   });
   const report = (cause: unknown) =>
     Effect.logWarning("Bot reconciliation did not complete", cause);
+  // Rejected remote reservations have no terminal run event. A single wake scans
+  // the whole waiting queue, outside the inbox's admission permit.
+  yield* Stream.fromQueue(releasedSlots).pipe(
+    Stream.runForEach((id) =>
+      profiles.requireEnabled.pipe(
+        Effect.andThen(actions.reconcile(id, true)),
+        Effect.tap(() => notify),
+        Effect.catch(report),
+      ),
+    ),
+    Effect.forkScoped,
+  );
   const deliverOwnerAnswers = Effect.fn("Bots.deliverOwnerAnswers")(function* () {
     for (const threadId of yield* work.reconcileOwnerAnswers()) yield* rooms.reconcile(threadId);
   }, Effect.catch(report));
@@ -329,9 +365,13 @@ const make = Effect.gen(function* () {
   );
   const changes = yield* settings.subscribeChanges;
   yield* changes.pipe(
-    Stream.map((value) => value.botsEnabled),
-    Stream.changes,
-    Stream.runForEach((enabled) =>
+    Stream.changesWith(
+      (previous, next) =>
+        previous.botsEnabled === next.botsEnabled &&
+        previous.botWorkerLimit === next.botWorkerLimit &&
+        previous.botDeviceWorkerLimit === next.botDeviceWorkerLimit,
+    ),
+    Stream.runForEach(({ botsEnabled: enabled }) =>
       (enabled
         ? settle()
         : profiles.withAdmission(
@@ -428,7 +468,10 @@ const make = Effect.gen(function* () {
       safe(readBotThreadBindings(input).pipe(Effect.provideService(SqlClient.SqlClient, sql))),
     detail: ({ botId }: BotLookupInput) => profiles.detail(botId),
     create: (input: BotCreateInput) => changed(profiles.create(input)),
-    setPolicy: (input: BotPolicyInput) => changed(profiles.setPolicy(input)),
+    setPolicy: (input: BotPolicyInput) =>
+      changed(
+        profiles.setPolicy(input).pipe(Effect.tap(() => settle().pipe(Effect.catch(report)))),
+      ),
     emergencyStop: (input: BotEmergencyStopInput) =>
       safe(emergencyStop(input)).pipe(
         Effect.ensuring(notify.pipe(Effect.andThen(remote.wakeOutbox))),

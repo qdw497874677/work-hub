@@ -12,6 +12,10 @@ const RESERVATION_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BATCH = 100;
 const MAX_PENDING = 100;
 
+export const cancelQueuedBotActions = (sql: SqlClient.SqlClient) =>
+  sql`UPDATE bot_action_store SET completed_at = unixepoch() * 1000
+    WHERE queued_work_id IS NOT NULL AND completed_at IS NULL`;
+
 export class BotActionStoreError extends Schema.TaggedError<BotActionStoreError>()(
   "BotActionStoreError",
   { reason: Schema.Literals(["invalid", "capacity", "mismatch"]) },
@@ -113,13 +117,32 @@ export const makeBotActionStore = Effect.gen(function* () {
   const pending = Effect.fn("BotActionStore.pending")(function* (input: {
     readonly threadId?: string;
     readonly afterRowId?: number;
+    readonly includeQueued?: boolean;
   }) {
+    const source =
+      input.threadId === undefined
+        ? sql``
+        : input.includeQueued
+          ? sql`AND (thread_id = ${input.threadId} OR queued_work_id IS NOT NULL)`
+          : sql`AND thread_id = ${input.threadId} AND queued_work_id IS NULL`;
     const rows =
       yield* sql<ActionRow>`SELECT rowid, receipt, thread_id, run_id, request, completed_at, created_at FROM bot_action_store
-      WHERE run_id IS NOT NULL AND completed_at IS NULL AND (${input.threadId ?? null} IS NULL OR thread_id = ${input.threadId ?? null})
+      WHERE run_id IS NOT NULL AND completed_at IS NULL ${source}
         AND rowid > ${input.afterRowId ?? 0}
       ORDER BY rowid LIMIT ${MAX_PENDING}`;
     return rows.map((row) => ({ ...action(row), rowid: row.rowid }));
+  });
+
+  const queue = Effect.fn("BotActionStore.queue")(function* (input: {
+    readonly receipt: string;
+    readonly runId: string;
+    readonly workId: string;
+    readonly rootId: string | null;
+  }) {
+    yield* sql`UPDATE bot_action_store
+      SET queued_work_id = ${input.workId}, queued_root_id = ${input.rootId}, error = NULL
+      WHERE receipt = ${input.receipt} AND run_id = ${input.runId}
+        AND completed_at IS NULL AND queued_work_id IS NULL`;
   });
 
   const defer = Effect.fn("BotActionStore.defer")(function* (input: {
@@ -155,5 +178,5 @@ export const makeBotActionStore = Effect.gen(function* () {
     );
   });
 
-  return { stage, claim, pending, finish, defer };
+  return { stage, claim, pending, queue, finish, defer };
 });

@@ -39,7 +39,16 @@ const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 describe("Bot settings", () => {
   it("defaults off for existing settings and accepts enable and disable patches", () => {
-    expect(decodeServerSettings({})).toMatchObject({ botsEnabled: false, botWorkerLimit: 3 });
+    expect(decodeServerSettings({})).toMatchObject({
+      botsEnabled: false,
+      botWorkerLimit: 4,
+      botDeviceWorkerLimit: 16,
+    });
+    expect(decodeServerSettings({ botWorkerLimit: 3 }).botWorkerLimit).toBe(3);
+    expect(decodeServerSettingsPatch({ botDeviceWorkerLimit: 2 })).toEqual({
+      botDeviceWorkerLimit: 2,
+    });
+    expect(() => decodeServerSettingsPatch({ botDeviceWorkerLimit: 17 })).toThrow();
     expect(decodeServerSettingsPatch({ botWorkerLimit: 1 })).toEqual({ botWorkerLimit: 1 });
     expect(() => decodeServerSettingsPatch({ botWorkerLimit: 0 })).toThrow();
     expect(encodeServerSettings(decodeServerSettings({ botsEnabled: true }))).toMatchObject({

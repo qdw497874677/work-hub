@@ -869,8 +869,60 @@ function AutoSettleDaysInput({
   );
 }
 
+function BotWorkerLimitSetting({
+  settingKey,
+  searchId,
+  label,
+  description,
+}: {
+  settingKey: "botWorkerLimit" | "botDeviceWorkerLimit";
+  searchId: "bot-worker-limit" | "bot-device-worker-limit";
+  label: string;
+  description: string;
+}) {
+  const mixed = useScopedSettingsMixed([settingKey]);
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting(searchId)}
+      settingKeys={[settingKey]}
+      description={description}
+      control={
+        <div className="w-24">
+          <NumberField
+            size="sm"
+            min={1}
+            max={MAX_BOT_WORKER_LIMIT}
+            value={mixed ? null : settings[settingKey]}
+            onValueCommitted={(value) => {
+              if (
+                value === null ||
+                !Number.isInteger(value) ||
+                (!mixed && value === settings[settingKey])
+              )
+                return;
+              updateSettings({ [settingKey]: value });
+            }}
+          >
+            <NumberFieldGroup>
+              <NumberFieldInput
+                aria-label={label}
+                placeholder={mixed ? gt`Mixed` : undefined}
+                onKeyDown={commitNumberFieldOnEnter}
+              />
+            </NumberFieldGroup>
+          </NumberField>
+        </div>
+      }
+    />
+  );
+}
+
 export function GeneralSettingsPanel() {
-  const mixedWorkerLimit = useScopedSettingsMixed(["botWorkerLimit"]);
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
@@ -920,38 +972,17 @@ export function GeneralSettingsPanel() {
             />
           }
         />
-        <SettingsRow
-          serverScoped
-          {...setting("bot-worker-limit")}
-          settingKeys={["botWorkerLimit"]}
-          description={gt`Applies across all projects on this device. Lowering the limit does not stop running workers.`}
-          control={
-            <div className="w-24">
-              <NumberField
-                size="sm"
-                min={1}
-                max={MAX_BOT_WORKER_LIMIT}
-                value={mixedWorkerLimit ? null : settings.botWorkerLimit}
-                onValueCommitted={(value) => {
-                  if (
-                    value === null ||
-                    !Number.isInteger(value) ||
-                    (!mixedWorkerLimit && value === settings.botWorkerLimit)
-                  )
-                    return;
-                  updateSettings({ botWorkerLimit: value });
-                }}
-              >
-                <NumberFieldGroup>
-                  <NumberFieldInput
-                    aria-label={gt`Concurrent workers per bot`}
-                    placeholder={mixedWorkerLimit ? gt`Mixed` : undefined}
-                    onKeyDown={commitNumberFieldOnEnter}
-                  />
-                </NumberFieldGroup>
-              </NumberField>
-            </div>
-          }
+        <BotWorkerLimitSetting
+          settingKey="botWorkerLimit"
+          searchId="bot-worker-limit"
+          label={gt`Concurrent workers per bot`}
+          description={gt`Applies to each bot across projects. Lowering the limit does not stop running workers.`}
+        />
+        <BotWorkerLimitSetting
+          settingKey="botDeviceWorkerLimit"
+          searchId="bot-device-worker-limit"
+          label={gt`Concurrent workers on this device`}
+          description={gt`Shared by all bots on this device. Lowering the limit does not stop running workers.`}
         />
       </SettingsSection>
       <SettingsSection id="sidebar" title={gt`Sidebar`}>

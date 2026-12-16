@@ -1426,7 +1426,7 @@ export const StorageCleanupSettings = Schema.Struct({
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
-export const DEFAULT_BOT_WORKER_LIMIT = 3;
+export const DEFAULT_BOT_WORKER_LIMIT = 4;
 export const MAX_BOT_WORKER_LIMIT = 16;
 const BotWorkerLimit = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: MAX_BOT_WORKER_LIMIT }),
@@ -1586,6 +1586,9 @@ export const ServerSettings = Schema.Struct({
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   botWorkerLimit: BotWorkerLimit.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BOT_WORKER_LIMIT)),
+  ),
+  botDeviceWorkerLimit: BotWorkerLimit.pipe(
+    Schema.withDecodingDefault(Effect.succeed(MAX_BOT_WORKER_LIMIT)),
   ),
   /**
    * Beta: thread groups, for this machine's threads on every client and for its agents. Off hides
@@ -2297,6 +2300,7 @@ export const ServerSettingsPatch = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   botWorkerLimit: Schema.optionalKey(BotWorkerLimit),
+  botDeviceWorkerLimit: Schema.optionalKey(BotWorkerLimit),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),

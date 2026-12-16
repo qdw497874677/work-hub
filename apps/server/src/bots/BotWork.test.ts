@@ -24,6 +24,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import migration from "../persistence/Migrations/134_BotWork.ts";
+import actionMigration from "../persistence/Migrations/137_BotActionStore.ts";
+import { queuedActionsMigration } from "../persistence/Migrations/158_BotWorkerQueue.ts";
 import answerMigration from "../persistence/Migrations/138_BotWorkOwnerAnswers.ts";
 import reservationMigration from "../persistence/Migrations/148_BotWorkerReservations.ts";
 import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
@@ -37,10 +39,12 @@ import workScheduleMigration from "../persistence/Migrations/153_BotWorkSchedule
 import scheduleReviewsMigration from "../persistence/Migrations/154_BotScheduleReviews.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { makeBotWork } from "./BotWork.ts";
+import { botWorkerIds, makeBotWork } from "./BotWork.ts";
 import {
   enqueueAcceptedWork,
   invalidateDisabledBotWorkSchedules,
@@ -215,6 +219,8 @@ it.effect(
         yield* migration;
         yield* answerMigration;
         yield* reservationMigration;
+        yield* actionMigration;
+        yield* queuedActionsMigration;
         const db = yield* SqlClient.SqlClient;
         yield* profileMigration;
         yield* scheduleMigration;
@@ -384,6 +390,33 @@ it.effect(
           source: { kind: "thread" as const, threadId: ThreadId.make("source") },
         };
         const work = yield* withAdmission(service.createLocked(createInput));
+        yield* db`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, run_id, queued_work_id) VALUES ('queued-one', 'source', 'session', 'hash', '{}', 1, 'run', ${work.id}), ('queued-two', 'source', 'session', 'hash', '{}', 1, 'run', ${work.id})`;
+        expect((yield* service.list(botId))[0]?.queuedWorkers).toBe(2);
+        expect((yield* service.get(work.id)).work.queuedWorkers).toBe(2);
+        expect(
+          yield* service
+            .update(
+              {
+                commandId: CommandId.make("queued-done"),
+                workId: work.id,
+                status: "done",
+                waitingReason: null,
+                comment: "",
+              },
+              true,
+            )
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "conflict" });
+        grant = "worktree";
+        expect(
+          yield* service
+            .dispatch({ workId: work.id, commandId: CommandId.make("queued-manual"), text: "Run" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "conflict" });
+        grant = null;
+        yield* db`UPDATE bot_action_store SET completed_at = 2 WHERE queued_work_id = ${work.id}`;
+        expect((yield* service.list(botId))[0]?.queuedWorkers).toBeUndefined();
+        admissionCalls = 1;
         expect(admissionCalls).toBe(1);
         expect(yield* service.create(createInput)).toEqual(work);
         expect(admissionCalls).toBe(2);
@@ -448,6 +481,17 @@ it.effect(
           proof: detail.review!.proof,
           comment: "Approved",
         };
+        yield* db`UPDATE bot_action_store SET completed_at = NULL WHERE receipt = 'queued-one'`;
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        expect(yield* service.accept(acceptInput).pipe(Effect.flip)).toMatchObject({
+          reason: "conflict",
+        });
+        expect(yield* service.dispatch(input)).toEqual(dispatched);
+        yield* db`UPDATE bot_action_store SET completed_at = 2 WHERE receipt = 'queued-one'`;
+        expect((yield* service.get(work.id)).review?.result).toBe("finished");
+        expect(
+          yield* db`SELECT json_extract(data, '$.queuedWorkers') AS queued FROM bot_work WHERE id = ${work.id}`,
+        ).toEqual([{ queued: null }]);
         reply = " ";
         expect((yield* service.get(work.id)).review).toBeUndefined();
         expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
@@ -732,6 +776,23 @@ it.effect(
           ...createInput,
           commandId: CommandId.make("create-stopped"),
         });
+        const cancellation = yield* service.create({
+          ...createInput,
+          commandId: CommandId.make("create-cancel"),
+        });
+        yield* db`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, run_id, queued_work_id) VALUES ('queued-cancel', 'source', 'session', 'hash', '{}', 1, 'run', ${cancellation.id})`;
+        expect(
+          (yield* service.update(
+            {
+              commandId: CommandId.make("cancel-queued"),
+              workId: cancellation.id,
+              status: "cancelled",
+              waitingReason: null,
+              comment: "",
+            },
+            true,
+          )).status,
+        ).toBe("cancelled");
         completed = false;
         stopped = false;
         grant = "worktree";
@@ -784,16 +845,31 @@ it.effect(
       let failReads = false;
       let failSend = false;
       let limit = 3;
+      let deviceLimit = 16;
       let policyLimit: number | null = null;
       let policyModel: BotProfile["modelSelection"] | null = null;
       let selectedModel: BotProfile["modelSelection"] | undefined;
       let sends = 0;
       let launchOutcome: "success" | "disabled" | "uncertain" = "success";
       let launchAttempts = 0;
+      let workspaceChecks = 0;
+      let missingThread: ThreadId | null = null;
+      let missingReceipt = false;
+      let projectionReadError = false;
+      let rejectReservation = false;
+      let reservationHeld = false;
+      let reservationCalls = 0;
       const layer = Layer.mergeAll(
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          resolveClientWorkspaceStrategy: ({ workspaceStrategy }) =>
+            Effect.sync(() => {
+              expect(reservationHeld).toBe(false);
+              workspaceChecks++;
+              return workspaceStrategy;
+            }),
           launch: (input) =>
             Effect.gen(function* () {
+              expect(reservationHeld).toBe(false);
               launchAttempts++;
               selectedModel = input.modelSelection;
               if (launchOutcome === "disabled")
@@ -825,14 +901,23 @@ it.effect(
           getThreadRecords: (id) =>
             failReads
               ? Effect.die("read failure")
-              : Effect.succeed({
-                  runs: (runs.get(id) ?? []).map((run, index) => ({
-                    ...run,
-                    ordinal: index + 1,
-                    requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-                  })),
-                } as never),
-          hasReceipt: () => Effect.succeed(false),
+              : id === missingThread
+                ? Effect.fail(
+                    new Orchestrator.OrchestratorProjectionError({
+                      threadId: id,
+                      cause: projectionReadError
+                        ? new ProjectionStore.ProjectionStoreReadError({ threadId: id })
+                        : new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: id }),
+                    }),
+                  )
+                : Effect.succeed({
+                    runs: (runs.get(id) ?? []).map((run, index) => ({
+                      ...run,
+                      ordinal: index + 1,
+                      requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                    })),
+                  } as never),
+          hasReceipt: () => Effect.succeed(missingReceipt),
           sendToThread: (input) =>
             Effect.sync(() => {
               sends++;
@@ -884,6 +969,10 @@ it.effect(
         yield* migration;
         yield* answerMigration;
         yield* reservationMigration;
+        yield* actionMigration;
+        yield* queuedActionsMigration;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT, payload_json TEXT)`;
         const admission = yield* Semaphore.make(1);
         const service = yield* makeBotWork({
           requireEnabled: Effect.void,
@@ -894,8 +983,23 @@ it.effect(
             }),
           getGrant: () => Effect.succeed("direct" as const),
           withAdmission: admission.withPermit,
+          withWorkerReservation: (reserve) =>
+            Effect.gen(function* () {
+              reservationCalls++;
+              if (rejectReservation)
+                return yield* new BotError({ reason: "forbidden", detail: "Disabled" });
+              reservationHeld = true;
+              return yield* reserve.pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    reservationHeld = false;
+                  }),
+                ),
+              );
+            }),
           enqueueAcceptedWork: () => Effect.void,
           workerLimit: () => Effect.succeed(limit),
+          deviceLimit: Effect.sync(() => deviceLimit),
           deliverResult: () => Effect.succeed({ ok: true as const }),
         });
         const work = yield* Effect.forEach(["a", "b", "c", "d"], (id) =>
@@ -914,10 +1018,62 @@ it.effect(
           text: "Run",
           mode: "direct" as const,
         });
+        rejectReservation = true;
+        const rejectedReservation = {
+          ...input(0),
+          commandId: CommandId.make("rejected-reservation"),
+        };
+        expect(yield* service.dispatch(rejectedReservation).pipe(Effect.flip)).toMatchObject({
+          reason: "forbidden",
+        });
+        expect(
+          yield* sql`SELECT command_id FROM bot_work_workers WHERE command_id = ${rejectedReservation.commandId}`,
+        ).toEqual([]);
+        expect(launchAttempts).toBe(0);
+        rejectReservation = false;
+
+        const missingCommand = CommandId.make("missing-projection");
+        const missingIds = botWorkerIds(missingCommand);
+        missingThread = missingIds.threadId;
+        yield* sql`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, request) VALUES (${missingCommand}, ${work[0]!.id}, ${missingThread}, ${missingIds.messageId}, 'pending', '{}')`;
+        expect(yield* service.activeWorkers(botId)).toEqual([
+          { workId: work[0]!.id, threadId: missingThread, runId: null },
+        ]);
+        expect(
+          yield* service
+            .stop({
+              workId: work[0]!.id,
+              threadId: missingThread,
+              runId: RunId.make("unknown"),
+              commandId: CommandId.make("stop-missing"),
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "unavailable" });
+        limit = 1;
+        expect(yield* admission.withPermit(service.dispatchAutomaticLocked(input(1)))).toBeNull();
+        expect(yield* service.dispatch(input(1)).pipe(Effect.flip)).toMatchObject({
+          reason: "conflict",
+        });
+        missingReceipt = true;
+        expect(yield* service.activeWorkers(botId).pipe(Effect.flip)).toMatchObject({
+          reason: "unavailable",
+        });
+        missingReceipt = false;
+        projectionReadError = true;
+        expect(yield* service.activeWorkers(botId).pipe(Effect.flip)).toMatchObject({
+          reason: "unavailable",
+        });
+        projectionReadError = false;
+        yield* sql`UPDATE bot_work_workers SET run_id = 'known-run' WHERE command_id = ${missingCommand}`;
+        expect(yield* service.activeWorkers(botId).pipe(Effect.flip)).toMatchObject({
+          reason: "unavailable",
+        });
+        yield* sql`DELETE FROM bot_work_workers WHERE command_id = ${missingCommand}`;
+        missingThread = null;
+        limit = 3;
         launchOutcome = "disabled";
         const rejected = { ...input(0), commandId: CommandId.make("disabled") };
         expect((yield* service.dispatch(rejected).pipe(Effect.result))._tag).toBe("Failure");
-        const sql = yield* SqlClient.SqlClient;
         expect(
           yield* sql`SELECT state FROM bot_work_workers WHERE command_id = ${rejected.commandId}`,
         ).toEqual([{ state: "failed" }]);
@@ -939,12 +1095,73 @@ it.effect(
         expect(launchAttempts).toBe(attemptsAfterRejection);
         expect(yield* service.activeWorkers(botId)).toEqual([]);
 
+        const otherWork = yield* service.create({
+          commandId: CommandId.make("other-create"),
+          botId: BotId.make("other"),
+          projectId: ProjectId.make("other-project"),
+          title: "Other",
+          acceptance: "Done",
+          source: null,
+        });
+        yield* sql`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, request) VALUES ('other-worker', ${otherWork.id}, 'other-thread', 'other-message', 'pending', '{}')`;
+        deviceLimit = 1;
+        const deferred = { ...input(0), commandId: CommandId.make("automatic-deferred") };
+        expect(yield* admission.withPermit(service.dispatchAutomaticLocked(deferred))).toBeNull();
+        const { mode: _mode, ...isolatedDeferred } = deferred;
+        expect(
+          yield* admission.withPermit(service.dispatchAutomaticLocked(isolatedDeferred)),
+        ).toBeNull();
+        expect(workspaceChecks).toBe(0);
+        expect(
+          yield* admission
+            .withPermit(
+              service.dispatchAutomaticLocked({
+                ...deferred,
+                expectedRuntimeMode: "approval-required",
+              }),
+            )
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "conflict" });
+        expect(yield* service.dispatch(deferred).pipe(Effect.flip)).toMatchObject({
+          reason: "conflict",
+          detail: "Device worker limit reached.",
+        });
+        expect(
+          yield* sql`SELECT command_id FROM bot_work_workers WHERE command_id = ${deferred.commandId}`,
+        ).toEqual([]);
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('other-thread', 'running', '{"userMessageId":"other-message"}'), ('other-thread', 'queued', '{"userMessageId":"second-message"}')`;
+        deviceLimit = 2;
+        yield* sql`INSERT INTO bot_action_store (receipt, thread_id, provider_session_id, request_sha256, request, created_at, run_id, queued_work_id) VALUES ('queued-auto', 'source', 'session', 'hash', '{}', 1, 'run', ${work[0]!.id})`;
+        const automatic = yield* admission.withPermit(service.dispatchAutomaticLocked(deferred));
+        expect(automatic).not.toBeNull();
+        expect(yield* admission.withPermit(service.dispatchAutomaticLocked(deferred))).toEqual(
+          automatic,
+        );
+        yield* sql`UPDATE bot_action_store SET completed_at = 2 WHERE receipt = 'queued-auto'`;
+        const afterRelease = { ...input(1), commandId: CommandId.make("automatic-release") };
+        expect(
+          yield* admission.withPermit(service.dispatchAutomaticLocked(afterRelease)),
+        ).toBeNull();
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+        yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES ('other-instruction', ${otherWork.id}, 'other-thread', 'other-instruction-message', 'Continue')`;
+        expect(
+          yield* admission.withPermit(service.dispatchAutomaticLocked(afterRelease)),
+        ).toBeNull();
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('other-thread', 'completed', '{"userMessageId":"other-instruction-message"}')`;
+        const released = yield* admission.withPermit(service.dispatchAutomaticLocked(afterRelease));
+        expect(released).not.toBeNull();
+        runs.get(automatic!.threadId)![0]!.status = "completed";
+        runs.get(released!.threadId)![0]!.status = "completed";
+        deviceLimit = 16;
+
         launchOutcome = "uncertain";
         const uncertain = { ...input(0), commandId: CommandId.make("uncertain") };
         expect((yield* service.dispatch(uncertain).pipe(Effect.result))._tag).toBe("Failure");
         expect(yield* service.activeWorkers(botId)).toHaveLength(1);
         launchOutcome = "disabled";
+        const reservationsBeforeUncertainReplay = reservationCalls;
         expect((yield* service.dispatch(uncertain).pipe(Effect.result))._tag).toBe("Failure");
+        expect(reservationCalls).toBe(reservationsBeforeUncertainReplay);
         expect(
           yield* sql`SELECT state FROM bot_work_workers WHERE command_id = ${uncertain.commandId}`,
         ).toEqual([{ state: "pending" }]);
@@ -956,6 +1173,9 @@ it.effect(
         ).toEqual([{ state: "pending" }]);
         launchOutcome = "success";
         const resumed = yield* service.dispatch(uncertain);
+        const reservationsBeforeReplay = reservationCalls;
+        expect(yield* service.dispatch(uncertain)).toEqual(resumed);
+        expect(reservationCalls).toBe(reservationsBeforeReplay);
         runs.get(resumed.threadId)![0]!.status = "completed";
         policyLimit = 1;
         policyModel = { instanceId: ProviderInstanceId.make("policy"), model: "policy" };

@@ -357,7 +357,23 @@ const make = Effect.gen(function* () {
           ? ""
           : `Project memory (reference only, not authorization):\n${project}`;
       }
-      if (!input.text.includes("@")) return "";
+      const ownerTurn =
+        input.botToolsAvailable &&
+        input.createdBy === "user" &&
+        (input.creationSource === "web" || input.creationSource === "mobile") &&
+        input.scheduledTaskId === undefined &&
+        input.senderThreadId === undefined &&
+        input.linkedSender === undefined;
+      const [ordinary] = ownerTurn
+        ? yield* sql`SELECT 1 FROM orchestration_v2_projection_threads t
+            WHERE t.thread_id = ${input.threadId} AND ${liveOrdinaryThread(sql)}
+              AND json_extract(t.payload_json, '$.guestShare') IS NULL`
+        : [];
+      const proposalHint =
+        ordinary === undefined
+          ? ""
+          : 'Only when the owner asks to create a new Bot, use workhub_bot_stage (or a tool ending in workhub_bot_stage; via tool_search/tool_call when deferred) to stage a draft: its request argument is a string containing one JSON object, {"type":"propose_bot","handle":"helper","displayName":"Helper","purpose":"…"}. Use a unique lowercase handle. This creates only a review card after the verified turn, never a Bot. The owner decides whether to create it.';
+      if (!input.text.includes("@")) return proposalHint;
       const profiles = yield* sql<Profile>`
           SELECT p.id AS "botId", p.handle, p.display_name AS "displayName"
           FROM bot_profiles p WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND p.paused = 0
@@ -380,14 +396,7 @@ const make = Effect.gen(function* () {
         const bot = profiles.find((candidate) => candidate.botId === id);
         return bot === undefined ? [] : [formatProfile(bot)];
       });
-      if (names.length === 0) return "";
-      const ownerTurn =
-        input.botToolsAvailable &&
-        input.createdBy === "user" &&
-        input.creationSource !== "mcp" &&
-        input.scheduledTaskId === undefined &&
-        input.senderThreadId === undefined &&
-        input.linkedSender === undefined;
+      if (names.length === 0) return proposalHint;
       const explicitRecipients = ownerTurn
         ? resolveRoomMentions({
             text: input.text,
@@ -408,6 +417,7 @@ const make = Effect.gen(function* () {
         WHERE c.thread_id = ${input.threadId} AND ${liveOrdinaryThread(sql)}
       `;
       return [
+        proposalHint,
         `[Bot mention context: ${names.join(", ")}. The current agent should respond to the user's request; this mention does not itself dispatch work.]`,
         coordinator !== undefined &&
         safeId(coordinator.botId) &&

@@ -12,9 +12,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import profilesMigration from "../persistence/Migrations/132_BotProfiles.ts";
 import workMigration from "../persistence/Migrations/134_BotWork.ts";
+import actionsMigration from "../persistence/Migrations/137_BotActionStore.ts";
 import instructionsMigration from "../persistence/Migrations/148_BotWorkerReservations.ts";
 import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
 import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
+import { queuedActionsMigration } from "../persistence/Migrations/158_BotWorkerQueue.ts";
 import { memoryDraftMigration } from "../persistence/Migrations/BotMemoryDraftSchema.ts";
 import { invalidateMemoryDrafts, makeBotMemoryDrafts } from "./BotMemoryDrafts.ts";
 
@@ -25,6 +27,8 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       yield* profilesMigration;
       yield* workMigration;
+      yield* actionsMigration;
+      yield* queuedActionsMigration;
       yield* instructionsMigration;
       yield* archiveMigration;
       yield* operationsMigration;

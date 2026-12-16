@@ -11,6 +11,7 @@ import {
   ThreadId,
   BotOffer,
   BotOfferResult,
+  type BotWorkDispatchInput,
   type BotWorkSource,
   type BotOfferDecision,
 } from "@t3tools/contracts";
@@ -218,9 +219,52 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
       return;
     }
     if (offer.type === "propose_bot") {
-      if (binding === null || binding.kind !== "chat" || binding.botId !== sourceBotId)
-        return yield* actionError("Only the original Bot chat can propose a Bot.");
-      yield* profiles.requireActive(binding.botId);
+      const [stored] = yield* sql<{
+        request: string;
+        request_sha256: string;
+        coordination_marker: string | null;
+      }>`SELECT request, request_sha256, coordination_marker FROM bot_action_store
+        WHERE receipt = ${offer.receipt} AND thread_id = ${offer.sourceThreadId} AND run_id = ${offer.runId}`;
+      if (
+        stored === undefined ||
+        stored.request_sha256 !==
+          NodeCrypto.createHash("sha256").update(stored.request, "utf8").digest("hex")
+      )
+        return yield* actionError("The source request has changed.");
+      const request = yield* decodeRequest(stored.request);
+      if (
+        request.type !== "propose_bot" ||
+        !Equal.equals(
+          [request.handle, request.displayName, request.purpose],
+          [offer.handle, offer.displayName, offer.purpose],
+        )
+      )
+        return yield* actionError("The source request has changed.");
+      if (binding?.kind === "chat" && binding.botId === sourceBotId) {
+        yield* profiles.requireActive(binding.botId);
+        const marker = yield* encodeDecision({ kind: "proposal-chat", botId: binding.botId }).pipe(
+          Effect.mapError(invalidOfferData),
+        );
+        const [legacy] =
+          stored.coordination_marker === null
+            ? yield* sql`SELECT 1 FROM bot_offers WHERE receipt = ${offer.receipt} AND source_bot_id = ${binding.botId}`
+            : [];
+        if (stored.coordination_marker !== marker && legacy === undefined)
+          return yield* actionError("The source conversation has changed.");
+      } else if (binding === null && sourceBotId === null) {
+        const [thread] = yield* sql<{
+          project_id: string;
+        }>`SELECT t.project_id FROM orchestration_v2_projection_threads t
+          WHERE t.thread_id = ${offer.sourceThreadId} AND ${liveOrdinaryThread(sql)}
+            AND json_extract(t.payload_json, '$.guestShare') IS NULL`;
+        if (thread === undefined) return yield* actionError("The source conversation has changed.");
+        const marker = yield* encodeDecision({
+          kind: "proposal-ordinary",
+          projectId: thread.project_id,
+        }).pipe(Effect.mapError(invalidOfferData));
+        if (stored.coordination_marker !== marker)
+          return yield* actionError("The source conversation has changed.");
+      } else return yield* actionError("The source conversation has changed.");
       return;
     }
     if (binding !== null) return yield* actionError("Only an owner conversation can ask a Bot.");
@@ -263,7 +307,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
             yield* profiles.requireEnabled;
             const binding = yield* profiles.ownership.lookup(input.threadId);
             const request = yield* decodeRequest(input.request);
-            if (binding === null && request.type !== "ask_bot")
+            if (binding === null && request.type !== "ask_bot" && request.type !== "propose_bot")
               return yield* actionError(
                 "Only Bot chats and active room turns can manage Bot work.",
               );
@@ -300,6 +344,35 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
               yield* sql`
         UPDATE bot_action_store SET coordination_marker = ${coordinator.marker} WHERE receipt = ${receipt}
       `;
+            if (request.type === "propose_bot") {
+              let marker: string;
+              if (binding?.kind === "chat") {
+                const [thread] = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads t
+                  WHERE t.thread_id = ${input.threadId} AND t.deleted_at IS NULL AND t.archived_at IS NULL
+                    AND json_extract(t.payload_json, '$.guestShare') IS NULL
+                    AND json_extract(t.payload_json, '$.linkOrigin') IS NULL
+                    AND COALESCE(json_extract(t.payload_json, '$.handoff.state'), '') NOT IN ('departing', 'departed')`;
+                if (thread === undefined)
+                  return yield* actionError("The source conversation is not eligible.");
+                marker = yield* encodeDecision({
+                  kind: "proposal-chat",
+                  botId: binding.botId,
+                }).pipe(Effect.mapError(invalidOfferData));
+              } else {
+                const [thread] = yield* sql<{
+                  project_id: string;
+                }>`SELECT t.project_id FROM orchestration_v2_projection_threads t
+                  WHERE t.thread_id = ${input.threadId} AND ${liveOrdinaryThread(sql)}
+                    AND json_extract(t.payload_json, '$.guestShare') IS NULL`;
+                if (thread === undefined)
+                  return yield* actionError("The source conversation is not eligible.");
+                marker = yield* encodeDecision({
+                  kind: "proposal-ordinary",
+                  projectId: thread.project_id,
+                }).pipe(Effect.mapError(invalidOfferData));
+              }
+              yield* sql`UPDATE bot_action_store SET coordination_marker = ${marker} WHERE receipt = ${receipt}`;
+            }
             if (
               (request.type === "create_schedule" || request.type === "propose_memory") &&
               binding?.kind === "chat"
@@ -463,6 +536,23 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
         return yield* actionError("The room request has stopped or the membership has changed.");
       source = { kind: "room", roomId: room.roomId, rootId: room.rootId };
     }
+    const dispatch = Effect.fn("BotActions.dispatch")(function* (input: BotWorkDispatchInput) {
+      const launched = yield* work.dispatchAutomaticLocked(input);
+      if (launched === null) {
+        yield* store.queue({
+          receipt: action.receipt,
+          runId,
+          workId: input.workId,
+          rootId: source.kind === "room" ? source.rootId : null,
+        });
+        return "queued" as const;
+      }
+      if (launched.runId === null)
+        return yield* new BotError({
+          reason: "unavailable",
+          detail: "Worker launch is unconfirmed.",
+        });
+    });
     switch (request.type) {
       case "reply_to_source": {
         const target = message.senderThreadId;
@@ -499,41 +589,30 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
           botId: binding.botId,
           commandId: CommandId.make(`${commandId}:create`),
         });
-        const launched = yield* work.dispatchLocked({
+        return yield* dispatch({
           workId: item.id,
           text: request.text,
           ...(request.mode === undefined ? {} : { mode: request.mode }),
           ...(request.baseRef === undefined ? {} : { baseRef: request.baseRef }),
           commandId: CommandId.make(`${commandId}:dispatch`),
         });
-        if (launched.runId === null)
-          return yield* new BotError({
-            reason: "unavailable",
-            detail: "Worker launch is unconfirmed.",
-          });
-        return;
       }
       case "dispatch_work":
       case "update_work": {
         const detail = yield* work.get(request.workId);
         if (detail.work.botId !== binding.botId)
           return yield* actionError("The requested item does not belong to this Bot.");
-        if (request.type === "dispatch_work") {
-          const launched = yield* work.dispatchLocked({ ...request, commandId });
-          if (launched.runId === null)
-            return yield* new BotError({
-              reason: "unavailable",
-              detail: "Worker launch is unconfirmed.",
-            });
-        } else {
-          yield* work.updateLocked({ ...request, commandId });
-        }
+        if (request.type === "dispatch_work") return yield* dispatch({ ...request, commandId });
+        yield* work.updateLocked({ ...request, commandId });
         return;
       }
     }
   });
 
-  const reconcile = Effect.fn("BotActions.reconcile")(function* (threadId?: ThreadId) {
+  const reconcile = Effect.fn("BotActions.reconcile")(function* (
+    threadId?: ThreadId,
+    includeQueued = false,
+  ) {
     return yield* profiles.withAdmission(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -623,6 +702,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
         for (;;) {
           const pending = yield* store.pending({
             ...(threadId === undefined ? {} : { threadId }),
+            includeQueued,
             afterRowId,
           });
           if (pending.length === 0) break;
@@ -630,7 +710,6 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
             afterRowId = action.rowid;
             changed = true;
             const outcome = yield* applyLocked(action).pipe(
-              Effect.as(null),
               Effect.catch((error) =>
                 Effect.succeed(
                   isBotError(error)
@@ -642,6 +721,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
                 ),
               ),
             );
+            if (outcome === "queued") continue;
             if (outcome?.reason === "unavailable")
               yield* store.defer({
                 receipt: action.receipt,

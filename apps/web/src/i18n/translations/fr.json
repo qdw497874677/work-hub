@@ -9746,6 +9746,8 @@
   "22e18a62399d020f": "Coordinateur",
   "d662023a222797a9": "Choisir un bot",
   "7813c83d52396258": "Confier au bot",
+  "03c02ef14f1f8e6f": "Transférer à un autre appareil",
+  "6974f55b3e58211d": "L’autre propriétaire peut consentir à cette proposition. Aucun historique de conversation n’est envoyé et le consentement ne démarre pas de worker. La coordination n’est transférée qu’après confirmation du changement par cet appareil.",
   "5040375a42936800": "Choisissez un bot pour coordonner cette conversation. La conversation d’origine et son historique restent ici. Aucun message ne sera envoyé et les tâches en cours ne seront pas arrêtées.",
   "8d82dfdf1f9c313c": [
     "Coordonné par ",
@@ -9757,20 +9759,32 @@
   "b600065c5c2fea13": "Coordinateur indisponible",
   "8844899accb66183": [
     "Coordination transférée à ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sur l’appareil ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     "."
   ],
+  "11c797c6a431c680": "Arrêt en attente de confirmation",
   "4295b94037d3c6c9": [
     "Transfert proposé à ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sur l’appareil",
     " ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     ". La coordination n’a pas été transférée ; consultez les demandes à distance pour connaître le statut."
   ],
-  "03c02ef14f1f8e6f": "Transférer à un autre appareil",
   "510a4fe387212aba": "Le statut de la demande à distance est indisponible. Rouvrez cette fenêtre pour réessayer.",
   "a17a4f2212697ae5": "Le bot doit avoir accès à ce projet. Seuls les bots actifs ayant accès au projet peuvent être sélectionnés.",
   "5e78ab6f406678d0": "Les informations d’accès au projet sont indisponibles. Mettez le serveur à jour avant de choisir un bot.",
@@ -9805,7 +9819,6 @@
     ["device"],
     " ? Seuls le résumé et les critères ci-dessous seront envoyés, pas l’historique de la conversation."
   ],
-  "6974f55b3e58211d": "L’autre propriétaire peut consentir à cette proposition. Aucun historique de conversation n’est envoyé et le consentement ne démarre pas de worker. La coordination n’est transférée qu’après confirmation du changement par cet appareil.",
   "dd5072db8a6d46fa": "Résumé à envoyer",
   "907b69c8a7f51573": "Critères d’acceptation",
   "b5baa94f1dda201d": "Envoyer lorsque cet appareil se reconnecte",
@@ -9837,6 +9850,7 @@
   "e2308f51e089a1a7": "Facultatif",
   "2be14a0bc5001b34": "Add a progress update (optional)",
   "5a42afbd6757501c": "Workers",
+  "1064a29445cd8e0c": ["Workers en attente de démarrage : ", ["count"]],
   "645073748d71b74d": "Start this worker in the original project directory?",
   "0e41d5b23fff4d46": "Instructions",
   "7976b2354980f646": "Give the worker clear instructions for this item...",
@@ -9858,6 +9872,7 @@
   "58a07cc4aae24645": "Back to items",
   "c9d2e17e73244e6c": "Open source thread",
   "2792258e2baf0dec": "Source: group room",
+  "85d14ede1192ac1e": "En attente de démarrage",
   "e070bc53aa794955": "Completion criteria",
   "dfc196d3c7b673a4": "Résultat accepté",
   "12d7e8f7e5ea78f0": "Preuve d’acceptation",
@@ -9872,6 +9887,7 @@
   "dbf3a6e0cf847d66": "Waiting reason",
   "32ad6b9868508897": "Comment",
   "baa49c8dd2bdc6df": "Update item",
+  "10a0ccc7936390a6": "Pour annuler, passez le statut de l’élément à « Annulé ».",
   "ad22fa80a7ceb256": "No workers yet.",
   "895da3b11cb3ab7d": "Start a worker",
   "89655f39de4a6c30": "Project access required in Bot settings",
@@ -10081,7 +10097,6 @@
   "818978c55b814a1f": "SHA-256",
   "650cf07d137ccbd8": "En attente de reconnexion",
   "8a755d3dd75c7d49": "Remise non confirmée",
-  "11c797c6a431c680": "Arrêt en attente de confirmation",
   "9120238b44109f63": "En attente de l’approbation du propriétaire",
   "e30a8b91df4a1a53": "Transfert du fichier",
   "622a159ad0eabdcb": "En cours",
@@ -20559,8 +20574,10 @@
   "ca14743711c0ef6a": "Impossible de restaurer les paramètres du thème",
   "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
   "066e323b2a00dccd": "Activez les bots et les conversations de groupe sur cet appareil. Les désactiver conserve vos données. Mettez les tâches planifiées en pause et arrêtez séparément les workers en cours.",
-  "6e66c24e5e4811bf": "S’applique à tous les projets de cet appareil. Réduire la limite n’arrête pas les workers en cours.",
   "d42b998abb86a1b3": "Workers simultanés par bot",
+  "4608cc29df79d9ab": "S’applique à chaque bot, tous projets confondus. Réduire la limite n’arrête pas les workers en cours.",
+  "69f8a0ef6cb7718c": "Workers simultanés sur cet appareil",
+  "bb888776d397994b": "Limite partagée par tous les bots de cet appareil. La réduire n’arrête pas les workers en cours.",
   "6274c9c302ffafc6": "Barre latérale",
   "d3fcfd3978110b84": "Réinitialiser le regroupement des projets à la valeur par défaut",
   "dc07aa37cbf0c321": "Regroupement des projets",
@@ -22563,6 +22580,7 @@
   "5100b41c18d510a4": "bêta associer une autre machine vps pair agents y travaillent déléguer",
   "c542c8925c89fcf1": "bots conversations groupe",
   "60efd92cb483412b": "bots workers limite parallèle",
+  "65cb5b4d021f5243": "bots workers parallèle appareil partagé limite file attente",
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "bêta tab autocomplétion prédire prochain message claude codex texte fantôme",

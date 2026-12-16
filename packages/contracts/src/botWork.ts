@@ -52,6 +52,7 @@ export const BotWork = Schema.Struct({
   source: Schema.NullOr(BotWorkSource),
   createdAt: IsoDateTime,
   accepted: Schema.optionalKey(BotWorkProof),
+  queuedWorkers: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 });
 export type BotWork = typeof BotWork.Type;
 export const BotWorkCreateInput = Schema.Struct({

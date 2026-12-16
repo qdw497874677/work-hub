@@ -654,6 +654,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("bots workers parallel limit")],
   },
   {
+    id: "bot-device-worker-limit",
+    title: msg("Concurrent workers on this device"),
+    to: "/settings/general",
+    scope: "environment-defaults",
+    searchTerms: [msg("bots workers parallel device shared limit queue")],
+  },
+  {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",

@@ -969,12 +969,17 @@ it.effect(
             return yield* new BotError({ reason: "unavailable", detail: "Transient" });
           }),
       } as unknown as Effect.Success<ReturnType<typeof makeBotWork>>;
+      const released: ThreadId[] = [];
       const inbox = yield* makeRemoteInbox({
         profiles,
         native,
         work,
         carrier,
         notify: Effect.void,
+        onSlotReleased: (id) =>
+          Effect.sync(() => {
+            released.push(id);
+          }),
       });
       yield* inbox.act({
         type: "publish",
@@ -1010,6 +1015,7 @@ it.effect(
         message_id: string;
       }>`SELECT state, thread_id, message_id FROM bot_remote_inbox WHERE request_id = ${one}`;
       expect(failed?.state).toBe("failed");
+      expect(released).toEqual([failed?.thread_id]);
       expect((yield* sql<{ state: string }>`SELECT state FROM bot_work_workers`)[0]?.state).toBe(
         "failed",
       );
@@ -1027,6 +1033,7 @@ it.effect(
       yield* inbox.tick;
       yield* inbox.receive(peer, { type: "stop", requestId: two, digest });
       yield* inbox.tick;
+      expect(released).toHaveLength(2);
       expect(
         (yield* sql<{
           state: string;
@@ -1053,6 +1060,7 @@ it.effect(
       yield* sql`UPDATE bot_remote_inbox SET dispatch_attempts = -100 WHERE request_id = ${three}`;
       yield* inbox.tick;
       yield* inbox.tick;
+      expect(released).not.toContain(reserved!.thread_id);
       expect(
         (yield* sql<{
           state: string;
@@ -1078,6 +1086,7 @@ it.effect(
       yield* inbox.tick;
       yield* inbox.tick;
       yield* inbox.tick;
+      expect(released).toContain(rejected!.thread_id);
       expect(
         (yield* sql<{
           state: string;
