@@ -94,6 +94,14 @@ type InstructionRow = {
 const encodeKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const key = (...parts: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(encodeKey(parts)).digest("hex");
+export function botWorkerIds(commandId: CommandId) {
+  const suffix = key(commandId);
+  return {
+    threadId: ThreadId.make(`bot-worker:${suffix}`),
+    messageId: MessageId.make(`bot-worker-message:${suffix}`),
+    launchCommand: CommandId.make(`bot-worker-launch:${suffix}`),
+  };
+}
 const workJson = Schema.fromJsonString(BotWork);
 const eventJson = Schema.fromJsonString(BotWorkEvent);
 const dispatchJson = Schema.fromJsonString(BotWorkDispatchInput);
@@ -472,6 +480,8 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     input: BotWorkDispatchInput,
     owner: boolean,
   ) {
+    if (owner && input.commandId.startsWith("bot-remote-dispatch:"))
+      return yield* invalid("Remote dispatches must be authorized by the receiving Bot.");
     if (!owner && input.modelSelection !== undefined)
       return yield* new BotError({
         reason: "forbidden",
@@ -480,9 +490,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     const work = yield* read(input.workId);
     const direct = input.mode === "direct";
     const bot = yield* authorize(work, direct);
-    const threadId = ThreadId.make(`bot-worker:${key(input.commandId)}`);
-    const messageId = MessageId.make(`bot-worker-message:${key(input.commandId)}`);
-    const launchCommand = CommandId.make(`bot-worker-launch:${key(input.commandId)}`);
+    const { threadId, messageId, launchCommand } = botWorkerIds(input.commandId);
     let strategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy = direct
       ? { type: "root" }
       : { type: "worktree", baseRef: input.baseRef ?? "HEAD" };
@@ -733,6 +741,8 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
                   .pipe(Effect.orElseSucceed(() => null))
               : null;
           if (row.state === "pending" && found === null) {
+            // Only the inbox can revalidate the original device and grant before relaunch.
+            if (row.command_id.startsWith("bot-remote-dispatch:")) continue;
             const request = yield* decodeDispatch(row.request).pipe(
               Effect.mapError(unavailable("Decode dispatch")),
             );

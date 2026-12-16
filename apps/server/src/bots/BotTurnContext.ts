@@ -14,17 +14,21 @@ import {
   ModelSelection,
 } from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
+import { PersonalCluster } from "../personalCluster/runtime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeBotHome } from "./BotHome.ts";
 import { liveOrdinaryThread } from "./BotCoordination.ts";
 import { readScopedMemory } from "./BotMemory.ts";
+import { canStartRemoteWorker } from "./BotRemoteInbox.ts";
 import {
   isAcceptedWorkMessage,
   readAcceptedWorkEvent,
@@ -71,16 +75,56 @@ const quoteId = (value: string) => JSON.stringify(value);
 export class BotTurnContext extends Context.Reference<{
   readonly read: (input: TurnInput) => Effect.Effect<string>;
   readonly canStartSchedule: (input: ScheduledTurn) => Effect.Effect<boolean>;
+  readonly canStartWorker: (
+    input: Omit<ScheduledTurn, "scheduledTaskId" | "senderThreadId">,
+  ) => Effect.Effect<boolean>;
 }>("work-hub/bots/BotTurnContext", {
   defaultValue: () => ({
     read: () => Effect.succeed(""),
     canStartSchedule: () => Effect.succeed(true),
+    canStartWorker: () => Effect.succeed(false),
   }),
 }) {}
+
+// A remote grant can change during session open, history injection or native-session recovery.
+export function guardWorkerSession(
+  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  authorized: Effect.Effect<boolean>,
+): ProviderAdapter.ProviderAdapterV2SessionRuntime {
+  const guard =
+    <
+      I extends
+        | ProviderAdapter.ProviderAdapterV2TurnInput
+        | ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+    >(
+      send: (input: I) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>,
+    ) =>
+    (input: I) =>
+      Effect.flatMap(authorized, (allowed) =>
+        allowed
+          ? send(input)
+          : Effect.fail(
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: session.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                cause: new Error("Bot worker authorization changed before the turn started."),
+              }),
+            ),
+      );
+  return {
+    ...session,
+    startTurn: guard(session.startTurn),
+    ...(session.resumeTurn && { resumeTurn: guard(session.resumeTurn) }),
+    ...(session.compactThread && { compactThread: guard(session.compactThread) }),
+  };
+}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const carrier = Option.getOrUndefined(yield* Effect.serviceOption(PersonalCluster))?.botCarrier;
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const home = yield* makeBotHome(path.join(config.stateDir, "bots"));
@@ -379,7 +423,16 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => ""),
   );
-  return { read, canStartSchedule };
+  const canStartWorker = Effect.fn("BotTurnContext.canStartWorker")(
+    function* (input: Omit<ScheduledTurn, "scheduledTaskId" | "senderThreadId">) {
+      return yield* canStartRemoteWorker(sql, carrier, {
+        ...input,
+        enabled: (yield* settings.getSettings).botsEnabled,
+      });
+    },
+    Effect.orElseSucceed(() => false),
+  );
+  return { read, canStartSchedule, canStartWorker };
 });
 
 export const layer = Layer.effect(BotTurnContext, make);

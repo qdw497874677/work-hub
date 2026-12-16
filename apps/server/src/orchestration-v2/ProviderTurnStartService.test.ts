@@ -42,6 +42,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import { BotTurnContext } from "../bots/BotTurnContext.ts";
 import {
   withCheckpointRestoreReservation,
   withWorkspaceLease,
@@ -526,6 +527,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly revokeWorkerOnOpen?: boolean;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -585,7 +587,9 @@ function makeLocalCommandHarness(input: {
 }) {
   const settledRuns: Array<string> = [];
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
-  const threadId = ThreadId.make("thread-native-account-command");
+  const threadId = ThreadId.make(
+    input.revokeWorkerOnOpen ? "bot-worker:remote" : "thread-native-account-command",
+  );
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
   const attemptId = RunAttemptId.make("attempt-native-account-command");
@@ -1272,6 +1276,7 @@ function makeLocalCommandHarness(input: {
                 ? Effect.succeed({
                     driver: providerThread.driver,
                     providerSession,
+                    startTurn,
                     ensureThread: () => Effect.succeed(providerThread),
                     resumeThread: () => Effect.succeed(projection.providerThreads[0]),
                   } as never)
@@ -1425,6 +1430,13 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.revokeWorkerOnOpen
+          ? Layer.succeed(BotTurnContext, {
+              read: () => Effect.succeed(""),
+              canStartSchedule: () => Effect.succeed(true),
+              canStartWorker: () => Effect.sync(() => open.mock.calls.length === 0),
+            })
+          : Layer.empty,
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),
@@ -2078,6 +2090,38 @@ effectIt.effect(
       ]);
       expect(JSON.stringify(harness.events)).not.toContain("private git diagnostic");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+effectIt.effect("refuses a worker prompt if permission was revoked during session open", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Review",
+      revokeWorkerOnOpen: true,
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    yield* harness.start;
+    const [input] = harness.startRootRun.mock.calls[0]!;
+    const denied = yield* Effect.result(
+      input.session.startTurn({
+        appThread: input.appThread,
+        threadId: input.run.threadId,
+        runId: input.run.id,
+        runOrdinal: input.run.ordinal,
+        providerTurnOrdinal: input.providerTurnOrdinal,
+        attemptId: input.attemptId,
+        rootNodeId: input.rootNode.id,
+        providerThread: input.providerThread,
+        message: input.message,
+        modelSelection: input.modelSelection,
+        runtimePolicy: input.runtimePolicy,
+      }),
+    );
+    expect(denied).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ProviderAdapterTurnStartError" },
+    });
+    expect(harness.startTurn).not.toHaveBeenCalled();
+  }),
 );
 
 effectIt.effect("recovers an abandoned failed turn before continuing its native conversation", () =>

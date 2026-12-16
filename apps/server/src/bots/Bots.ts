@@ -38,6 +38,7 @@ import { makeBotEmergencyStop } from "./BotEmergencyStop.ts";
 import { dismissBotInspection, readBotInspections } from "./BotInspections.ts";
 import { invalidateMemoryDrafts, makeBotMemoryDrafts } from "./BotMemoryDrafts.ts";
 import { BotProfiles } from "./BotProfiles.ts";
+import { makeBotRemote } from "./BotRemote.ts";
 import { makeBotRoomAttachments } from "./BotRoomAttachments.ts";
 import { makeBotRooms } from "./BotRooms.ts";
 import { decideMissedRun, readMissedRuns } from "./BotScheduleReviews.ts";
@@ -104,10 +105,6 @@ const make = Effect.gen(function* () {
     cancel: native.cancel,
     hasReceipt: native.hasReceipt,
     admit: profiles.withAdmission,
-  });
-  const emergencyStop = yield* makeBotEmergencyStop({
-    profiles,
-    expireWaitingLocked: rooms.expireWaitingLocked,
   });
   const work = yield* makeBotWork({
     enqueueAcceptedWork: (work) =>
@@ -201,6 +198,12 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.succeed({ ok: false as const, reason: error.message })),
     ),
   });
+  const remote = yield* makeBotRemote({ profiles, native, work, notify });
+  const emergencyStop = yield* makeBotEmergencyStop({
+    profiles,
+    expireWaitingLocked: rooms.expireWaitingLocked,
+    stopRemoteLocked: remote.stopRemoteLocked,
+  });
   const actions = yield* makeBotActions({ profiles, rooms, native, work, scheduled });
 
   const safe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -226,9 +229,10 @@ const make = Effect.gen(function* () {
       ),
     );
   });
-  const invalidateSchedules = sql.withTransaction(
+  const invalidatePending = sql.withTransaction(
     invalidateDisabledBotWorkSchedules().pipe(
       Effect.andThen(invalidateMemoryDrafts()),
+      Effect.andThen(remote.invalidateLocked),
       Effect.provideService(SqlClient.SqlClient, sql),
     ),
   );
@@ -329,7 +333,10 @@ const make = Effect.gen(function* () {
       (enabled
         ? settle()
         : profiles.withAdmission(
-            invalidateSchedules.pipe(Effect.andThen(rooms.expireWaitingLocked())),
+            invalidatePending.pipe(
+              Effect.andThen(rooms.expireWaitingLocked()),
+              Effect.tap(() => remote.wakeOutbox),
+            ),
           )
       ).pipe(Effect.andThen(notify), Effect.catch(report)),
     ),
@@ -347,7 +354,7 @@ const make = Effect.gen(function* () {
     const enabled = yield* profiles.withAdmission(
       Effect.gen(function* () {
         const enabled = yield* profiles.readEnabled;
-        if (!enabled) yield* invalidateSchedules;
+        if (!enabled) yield* invalidatePending;
         return enabled;
       }),
     );
@@ -421,7 +428,10 @@ const make = Effect.gen(function* () {
     create: (input: BotCreateInput) => changed(profiles.create(input)),
     setPolicy: (input: BotPolicyInput) => changed(profiles.setPolicy(input)),
     emergencyStop: (input: BotEmergencyStopInput) =>
-      safe(emergencyStop(input)).pipe(Effect.ensuring(notify)),
+      safe(emergencyStop(input)).pipe(
+        Effect.ensuring(notify.pipe(Effect.andThen(remote.wakeOutbox))),
+      ),
+    remote: remote.remote,
     update: (input: Parameters<typeof profiles.updateLocked>[0]) =>
       changed(update(input).pipe(Effect.tap(() => deliverOwnerAnswers()))),
     remove: (input: BotLookupInput) => safe(remove(input)),

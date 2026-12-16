@@ -34,6 +34,7 @@ export function BotAttention({
   onRefresh,
   onItem,
   onRoom,
+  hasRemotePending = false,
 }: {
   environmentId: EnvironmentId;
   bots: readonly BotProfile[];
@@ -42,6 +43,7 @@ export function BotAttention({
   onRefresh: () => void;
   onItem: (botId: BotId, workId: BotWorkId) => void;
   onRoom: (roomId: BotRoomId, rootId: BotPostId) => void;
+  hasRemotePending?: boolean;
 }) {
   const commands = useBotCommands(environmentId);
   const gt = useGT();
@@ -196,7 +198,7 @@ export function BotAttention({
         </div>
       </div>
 
-      {nothingWaiting ? (
+      {nothingWaiting && !hasRemotePending ? (
         <SettingsGroup divided={false}>
           <Empty size="compact">
             <EmptyHeader>

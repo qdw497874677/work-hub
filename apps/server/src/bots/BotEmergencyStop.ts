@@ -36,7 +36,9 @@ const isBotError = Schema.is(BotError);
 export const makeBotEmergencyStop = Effect.fn("BotEmergencyStop.make")(function* ({
   profiles,
   expireWaitingLocked,
+  stopRemoteLocked,
 }: {
+  readonly stopRemoteLocked: (botId: BotId) => Effect.Effect<void, BotError>;
   readonly profiles: Pick<
     BotProfiles.BotProfiles["Service"],
     "withAdmission" | "updateLocked" | "requireEnabled" | "getBot"
@@ -114,6 +116,7 @@ export const makeBotEmergencyStop = Effect.fn("BotEmergencyStop.make")(function*
           .withTransaction(
             Effect.gen(function* () {
               yield* profiles.updateLocked({ botId: input.botId, paused: true });
+              yield* stopRemoteLocked(input.botId);
               yield* sql`INSERT INTO bot_stop_snapshots (command_id, bot_id, targets) VALUES (${input.commandId}, ${input.botId}, 'null')`;
             }),
           )

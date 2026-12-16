@@ -1186,6 +1186,22 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
+      const workerAuthorization = threadId.startsWith("bot-worker:")
+        ? botTurnContext.canStartWorker({
+            threadId,
+            messageId: providerMessage.id,
+            modelSelection: run.modelSelection,
+            runtimeMode: resolvedRuntimePolicy.runtimeMode,
+          })
+        : undefined;
+      if (workerAuthorization && !(yield* workerAuthorization)) {
+        yield* settleStartFailure({
+          signal: "bot-worker-authorization",
+          title: "Bot worker could not start",
+          error: new Error("Check the requesting device, worker model and current project access."),
+        });
+        return;
+      }
       if (
         (providerMessage.scheduledTaskId !== undefined ||
           isBotScheduleOccurrenceMessage(providerMessage.id)) &&
@@ -1333,7 +1349,9 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const session = sessionResult.success;
+      const session = workerAuthorization
+        ? BotTurnContext.guardWorkerSession(sessionResult.success, workerAuthorization)
+        : sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.

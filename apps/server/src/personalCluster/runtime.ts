@@ -52,12 +52,15 @@ import {
 import { startNetworkNode, type NetworkNodeOptions } from "./node.ts";
 import { createJoinWorkflow } from "./joinWorkflow.ts";
 import { type EnrollmentAction, isEnrollmentError } from "./enrollment.ts";
+import { makeBotCarrier, type BotCarrier } from "./botCarrier.ts";
 
 export class PersonalCluster extends Context.Service<
   PersonalCluster,
   {
     readonly getStatus: Effect.Effect<PersonalClusterStatus>;
     readonly conversations?: ClusterConversations | undefined;
+    readonly botCarrier?: BotCarrier | undefined;
+    readonly botPeerChanges?: Stream.Stream<void> | undefined;
     readonly setEnabled: (enabled: boolean) => Effect.Effect<PersonalClusterStatus>;
     readonly members: (session: AuthSessionId) => Stream.Stream<PersonalClusterMembers>;
     readonly consent: (
@@ -181,6 +184,7 @@ const make = Effect.gen(function* () {
   let dirty = false;
   let problem: Problem | null = null;
   let node: Node | null = null;
+  let activeBotRoster: Extract<Roster, { version: 2 }> | null = null;
   let environmentId: string | null = null;
   let connector: MemberRpcService | undefined;
   const serverEnvironment = Option.getOrUndefined(
@@ -198,6 +202,29 @@ const make = Effect.gen(function* () {
     for (const notify of listeners) notify();
   };
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
+  const botCarrier = makeBotCarrier({
+    current: () => {
+      const roster = activeBotRoster;
+      if (
+        !node ||
+        !roster ||
+        config?.version !== 2 ||
+        !config.enabled ||
+        !allowsRemoteClients(policy) ||
+        config.id !== roster.id ||
+        config.cert !== roster.cert ||
+        JSON.stringify(config.peers.map(({ id, pin, role }) => [id, pin, role])) !==
+          JSON.stringify(roster.peers.map(({ id, pin, role }) => [id, pin, role]))
+      )
+        return null;
+      return {
+        node,
+        local: { id: roster.id, pin: networkCertificatePin(roster.cert) },
+        peers: roster.peers.map(({ id, pin }) => ({ id, pin, connected: connected.has(id) })),
+      };
+    },
+    run,
+  });
   const label = async () =>
     serverEnvironment
       ? (await run(serverEnvironment.getDescriptor)).label.slice(0, 256)
@@ -271,16 +298,49 @@ const make = Effect.gen(function* () {
         ),
       { bufferSize: 1, strategy: "sliding" },
     );
+  const botPeerChanges = Stream.callback<void>(
+    (mailbox) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          let previous = botCarrier.service.peers();
+          const notify = () => {
+            const next = botCarrier.service.peers();
+            if (
+              next.length === previous.length &&
+              next.every(
+                (peer, index) =>
+                  peer.peerId === previous[index]?.peerId &&
+                  peer.authority === previous[index]?.authority &&
+                  peer.connected === previous[index]?.connected,
+              )
+            )
+              return;
+            previous = next;
+            Queue.offerUnsafe(mailbox, undefined);
+          };
+          listeners.add(notify);
+          return notify;
+        }),
+        (notify) =>
+          Effect.sync(() => {
+            listeners.delete(notify);
+          }),
+      ),
+    { bufferSize: 1, strategy: "sliding" },
+  );
   const launch = Effect.fn("PersonalCluster.launch")(function* (roster: Roster) {
+    let launched: Node | null = null;
     const result = yield* openNode(
       roster,
       (id, state) => {
         if (state === "connected") {
           connected.add(id);
         } else connected.delete(id);
+        changed();
       },
       (source, packet, signal) =>
         conversations.control(source, packet) ??
+        (launched && botCarrier.control(source, packet, signal, launched)) ??
         (roster.version === 2 && packet === descriptorRequest && serverEnvironment
           ? run(serverEnvironment.getDescriptor.pipe(Effect.map((d) => JSON.stringify(d))), {
               signal,
@@ -317,6 +377,8 @@ const make = Effect.gen(function* () {
       return;
     }
     node = result.success.node;
+    launched = node;
+    activeBotRoster = roster.version === 2 ? roster : null;
     connector = result.success.connector;
     environmentId = result.success.id;
     if (roster.version === 1) legacyPin = result.success.pin ?? null;
@@ -336,6 +398,7 @@ const make = Effect.gen(function* () {
     const closing = node;
     if (closing) yield* Effect.promise(() => closing.close());
     node = null;
+    activeBotRoster = null;
     connected.clear();
   });
 
@@ -354,6 +417,7 @@ const make = Effect.gen(function* () {
         const closing = node;
         if (closing) yield* Effect.promise(() => closing.close());
         node = null;
+        activeBotRoster = null;
         connected.clear();
       }),
     ),
@@ -426,6 +490,7 @@ const make = Effect.gen(function* () {
           return snapshot();
         }
         node = null;
+        activeBotRoster = null;
         connected.clear();
       }
       if (dirty) {
@@ -620,6 +685,8 @@ const make = Effect.gen(function* () {
     } satisfies PersonalClusterWebProjectsResult);
   return PersonalCluster.of({
     conversations: conversations.service,
+    botCarrier: botCarrier.service,
+    botPeerChanges,
     getStatus: Effect.sync(snapshot),
     setEnabled: setEnabledGuarded,
     getIdentity,

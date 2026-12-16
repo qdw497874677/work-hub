@@ -103,6 +103,7 @@ import {
   BotRoomRootInput,
   BotError,
 } from "./bot.ts";
+import { BotRemoteAction, BotRemoteSnapshot } from "./botRemote.ts";
 import {
   BotAttentionSnapshot,
   BotDismissInspectionInput,
@@ -788,6 +789,7 @@ export const WS_METHODS = {
   botsUpdate: "bots.update",
   botsSetPolicy: "bots.setPolicy",
   botsEmergencyStop: "bots.emergencyStop",
+  botsRemote: "bots.remote",
   botsRemove: "bots.remove",
   botsChat: "bots.chat",
   botsReadHome: "bots.readHome",
@@ -2859,6 +2861,11 @@ const WsBotsEmergencyStopRpc = Rpc.make(WS_METHODS.botsEmergencyStop, {
   success: BotEmergencyStopResult,
   error: botRpcError,
 });
+const WsBotsRemoteRpc = Rpc.make(WS_METHODS.botsRemote, {
+  payload: BotRemoteAction,
+  success: BotRemoteSnapshot,
+  error: botRpcError,
+});
 const WsBotsRemoveRpc = Rpc.make(WS_METHODS.botsRemove, {
   payload: BotLookupInput,
   error: botRpcError,
@@ -3089,6 +3096,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsUpdateRpc,
   WsBotsSetPolicyRpc,
   WsBotsEmergencyStopRpc,
+  WsBotsRemoteRpc,
   WsBotsRemoveRpc,
   WsBotsChatRpc,
   WsBotsReadHomeRpc,

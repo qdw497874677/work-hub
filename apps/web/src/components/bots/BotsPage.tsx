@@ -11,6 +11,8 @@ import {
   type BotHomeFile,
   type BotHomeFileName,
   type BotProfile,
+  type BotRemoteAction,
+  type BotRemoteSnapshot,
   type EnvironmentId as EnvironmentIdType,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -77,6 +79,7 @@ import { BotItems } from "./BotItems";
 import { BotEmergencyStop, BotPolicySettings } from "./BotOperations";
 import { BotAvatarBadge, BotProfileForm, NewBotDialog } from "./BotProfileForm";
 import { BotRooms } from "./BotRooms";
+import { BotRemoteApprovals, BotRemotePanel } from "./BotRemotePanel";
 import { BotSchedules } from "./BotSchedules";
 import { BotTemplateActions, BotTemplates } from "./BotTemplates";
 import type { BotTemplate } from "./botTemplateCodec";
@@ -215,6 +218,9 @@ function BotsWorkspace({
   const projects = environmentProjects.filter((p) => !isBotHomeProjectId(p.id));
 
   const [bots, setBots] = useState<readonly BotProfile[]>([]);
+  const [remote, setRemote] = useState<BotRemoteSnapshot | null>(null);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteOpen, setRemoteOpen] = useState(false);
   const [initialTemplate, setInitialTemplate] = useState<BotTemplate | null>(null);
   const { attention, attentionError, refresh: refreshAttention } = useBotAttention(environmentId);
   const [attentionReloadKey, setAttentionReloadKey] = useState(0);
@@ -233,6 +239,7 @@ function BotsWorkspace({
 
   const [detail, setDetail] = useState<BotDetail | null>(null);
   const section = !search.section || search.section === "create" ? "directory" : search.section;
+  const showRemote = remoteOpen && section === "directory" && commands.canRemote;
   const selectedBotId = search.bot ? BotId.make(search.bot) : undefined;
   const attentionWorkId = search.work ? BotWorkId.make(search.work) : null;
   const openSection = (next: Section | "create", botId?: BotId) =>
@@ -245,7 +252,13 @@ function BotsWorkspace({
   const [chatCommand] = useState(createRetryableItemCommand);
 
   const pendingCount = new Set(pendingIds).size;
-  const attentionCount = attention === null ? null : botAttentionCount(attention, pendingCount);
+  const remotePending = commands.canRemote
+    ? (remote?.incoming.filter((entry) => entry.state === "pending") ?? [])
+    : [];
+  const attentionCount =
+    attention === null
+      ? remotePending.length
+      : botAttentionCount(attention, pendingCount) + remotePending.length;
   const botAttentionCounts = botDirectoryAttentionCounts(attention, pendingBindings);
 
   async function refresh() {
@@ -279,6 +292,21 @@ function BotsWorkspace({
         .catch((e: unknown) => {
           if (active && current === sequence) setError(e instanceof Error ? e.message : String(e));
         });
+      if (commands.canRemote)
+        void commands
+          .remote({ type: "read", pendingOnly: !showRemote })
+          .then((next) => {
+            if (active && current === sequence) {
+              setRemote(next);
+              setRemoteError(null);
+            }
+          })
+          .catch((e: unknown) => {
+            if (active && current === sequence) {
+              setRemote(null);
+              setRemoteError(e instanceof Error ? e.message : String(e));
+            }
+          });
       void loadBotRequestBindings(idsForPending, commands.threadBindings)
         .then((next) => {
           if (active && current === sequence) setPendingBindings(next);
@@ -305,7 +333,7 @@ function BotsWorkspace({
       active = false;
       unsubscribe();
     };
-  }, [commands, selectedBotId, attentionReloadKey, pendingKey]);
+  }, [commands, selectedBotId, attentionReloadKey, pendingKey, showRemote]);
 
   const bot = detail?.bot;
   const inBotWorkspace = Boolean(selectedBotId);
@@ -326,6 +354,12 @@ function BotsWorkspace({
 
   const openThread = (threadId: ThreadId) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+
+  const remoteAct = useStableCallback(async (action: BotRemoteAction) => {
+    const next = await commands.remote(action);
+    setRemote(next);
+  });
+  const remoteDetail = useStableCallback((botId: BotId) => commands.detail({ botId }));
 
   async function confirmDestructive(prompt: string): Promise<boolean> {
     return (
@@ -483,6 +517,11 @@ function BotsWorkspace({
                   ) : null}
                 </Toggle>
               </ToggleGroup>
+              {section === "directory" && commands.canRemote ? (
+                <Button size="sm" variant="outline" onClick={() => setRemoteOpen(!remoteOpen)}>
+                  {remoteOpen ? <T>Back to bots</T> : <T>Remote bots</T>}
+                </Button>
+              ) : null}
             </div>
           ) : null}
 
@@ -497,7 +536,30 @@ function BotsWorkspace({
               <T>Loading…</T>
             </p>
           ) : null}
-          {section === "directory" ? (
+          {showRemote ? (
+            remoteError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {remoteError}
+              </p>
+            ) : remote ? (
+              <BotRemotePanel
+                snapshot={remote}
+                bots={bots}
+                projects={projects}
+                canRemote={commands.canRemote}
+                act={remoteAct}
+                openThread={openThread}
+                localThreads={shells
+                  .filter((shell) => shell.environmentId === environmentId)
+                  .map((shell) => shell.id)}
+              />
+            ) : (
+              <p role="status">
+                <T>Loading…</T>
+              </p>
+            )
+          ) : null}
+          {section === "directory" && (!remoteOpen || !commands.canRemote) ? (
             <div className="space-y-4">
               {bots.length === 0 ? (
                 <SettingsGroup divided={false}>
@@ -603,28 +665,44 @@ function BotsWorkspace({
           ) : null}
 
           {section === "attention" ? (
-            <BotAttention
-              environmentId={environmentId}
-              bots={bots}
-              attention={attention}
-              attentionError={attentionError}
-              onRefresh={() => {
-                refreshAttention();
-                setAttentionReloadKey((n) => n + 1);
-              }}
-              onItem={(bot, work) =>
-                void navigate({
-                  to: "/bots",
-                  search: { env: environmentId, section: "items", bot, work },
-                })
-              }
-              onRoom={(room, root) =>
-                void navigate({
-                  to: "/bots",
-                  search: { env: environmentId, section: "rooms", room, root },
-                })
-              }
-            />
+            <div className="space-y-6">
+              {commands.canRemote && remoteError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {remoteError}
+                </p>
+              ) : null}
+              <BotRemoteApprovals
+                incoming={remotePending}
+                bots={bots}
+                projects={projects}
+                canRemote={commands.canRemote}
+                act={remoteAct}
+                detail={remoteDetail}
+              />
+              <BotAttention
+                environmentId={environmentId}
+                bots={bots}
+                attention={attention}
+                attentionError={attentionError}
+                onRefresh={() => {
+                  refreshAttention();
+                  setAttentionReloadKey((n) => n + 1);
+                }}
+                onItem={(bot, work) =>
+                  void navigate({
+                    to: "/bots",
+                    search: { env: environmentId, section: "items", bot, work },
+                  })
+                }
+                onRoom={(room, root) =>
+                  void navigate({
+                    to: "/bots",
+                    search: { env: environmentId, section: "rooms", room, root },
+                  })
+                }
+                hasRemotePending={remotePending.length > 0}
+              />
+            </div>
           ) : null}
 
           {section === "rooms" ? (

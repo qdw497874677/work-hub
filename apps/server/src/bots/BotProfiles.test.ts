@@ -94,6 +94,7 @@ it.effect(
       };
       const stop = yield* makeBotEmergencyStop({
         profiles,
+        stopRemoteLocked: () => Effect.void,
         expireWaitingLocked: () =>
           Effect.sync(() => {
             expired++;

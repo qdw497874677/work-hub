@@ -287,6 +287,12 @@ describe("RPC authorization scopes", () => {
     expect(clientRpcRequiredScopes(WS_METHODS.botsEmergencyStop, {})).toEqual(
       AuthStandardClientScopes,
     );
+    expect(clientRpcRequiredScopes(WS_METHODS.botsRemote, { type: "read" })).toEqual(
+      AuthStandardClientScopes,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.botsRemote, { type: "decide" })).toEqual(
+      AuthStandardClientScopes,
+    );
     expect(clientRpcRequiredScopes(WS_METHODS.botsDismissInspection, {})).toEqual(
       AuthStandardClientScopes,
     );
