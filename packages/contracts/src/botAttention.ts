@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { MessageId, RunId, ScheduledTaskId, ThreadId } from "./baseSchemas.ts";
+import { MessageId, ProjectId, RunId, ScheduledTaskId, ThreadId } from "./baseSchemas.ts";
 import { BotDraft, BotHandle, BotId, BotPostId, BotRoomId } from "./bot.ts";
 import { BotWorkId } from "./botWork.ts";
 import { ScheduledTaskBotTarget, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
@@ -103,7 +103,26 @@ export const BotOfferResult = Schema.Union([
 ]);
 export type BotOfferResult = typeof BotOfferResult.Type;
 
+export const BotInspection = Schema.Struct({
+  botId: BotId,
+  projectId: ProjectId,
+  workId: BotWorkId,
+  title: Schema.String,
+  reason: Schema.Literals(["idle", "failure", "review"]),
+  evidence: Schema.String,
+});
+export type BotInspection = typeof BotInspection.Type;
+export const BotDismissInspectionInput = Schema.Struct({
+  botId: BotId,
+  evidence: Schema.String.check(Schema.isMaxLength(128)),
+  dismissed: Schema.Boolean,
+});
+export type BotDismissInspectionInput = typeof BotDismissInspectionInput.Type;
 export const BotAttentionSnapshot = Schema.Struct({
+  inspections: Schema.optionalKey(Schema.Array(BotInspection)),
+  reviews: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ workId: BotWorkId, botId: BotId, title: Schema.String })),
+  ),
   offers: Schema.optionalKey(Schema.Array(BotOffer)),
   failures: Schema.Array(BotAttentionFailure),
   rootParticipants: Schema.Array(Schema.Struct({ rootId: BotPostId, botId: BotId })),

@@ -57,11 +57,22 @@ describe("botPresentation", () => {
         ],
         pausedRoots: [],
         rootParticipants: [],
+        reviews: [{ workId: "review" as never, botId: botA, title: "Review" }],
+        inspections: [
+          {
+            workId: "inspect" as never,
+            botId: botB,
+            projectId: "project" as never,
+            title: "Inspect",
+            reason: "idle",
+            evidence: "evidence",
+          },
+        ],
       },
       [{ botId: botB }],
     );
-    expect(counts.get(botA)).toBe(2);
-    expect(counts.get(botB)).toBe(1);
+    expect(counts.get(botA)).toBe(3);
+    expect(counts.get(botB)).toBe(2);
   });
 
   it("matches and inserts @handle mentions in room composer text", () => {

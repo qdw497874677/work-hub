@@ -1,4 +1,16 @@
-import type { BotId, BotProfile, ThreadId } from "@t3tools/contracts";
+import type { BotAttentionSnapshot, BotId, BotProfile, ThreadId } from "@t3tools/contracts";
+
+export function botAttentionCount(snapshot: BotAttentionSnapshot, pendingCount: number) {
+  return (
+    pendingCount +
+    snapshot.failures.length +
+    snapshot.waitingItems.length +
+    snapshot.pausedRoots.length +
+    (snapshot.offers?.length ?? 0) +
+    (snapshot.reviews?.length ?? 0) +
+    (snapshot.inspections?.length ?? 0)
+  );
+}
 
 export function groupAttentionRequests<T extends Pick<BotProfile, "id" | "displayName">>(
   pendingIds: readonly ThreadId[],

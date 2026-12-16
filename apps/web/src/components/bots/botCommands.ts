@@ -43,6 +43,22 @@ const update = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "bots:update",
   tag: WS_METHODS.botsUpdate,
 });
+const setPolicy = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:set-policy",
+  tag: WS_METHODS.botsSetPolicy,
+});
+const emergencyStop = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:emergency-stop",
+  tag: WS_METHODS.botsEmergencyStop,
+});
+const dismissInspection = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:dismiss-inspection",
+  tag: WS_METHODS.botsDismissInspection,
+});
+const acceptWork = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:accept-work",
+  tag: WS_METHODS.botsAcceptWork,
+});
 const remove = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "bots:remove",
   tag: WS_METHODS.botsRemove,
@@ -194,6 +210,14 @@ export function useBotCommands(environmentId: EnvironmentId | null) {
     canArchive,
     canCoordinate,
     canDecideOffer,
+    canSetPolicy: useAtomValue(setPolicy.permissionAtom(environmentId)),
+    canEmergencyStop: useAtomValue(emergencyStop.permissionAtom(environmentId)),
+    canDismissInspection: useAtomValue(dismissInspection.permissionAtom(environmentId)),
+    canAcceptWork: useAtomValue(acceptWork.permissionAtom(environmentId)),
+    setPolicy: invoke(registry, environmentId, setPolicy),
+    emergencyStop: invoke(registry, environmentId, emergencyStop),
+    dismissInspection: invoke(registry, environmentId, dismissInspection),
+    acceptWork: invoke(registry, environmentId, acceptWork),
     canChooseWorkerModel,
     decideOffer: invoke(registry, environmentId, decideOffer),
     canReadHome,

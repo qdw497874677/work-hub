@@ -1,5 +1,6 @@
 import {
   BotError,
+  BotPolicy,
   BotProfile,
   ModelSelection,
   ThreadId,
@@ -10,6 +11,7 @@ import {
   type BotHomeReadInput,
   type BotHomeSaveInput,
   type BotId,
+  type BotPolicyInput,
   type BotSetGrantInput,
   type BotUpdateInput,
   type ProjectId,
@@ -77,6 +79,9 @@ const make = Effect.gen(function* () {
     ),
   );
   const decodeProfile = Schema.decodeUnknownEffect(BotProfile);
+  const policyJson = Schema.fromJsonString(BotPolicy);
+  const decodePolicy = Schema.decodeEffect(policyJson);
+  const encodePolicy = Schema.encodeEffect(policyJson);
   const modelSelectionJson = Schema.fromJsonString(ModelSelection);
   const decodeModelSelection = Schema.decodeEffect(modelSelectionJson);
   const encodeModelSelection = Schema.encodeEffect(modelSelectionJson);
@@ -92,11 +97,16 @@ const make = Effect.gen(function* () {
     readonly home_thread_id: string | null;
     readonly created_at: string;
     readonly archived_at: string | null;
+    readonly policy_json: string | null;
+    readonly policy_revision: number;
   }
   const decode = (row: ProfileRow) =>
     database(
-      decodeModelSelection(row.model_selection_json).pipe(
-        Effect.flatMap((modelSelection) =>
+      Effect.all([
+        decodeModelSelection(row.model_selection_json),
+        row.policy_json == null ? Effect.undefined : decodePolicy(row.policy_json),
+      ]).pipe(
+        Effect.flatMap(([modelSelection, policy]) =>
           decodeProfile({
             id: row.id,
             handle: row.handle,
@@ -106,6 +116,7 @@ const make = Effect.gen(function* () {
             modelSelection,
             runtimeMode: row.runtime_mode,
             paused: row.paused !== 0,
+            ...(policy === undefined ? {} : { policy, policyRevision: row.policy_revision }),
             homeThreadId: row.home_thread_id,
             createdAt: row.created_at,
             ...(row.archived_at === null ? {} : { archivedAt: row.archived_at }),
@@ -278,6 +289,23 @@ const make = Effect.gen(function* () {
         RETURNING *
       `);
     return row === undefined ? yield* missing : yield* decode(row);
+  });
+  const setPolicy = Effect.fn("BotProfiles.setPolicy")(function* (input: BotPolicyInput) {
+    return yield* withAdmission(
+      Effect.gen(function* () {
+        yield* requireEnabled;
+        const policy = yield* database(encodePolicy(input.policy));
+        const [row] = yield* database(sql<ProfileRow>`
+          UPDATE bot_profiles SET policy_json = ${policy}, policy_revision = policy_revision + 1
+          WHERE id = ${input.botId} AND deleted_at IS NULL AND archived_at IS NULL
+            AND policy_revision = ${input.expectedRevision}
+          RETURNING *
+        `);
+        if (row === undefined)
+          return yield* fail("conflict", "Bot settings have changed. Reload before saving.");
+        return yield* decode(row);
+      }),
+    );
   });
   const setGrant = Effect.fn("BotProfiles.setGrant")(function* (input: BotSetGrantInput) {
     yield* withAdmission(
@@ -478,6 +506,7 @@ const make = Effect.gen(function* () {
     create,
     createLocked,
     updateLocked,
+    setPolicy,
     setGrant,
     prepare,
     openChat,

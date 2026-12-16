@@ -7,11 +7,15 @@ import {
   type BotArchiveInput,
   type BotCoordinateInput,
   type BotCreateInput,
+  type BotDismissInspectionInput,
+  type BotEmergencyStopInput,
   type BotLookupInput,
   type BotOfferDecision,
+  type BotPolicyInput,
   type BotSetGrantInput,
   type BotThreadBindingsInput,
   type ProjectId,
+  type BotWorkAcceptInput,
   type BotWorkCreateInput,
   type BotWorkLookupInput,
 } from "@t3tools/contracts";
@@ -30,6 +34,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import { makeBotActions } from "./BotActions.ts";
 import { readBotAttentionFailures } from "./BotAttention.ts";
 import { makeBotCoordination } from "./BotCoordination.ts";
+import { makeBotEmergencyStop } from "./BotEmergencyStop.ts";
+import { dismissBotInspection, readBotInspections } from "./BotInspections.ts";
 import { BotProfiles } from "./BotProfiles.ts";
 import { makeBotRoomAttachments } from "./BotRoomAttachments.ts";
 import { makeBotRooms } from "./BotRooms.ts";
@@ -94,6 +100,10 @@ const make = Effect.gen(function* () {
     cancel: native.cancel,
     hasReceipt: native.hasReceipt,
     admit: profiles.withAdmission,
+  });
+  const emergencyStop = yield* makeBotEmergencyStop({
+    profiles,
+    expireWaitingLocked: rooms.expireWaitingLocked,
   });
   const work = yield* makeBotWork({
     workerLimit: () =>
@@ -332,16 +342,32 @@ const make = Effect.gen(function* () {
       profiles.requireEnabled.pipe(
         Effect.andThen(readBotAttentionFailures()),
         Effect.flatMap((snapshot) =>
-          actions.offers.pipe(Effect.map((offers) => ({ ...snapshot, offers }))),
+          Effect.all([actions.offers, readBotInspections()]).pipe(
+            Effect.map(([offers, inspections]) => ({ ...snapshot, offers, ...inspections })),
+          ),
         ),
         Effect.provideService(SqlClient.SqlClient, sql),
       ),
     ),
     decideOffer: (input: BotOfferDecision) => changed(safe(actions.decideOffer(input))),
+    dismissInspection: (input: BotDismissInspectionInput) =>
+      changed(
+        safe(
+          profiles.withAdmission(
+            profiles.requireEnabled.pipe(
+              Effect.andThen(dismissBotInspection(input)),
+              Effect.provideService(SqlClient.SqlClient, sql),
+            ),
+          ),
+        ),
+      ),
     threadBindings: (input: BotThreadBindingsInput) =>
       safe(readBotThreadBindings(input).pipe(Effect.provideService(SqlClient.SqlClient, sql))),
     detail: ({ botId }: BotLookupInput) => profiles.detail(botId),
     create: (input: BotCreateInput) => changed(profiles.create(input)),
+    setPolicy: (input: BotPolicyInput) => changed(profiles.setPolicy(input)),
+    emergencyStop: (input: BotEmergencyStopInput) =>
+      safe(emergencyStop(input)).pipe(Effect.ensuring(notify)),
     update: (input: Parameters<typeof profiles.updateLocked>[0]) =>
       changed(update(input).pipe(Effect.tap(() => deliverOwnerAnswers()))),
     remove: (input: BotLookupInput) => safe(remove(input)),
@@ -364,8 +390,9 @@ const make = Effect.gen(function* () {
     activeWorkers: ({ botId, projectId }: BotLookupInput & { readonly projectId?: ProjectId }) =>
       safe(work.activeWorkers(botId, projectId)),
     createWork: (input: BotWorkCreateInput) => changed(safe(createWork(input))),
-    updateWork: (input: Parameters<typeof work.update>[0]) =>
-      changed(safe(work.update(input)).pipe(Effect.tap(() => deliverOwnerAnswers()))),
+    acceptWork: (input: BotWorkAcceptInput) => changed(safe(work.accept(input))),
+    updateWork: (input: Parameters<typeof work.update>[0], owner: boolean) =>
+      changed(safe(work.update(input, owner)).pipe(Effect.tap(() => deliverOwnerAnswers()))),
     dispatchWork: (input: Parameters<typeof work.dispatch>[0]) =>
       changed(safe(work.dispatch(input))),
     instructWork: (input: Parameters<typeof work.instruct>[0]) =>

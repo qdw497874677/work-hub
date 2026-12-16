@@ -1,9 +1,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { BotId, ProjectId } from "@t3tools/contracts";
+import {
+  BotError,
+  BotId,
+  CommandId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
@@ -11,11 +20,220 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import migration from "../persistence/Migrations/149_BotArchive.ts";
 import memoryMigration from "../persistence/Migrations/151_BotMemory.ts";
+import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as BotProfiles from "./BotProfiles.ts";
 import * as BotMemory from "./BotMemory.ts";
+import { makeBotEmergencyStop } from "./BotEmergencyStop.ts";
+
+it.effect(
+  "emergency stop snapshots owned runs and replays without pausing or stopping new runs",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* operationsMigration;
+      yield* sql`CREATE TABLE bot_chats (bot_id TEXT, thread_id TEXT)`;
+      yield* sql`CREATE TABLE bot_room_members (bot_id TEXT, thread_id TEXT)`;
+      yield* sql`CREATE TABLE bot_work (id TEXT, bot_id TEXT)`;
+      yield* sql`CREATE TABLE bot_work_workers (work_id TEXT, thread_id TEXT, message_id TEXT, state TEXT, run_id TEXT)`;
+      yield* sql`CREATE TABLE bot_worker_instructions (work_id TEXT, thread_id TEXT, message_id TEXT)`;
+      yield* sql`CREATE TABLE bot_room_deliveries (bot_id TEXT, thread_id TEXT, message_id TEXT, state TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, run_id TEXT, status TEXT, payload_json TEXT)`;
+      yield* sql`INSERT INTO bot_chats VALUES ('bot', 'home'), ('bot', 'old-home'), ('other', 'other')`;
+      yield* sql`INSERT INTO bot_room_members VALUES ('bot', 'room'), ('other', 'other-room')`;
+      yield* sql`INSERT INTO bot_work VALUES ('work', 'bot')`;
+      yield* sql`INSERT INTO bot_work_workers VALUES ('work', 'worker', 'missing', 'pending', NULL)`;
+      yield* sql`INSERT INTO bot_worker_instructions VALUES ('work', 'worker', 'missing-two'), ('work', 'worker', 'ambiguous')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
+      ('home','p','{}'), ('old-home','p','{}'), ('room','p','{}'), ('worker','p','{}'),
+      ('child','p','{"lineage":{"parentThreadId":"home","relationshipToParent":"subagent"}}'),
+      ('side','p','{"lineage":{"parentThreadId":"child","relationshipToParent":"fork","sideChat":true}}'),
+      ('linked-child','p','{"linkOrigin":{"sessionId":"remote"},"lineage":{"parentThreadId":"home","relationshipToParent":"subagent","sideChat":true}}'),
+      ('linked-descendant','p','{"lineage":{"parentThreadId":"linked-child","relationshipToParent":"subagent"}}'),
+      ('fork','p','{"lineage":{"parentThreadId":"home","relationshipToParent":"fork"}}'),
+      ('other','p','{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES
+      ('home','run-home','running','{}'), ('old-home','run-old','queued','{}'),
+      ('room','run-room','waiting','{}'), ('child','run-child','running','{}'),
+      ('side','run-side','running','{}'), ('fork','run-fork','running','{}'),
+      ('linked-child','run-linked','running','{}'), ('linked-descendant','run-linked-descendant','running','{}'),
+      ('other','run-other','running','{}')`;
+      let paused = false;
+      let expired = 0;
+      let enabled = true;
+      let exists = true;
+      const calls: Array<{ runId?: string; commandId: string }> = [];
+      const bot = {
+        id: BotId.make("bot"),
+        handle: "helper",
+        displayName: "Helper",
+        avatar: "",
+        purpose: "",
+        modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
+        runtimeMode: "full-access" as const,
+        paused: false,
+        homeThreadId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+      const profiles = {
+        withAdmission: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
+        get requireEnabled() {
+          return enabled
+            ? Effect.void
+            : Effect.fail(new BotError({ reason: "disabled", detail: "disabled" }));
+        },
+        getBot: () => Effect.succeed(exists ? bot : null),
+        updateLocked: () =>
+          Effect.sync(() => {
+            paused = true;
+            return bot;
+          }),
+      };
+      const stop = yield* makeBotEmergencyStop({
+        profiles,
+        expireWaitingLocked: () =>
+          Effect.sync(() => {
+            expired++;
+          }),
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeCrypto.layerDigest,
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              interruptThread: (input) => {
+                calls.push(input);
+                return input.runId === "run-room"
+                  ? Effect.fail(
+                      new ThreadManagement.ThreadManagementThreadNotFoundError({
+                        projectId: input.projectId,
+                        threadId: input.threadId,
+                      }),
+                    )
+                  : Effect.succeed({
+                      type: "interrupt_requested" as const,
+                      run: {
+                        id: input.runId ?? RunId.make("missing"),
+                        threadId: input.threadId,
+                        ordinal: 1,
+                        providerInstanceId: bot.modelSelection.instanceId,
+                        modelSelection: bot.modelSelection,
+                        providerThreadId: null,
+                        userMessageId: MessageId.make("message"),
+                        rootNodeId: null,
+                        activeAttemptId: null,
+                        status: "running" as const,
+                        requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                        startedAt: null,
+                        completedAt: null,
+                        checkpointId: null,
+                        contextHandoffId: null,
+                      },
+                      dispatch: { sequence: 1, storedEvents: [] },
+                    });
+              },
+            }),
+          ),
+        ),
+      );
+      const input = { botId: BotId.make("bot"), commandId: CommandId.make("stop") };
+      const first = yield* stop(input);
+      expect(paused).toBe(true);
+      expect(expired).toBe(1);
+      expect(first.runs.map((r) => [r.threadId, r.runId, r.status])).toEqual([
+        ["child", "run-child", "requested"],
+        ["home", "run-home", "requested"],
+        ["old-home", "run-old", "requested"],
+        ["room", "run-room", "failed"],
+        ["side", "run-side", "requested"],
+        ["worker", null, "unresolved"],
+        ["worker", null, "unresolved"],
+        ["worker", null, "unresolved"],
+      ]);
+      expect(first.runs.every((run) => !("messageId" in run))).toBe(true);
+      const firstCalls = [...calls];
+      paused = false;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'run-home'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('home','new-run','running','{}')`;
+      const replay = yield* stop(input);
+      expect(paused).toBe(false);
+      expect(expired).toBe(1);
+      expect(replay.runs.find((r) => r.runId === "run-home")?.status).toBe("terminal");
+      expect(replay.runs.some((r) => r.runId === "new-run")).toBe(false);
+      const replayCalls = calls.length;
+      enabled = false;
+      expect((yield* Effect.flip(stop(input))).reason).toBe("disabled");
+      enabled = true;
+      exists = false;
+      expect((yield* Effect.flip(stop(input))).reason).toBe("not-found");
+      exists = true;
+      expect(calls).toHaveLength(replayCalls);
+      expect(
+        calls
+          .slice(firstCalls.length)
+          .every((call) =>
+            firstCalls.some(
+              (firstCall) =>
+                firstCall.runId === call.runId && firstCall.commandId === call.commandId,
+            ),
+          ),
+      ).toBe(true);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES
+        ('worker','late-one','running','{"userMessageId":"missing"}'),
+        ('worker','late-two','queued','{"userMessageId":"missing-two"}'),
+        ('worker','unrelated','running','{"userMessageId":"new-message"}'),
+        ('worker','ambiguous-one','running','{"userMessageId":"ambiguous"}'),
+        ('worker','ambiguous-two','running','{"userMessageId":"ambiguous"}')`;
+      const late = yield* stop(input);
+      expect(late.runs.filter((run) => run.threadId === "worker")).toEqual([
+        { threadId: "worker", runId: null, status: "unresolved" },
+        { threadId: "worker", runId: "late-one", status: "requested" },
+        { threadId: "worker", runId: "late-two", status: "requested" },
+      ]);
+      expect(late.runs.every((run) => !("messageId" in run))).toBe(true);
+      expect(
+        calls.some((call) => call.runId === "unrelated" || call.runId?.startsWith("ambiguous")),
+      ).toBe(false);
+      const lateCalls = calls.filter(
+        (call) => call.runId === "late-one" || call.runId === "late-two",
+      );
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'late-one'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('worker','replacement','running','{"userMessageId":"missing"}')`;
+      const lateReplay = yield* stop(input);
+      expect(lateReplay.runs.find((run) => run.runId === "late-one")?.status).toBe("terminal");
+      expect(lateReplay.runs.find((run) => run.runId === "late-two")?.status).toBe("requested");
+      expect(calls.some((call) => call.runId === "replacement")).toBe(false);
+      expect(
+        calls.filter((call) => call.runId === "late-two").map((call) => call.commandId),
+      ).toEqual([
+        lateCalls.find((call) => call.runId === "late-two")?.commandId,
+        lateCalls.find((call) => call.runId === "late-two")?.commandId,
+      ]);
+      yield* sql`INSERT INTO bot_stop_snapshots VALUES ('legacy', 'bot', '[{"threadId":"worker","runId":null}]')`;
+      const legacy = yield* stop({ ...input, commandId: CommandId.make("legacy") });
+      expect(legacy.runs).toEqual([{ threadId: "worker", runId: null, status: "unresolved" }]);
+      expect((yield* Effect.flip(stop({ ...input, botId: BotId.make("other") }))).reason).toBe(
+        "conflict",
+      );
+      yield* sql`DROP TABLE bot_worker_instructions`;
+      paused = false;
+      expect(
+        (yield* Effect.flip(stop({ ...input, commandId: CommandId.make("failed-inspection") })))
+          .reason,
+      ).toBe("unavailable");
+      expect(paused).toBe(true);
+      expect(expired).toBe(2);
+      paused = false;
+      const incomplete = yield* Effect.flip(
+        stop({ ...input, commandId: CommandId.make("failed-inspection") }),
+      );
+      expect(incomplete.reason).toBe("unavailable");
+      expect(incomplete.detail).toContain("Send a new stop request");
+      expect(paused).toBe(false);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
 
 it.effect("scoped memory enforces current grants and rolls back with its transaction", () =>
   Effect.gen(function* () {
@@ -102,6 +320,7 @@ it.effect("archive survives reconstruction, invalidates deliveries, and restores
     yield* sql`CREATE TABLE bot_project_grants (bot_id TEXT, project_id TEXT, mode TEXT)`;
     yield* sql`CREATE TABLE bot_room_members (bot_id TEXT, active INTEGER)`;
     yield* migration;
+    yield* operationsMigration;
     const id = BotId.make("archive-bot");
     yield* sql`INSERT INTO bot_profiles (id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, paused, home_thread_id, created_at, deleted_at) VALUES (${id}, 'helper', 'Helper', '', '', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 0, NULL, '2026-01-01T00:00:00.000Z', NULL)`;
     yield* sql`INSERT INTO scheduled_tasks VALUES ('task', 1, '2026-12-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`;
@@ -132,6 +351,15 @@ it.effect("archive survives reconstruction, invalidates deliveries, and restores
     yield* Effect.gen(function* () {
       const profiles = yield* BotProfiles.BotProfiles;
       expect(yield* profiles.list).toHaveLength(1);
+      expect((yield* profiles.list)[0]?.policy).toBeUndefined();
+      expect((yield* profiles.list)[0]?.policyRevision).toBeUndefined();
+      const policy = { workerLimit: 3, workerModel: null, inspections: true };
+      const saved = yield* profiles.setPolicy({ botId: id, expectedRevision: 0, policy });
+      expect(saved.policy).toEqual(policy);
+      expect(saved.policyRevision).toBe(1);
+      expect(
+        (yield* Effect.flip(profiles.setPolicy({ botId: id, expectedRevision: 0, policy }))).reason,
+      ).toBe("conflict");
       yield* profiles.withAdmission(sql.withTransaction(profiles.archiveLocked(id, true)));
       expect(yield* profiles.list).toHaveLength(0);
       expect(yield* profiles.archived).toHaveLength(1);
@@ -143,6 +371,12 @@ it.effect("archive survives reconstruction, invalidates deliveries, and restores
     yield* Effect.gen(function* () {
       const profiles = yield* BotProfiles.BotProfiles;
       expect((yield* profiles.archived)[0]?.id).toBe(id);
+      expect((yield* profiles.archived)[0]?.policy).toEqual({
+        workerLimit: 3,
+        workerModel: null,
+        inspections: true,
+      });
+      expect((yield* profiles.archived)[0]?.policyRevision).toBe(1);
       expect(yield* profiles.getGrant(id, ProjectId.make("project"))).toBe("direct");
       yield* profiles.withAdmission(sql.withTransaction(profiles.archiveLocked(id, false)));
       expect((yield* profiles.list)[0]?.paused).toBe(true);

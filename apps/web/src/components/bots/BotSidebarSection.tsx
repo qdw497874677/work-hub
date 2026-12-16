@@ -39,6 +39,7 @@ import {
 } from "../ui/sidebar";
 import { Button } from "../ui/button";
 import { BotThreadIcon } from "./BotSidebarElements";
+import { botAttentionCount } from "./botAttentionRequests";
 import { useBotAttention, useBotCommands } from "./botCommands";
 import { useBotEnvironmentIds } from "./useBotEnvironmentIds";
 
@@ -54,15 +55,14 @@ export function BotSidebarSection() {
   );
   const shells = useQuietThreadShells();
   const attention = snapshot
-    ? snapshot.failures.length +
-      snapshot.waitingItems.length +
-      snapshot.pausedRoots.length +
-      (snapshot.offers?.length ?? 0) +
-      shells.filter(
-        (shell) =>
-          shell.environmentId === target &&
-          (shell.hasPendingApprovals || shell.hasPendingUserInput),
-      ).length
+    ? botAttentionCount(
+        snapshot,
+        shells.filter(
+          (shell) =>
+            shell.environmentId === target &&
+            (shell.hasPendingApprovals || shell.hasPendingUserInput),
+        ).length,
+      )
     : 0;
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const navigate = useNavigate();

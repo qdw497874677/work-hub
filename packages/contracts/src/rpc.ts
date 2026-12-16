@@ -73,6 +73,9 @@ import * as Schema from "effect/Schema";
 import {
   BotProfile,
   BotArchiveInput,
+  BotEmergencyStopInput,
+  BotEmergencyStopResult,
+  BotPolicyInput,
   BotCoordination,
   BotCoordinateInput,
   BotCoordinationLookup,
@@ -100,7 +103,12 @@ import {
   BotRoomRootInput,
   BotError,
 } from "./bot.ts";
-import { BotAttentionSnapshot, BotOfferDecision, BotOfferResult } from "./botAttention.ts";
+import {
+  BotAttentionSnapshot,
+  BotDismissInspectionInput,
+  BotOfferDecision,
+  BotOfferResult,
+} from "./botAttention.ts";
 import {
   BotWork,
   BotWorkDetail,
@@ -109,6 +117,7 @@ import {
   BotActiveWorker,
   BotWorkCreateInput,
   BotWorkUpdateInput,
+  BotWorkAcceptInput,
   BotWorkDispatchInput,
   BotWorkInstructInput,
   BotWorkStopInput,
@@ -777,6 +786,8 @@ export const WS_METHODS = {
   botsDetail: "bots.detail",
   botsCreate: "bots.create",
   botsUpdate: "bots.update",
+  botsSetPolicy: "bots.setPolicy",
+  botsEmergencyStop: "bots.emergencyStop",
   botsRemove: "bots.remove",
   botsChat: "bots.chat",
   botsReadHome: "bots.readHome",
@@ -795,6 +806,8 @@ export const WS_METHODS = {
   botsThreadBindings: "bots.threadBindings",
   botsAttentionFailures: "bots.attentionFailures",
   botsDecideOffer: "bots.decideOffer",
+  botsDismissInspection: "bots.dismissInspection",
+  botsAcceptWork: "bots.acceptWork",
   botsGetWork: "bots.getWork",
   botsCreateWork: "bots.createWork",
   botsUpdateWork: "bots.updateWork",
@@ -2836,6 +2849,16 @@ const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
   success: BotProfile,
   error: botRpcError,
 });
+const WsBotsSetPolicyRpc = Rpc.make(WS_METHODS.botsSetPolicy, {
+  payload: BotPolicyInput,
+  success: BotProfile,
+  error: botRpcError,
+});
+const WsBotsEmergencyStopRpc = Rpc.make(WS_METHODS.botsEmergencyStop, {
+  payload: BotEmergencyStopInput,
+  success: BotEmergencyStopResult,
+  error: botRpcError,
+});
 const WsBotsRemoveRpc = Rpc.make(WS_METHODS.botsRemove, {
   payload: BotLookupInput,
   error: botRpcError,
@@ -2921,6 +2944,15 @@ const WsBotsAttentionFailuresRpc = Rpc.make(WS_METHODS.botsAttentionFailures, {
 const WsBotsDecideOfferRpc = Rpc.make(WS_METHODS.botsDecideOffer, {
   payload: BotOfferDecision,
   success: BotOfferResult,
+  error: botRpcError,
+});
+const WsBotsDismissInspectionRpc = Rpc.make(WS_METHODS.botsDismissInspection, {
+  payload: BotDismissInspectionInput,
+  error: botRpcError,
+});
+const WsBotsAcceptWorkRpc = Rpc.make(WS_METHODS.botsAcceptWork, {
+  payload: BotWorkAcceptInput,
+  success: BotWork,
   error: botRpcError,
 });
 const WsBotsGetWorkRpc = Rpc.make(WS_METHODS.botsGetWork, {
@@ -3055,6 +3087,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsDetailRpc,
   WsBotsCreateRpc,
   WsBotsUpdateRpc,
+  WsBotsSetPolicyRpc,
+  WsBotsEmergencyStopRpc,
   WsBotsRemoveRpc,
   WsBotsChatRpc,
   WsBotsReadHomeRpc,
@@ -3073,6 +3107,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsThreadBindingsRpc,
   WsBotsAttentionFailuresRpc,
   WsBotsDecideOfferRpc,
+  WsBotsDismissInspectionRpc,
+  WsBotsAcceptWorkRpc,
   WsBotsGetWorkRpc,
   WsBotsCreateWorkRpc,
   WsBotsUpdateWorkRpc,

@@ -140,7 +140,7 @@ export const makeBotThreads = Effect.gen(function* () {
     }),
     findRun: Effect.fn("BotThreads.findRun")(function* (threadId: ThreadId, messageId: MessageId) {
       const { runs } = yield* threads
-        .getThreadRecords(threadId, ["runs"])
+        .getThreadRecords(threadId, ["runs"], { runForMessageId: messageId })
         .pipe(Effect.mapError(unavailable("Read bot runs")));
       const run = runs.find((candidate) => candidate.userMessageId === messageId);
       if (run === undefined) return null;

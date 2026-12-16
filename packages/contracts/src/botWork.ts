@@ -28,6 +28,19 @@ export const BotWorkStatus = Schema.Literals([
   "cancelled",
 ]);
 export type BotWorkStatus = typeof BotWorkStatus.Type;
+export const BotWorkProof = Schema.Struct({
+  threadId: ThreadId,
+  runId: RunId,
+  revision: TrimmedNonEmptyString,
+});
+export type BotWorkProof = typeof BotWorkProof.Type;
+export const BotWorkAcceptInput = Schema.Struct({
+  commandId: CommandId,
+  workId: BotWorkId,
+  proof: BotWorkProof,
+  comment: Schema.String.check(Schema.isMaxLength(4_000)),
+});
+export type BotWorkAcceptInput = typeof BotWorkAcceptInput.Type;
 export const BotWork = Schema.Struct({
   id: BotWorkId,
   botId: BotId,
@@ -38,6 +51,7 @@ export const BotWork = Schema.Struct({
   waitingReason: Schema.NullOr(Schema.String),
   source: Schema.NullOr(BotWorkSource),
   createdAt: IsoDateTime,
+  accepted: Schema.optionalKey(BotWorkProof),
 });
 export type BotWork = typeof BotWork.Type;
 export const BotWorkCreateInput = Schema.Struct({
@@ -113,6 +127,7 @@ export const BotWorker = Schema.Struct({
 export type BotWorker = typeof BotWorker.Type;
 export const BotWorkDetail = Schema.Struct({
   work: BotWork,
+  review: Schema.optionalKey(Schema.Struct({ proof: BotWorkProof, result: Schema.String })),
   events: Schema.Array(BotWorkEvent),
   workers: Schema.Array(BotWorker),
 });

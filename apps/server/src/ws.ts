@@ -53,6 +53,7 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
@@ -3298,6 +3299,14 @@ export const layerWsRpc = (
           Effect.flatMap(bots, (service) => service.create(input)),
         [WS_METHODS.botsUpdate]: (input) =>
           Effect.flatMap(bots, (service) => service.update(input)),
+        [WS_METHODS.botsSetPolicy]: (input) =>
+          Effect.flatMap(bots, (service) => service.setPolicy(input)),
+        [WS_METHODS.botsEmergencyStop]: (input) =>
+          Effect.flatMap(bots, (service) => service.emergencyStop(input)),
+        [WS_METHODS.botsDismissInspection]: (input) =>
+          Effect.flatMap(bots, (service) => service.dismissInspection(input)),
+        [WS_METHODS.botsAcceptWork]: (input) =>
+          Effect.flatMap(bots, (service) => service.acceptWork(input)),
         [WS_METHODS.botsRemove]: (input) =>
           Effect.flatMap(bots, (service) => service.remove(input)),
         [WS_METHODS.botsChat]: (input) => Effect.flatMap(bots, (service) => service.chat(input)),
@@ -3334,7 +3343,12 @@ export const layerWsRpc = (
         [WS_METHODS.botsCreateWork]: (input) =>
           Effect.flatMap(bots, (service) => service.createWork(input)),
         [WS_METHODS.botsUpdateWork]: (input) =>
-          Effect.flatMap(bots, (service) => service.updateWork(input)),
+          Effect.flatMap(bots, (service) =>
+            service.updateWork(
+              input,
+              AuthStandardClientScopes.every((scope) => currentSession.scopes.includes(scope)),
+            ),
+          ),
         [WS_METHODS.botsDispatchWork]: (input) =>
           Effect.flatMap(bots, (service) => service.dispatchWork(input)),
         [WS_METHODS.botsInstructWork]: (input) =>

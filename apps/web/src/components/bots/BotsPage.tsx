@@ -74,12 +74,14 @@ import { BotActiveWorkers } from "./BotActiveWorkers";
 import { BotAttention } from "./BotAttention";
 import { BotHomeEditor } from "./BotHomeEditor";
 import { BotItems } from "./BotItems";
+import { BotEmergencyStop, BotPolicySettings } from "./BotOperations";
 import { BotAvatarBadge, BotProfileForm, NewBotDialog } from "./BotProfileForm";
 import { BotRooms } from "./BotRooms";
 import { BotSchedules } from "./BotSchedules";
 import { BotTemplateActions, BotTemplates } from "./BotTemplates";
 import type { BotTemplate } from "./botTemplateCodec";
 import { useBotAttention, useBotCommands } from "./botCommands";
+import { botAttentionCount } from "./botAttentionRequests";
 import { botDirectoryAttentionCounts, suggestBotHandle } from "./botPresentation";
 import { loadBotRequestBindings } from "./botRequestBindings";
 import { isBotHomeProjectId } from "./botSidebar";
@@ -243,14 +245,7 @@ function BotsWorkspace({
   const [chatCommand] = useState(createRetryableItemCommand);
 
   const pendingCount = new Set(pendingIds).size;
-  const attentionCount =
-    attention === null
-      ? null
-      : pendingCount +
-        (attention.offers?.length ?? 0) +
-        attention.failures.length +
-        attention.waitingItems.length +
-        attention.pausedRoots.length;
+  const attentionCount = attention === null ? null : botAttentionCount(attention, pendingCount);
   const botAttentionCounts = botDirectoryAttentionCounts(attention, pendingBindings);
 
   async function refresh() {
@@ -931,7 +926,7 @@ function BotsWorkspace({
               {section === "settings" ? (
                 <div className="max-w-3xl space-y-8">
                   <BotProfileForm
-                    key={bot.id}
+                    key={`profile:${bot.id}`}
                     variant="settings"
                     environmentId={environmentId}
                     bot={bot}
@@ -942,6 +937,26 @@ function BotsWorkspace({
                       await refresh();
                       setDetail(await commands.detail({ botId: bot.id }));
                       openSection("home", bot.id);
+                    }}
+                  />
+
+                  <BotPolicySettings
+                    key={`policy:${bot.id}`}
+                    environmentId={environmentId}
+                    bot={bot}
+                    onRefresh={async () => {
+                      await refresh();
+                      setDetail(await commands.detail({ botId: bot.id }));
+                    }}
+                  />
+
+                  <BotEmergencyStop
+                    key={`stop:${bot.id}`}
+                    environmentId={environmentId}
+                    bot={bot}
+                    onRefresh={async () => {
+                      await refresh();
+                      setDetail(await commands.detail({ botId: bot.id }));
                     }}
                   />
 

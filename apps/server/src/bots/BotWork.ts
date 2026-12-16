@@ -18,6 +18,7 @@ import {
   BotWorkId,
   ModelSelection,
   type BotWorkCreateInput,
+  type BotWorkAcceptInput,
   type BotWorkInstructInput,
   type BotWorkSource,
   type BotWorkStopInput,
@@ -29,9 +30,11 @@ import * as DateTime from "effect/DateTime";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import { makeBotThreads } from "./BotThreads.ts";
 
 type Dependencies = {
@@ -109,6 +112,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const projects = yield* ProjectService.ProjectService;
   const botThreads = yield* makeBotThreads;
   const reconcileLock = yield* Semaphore.make(1);
 
@@ -132,6 +136,78 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         detail: "Project grant does not permit this work.",
       });
     return bot;
+  });
+  const review = Effect.fn("BotWork.review")(function* (work: BotWork) {
+    if (work.status === "waiting-owner" || work.status === "done" || work.status === "cancelled")
+      return undefined;
+    const workers =
+      yield* sql<WorkerRow>`SELECT * FROM bot_work_workers WHERE work_id = ${work.id} ORDER BY rowid DESC LIMIT 201`;
+    if (workers.length === 0 || workers.length > 200) return undefined;
+    if (workers[0]?.state === "failed" && workers[0].run_id === null) return undefined;
+    const project = yield* projects
+      .getById(work.projectId)
+      .pipe(Effect.mapError(unavailable("Read project")));
+    if (
+      Option.isNone(project) ||
+      project.value.deletedAt !== null ||
+      project.value.archivedAt != null
+    )
+      return undefined;
+    if ((yield* Effect.result(authorize(work)))._tag === "Failure") return undefined;
+    const candidates: Array<{
+      threadId: ThreadId;
+      messageId: MessageId;
+      time: number;
+      ordinal: number;
+    }> = [];
+    for (const row of workers) {
+      if (row.state === "failed" && row.run_id === null) continue;
+      const threadId = ThreadId.make(row.thread_id);
+      const instructions =
+        yield* sql<InstructionRow>`SELECT * FROM bot_worker_instructions WHERE work_id = ${work.id} AND thread_id = ${threadId} ORDER BY rowid DESC LIMIT 201`;
+      if (instructions.length > 200) return undefined;
+      const messageId = MessageId.make(instructions[0]?.message_id ?? row.message_id);
+      const { runs } = yield* threads
+        .getThreadRecords(threadId, ["runs"], {
+          latestRunLimit: 201,
+          runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
+        })
+        .pipe(Effect.mapError(unavailable("Read worker runs")));
+      const runMessages = new Set(runs.map((run) => run.userMessageId));
+      if (
+        !runMessages.has(MessageId.make(row.message_id)) ||
+        instructions.some((instruction) => !runMessages.has(MessageId.make(instruction.message_id)))
+      )
+        return undefined;
+      const latest = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+      if (!latest || latest.userMessageId !== messageId) return undefined;
+      if (
+        runs.some((run) =>
+          ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
+        )
+      )
+        return undefined;
+      candidates.push({
+        threadId,
+        messageId,
+        time: DateTime.toEpochMillis(latest.requestedAt),
+        ordinal: latest.ordinal,
+      });
+    }
+    const candidate = candidates.toSorted(
+      (a, b) => b.time - a.time || b.ordinal - a.ordinal || b.threadId.localeCompare(a.threadId),
+    )[0];
+    if (!candidate) return undefined;
+    const found = yield* botThreads.findRun(candidate.threadId, candidate.messageId);
+    if (!found || found.state !== "completed" || !found.reply?.trim()) return undefined;
+    return {
+      proof: {
+        threadId: candidate.threadId,
+        runId: found.runId,
+        revision: key(candidate.threadId, found.runId, found.reply),
+      },
+      result: found.reply,
+    };
   });
   // The caller must hold deps.withAdmission when using the Locked variants.
   const createLocked = Effect.fn("BotWork.createLocked")(function* (input: BotWorkCreateInput) {
@@ -201,7 +277,8 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     const decodedEvents = yield* Effect.forEach(events, (r) =>
       decodeEvent(r.data).pipe(Effect.mapError(unavailable("Decode work event"))),
     );
-    return { work, events: decodedEvents, workers };
+    const candidate = yield* review(work);
+    return { work, ...(candidate ? { review: candidate } : {}), events: decodedEvents, workers };
   });
   const updateImpl = Effect.fn("BotWork.updateImpl")(function* (
     input: BotWorkUpdateInput,
@@ -214,8 +291,36 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         const prior = yield* sql<{
           command_id: string;
         }>`SELECT command_id FROM bot_work_events WHERE command_id = ${input.commandId}`;
-        if (prior[0]) return work;
-        const value = { ...work, status: input.status, waitingReason: input.waitingReason };
+        if (prior[0]) {
+          const acceptance =
+            yield* sql`SELECT 1 FROM bot_work_acceptances WHERE command_id = ${input.commandId}`;
+          if (acceptance.length)
+            return yield* new BotError({
+              reason: "conflict",
+              detail: "Command is already in use.",
+            });
+          return work;
+        }
+        if (!owner && (work.status === "done" || work.status === "cancelled"))
+          return yield* new BotError({
+            reason: "conflict",
+            detail: "Only the owner can reopen closed work.",
+          });
+        if (input.status === "done") {
+          const rows =
+            yield* sql`SELECT 1 FROM bot_work_workers WHERE work_id = ${work.id} LIMIT 1`;
+          if (!owner || rows.length > 0)
+            return yield* new BotError({
+              reason: "conflict",
+              detail: "Worker work requires owner acceptance.",
+            });
+        }
+        const { accepted: _accepted, ...withoutAcceptance } = work;
+        const value: BotWork = {
+          ...withoutAcceptance,
+          status: input.status,
+          waitingReason: input.waitingReason,
+        };
         const event: BotWorkEvent = {
           commandId: input.commandId,
           kind: "update",
@@ -239,7 +344,76 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     );
   });
   const updateLocked = (input: BotWorkUpdateInput) => updateImpl(input, false);
-  const update = (input: BotWorkUpdateInput) => deps.withAdmission(updateImpl(input, true));
+  const update = (input: BotWorkUpdateInput, owner: boolean) =>
+    deps.withAdmission(updateImpl(input, owner));
+  const accept = (input: BotWorkAcceptInput) =>
+    deps.withAdmission(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* deps.requireEnabled;
+          const request = encodeKey([
+            input.workId,
+            input.proof.threadId,
+            input.proof.runId,
+            input.proof.revision,
+            input.comment,
+          ]);
+          const prior = yield* sql<{
+            work_id: string;
+            request: string;
+            result: string;
+          }>`SELECT work_id, request, result FROM bot_work_acceptances WHERE command_id = ${input.commandId}`;
+          if (prior[0]) {
+            if (prior[0].request !== request || prior[0].work_id !== input.workId)
+              return yield* new BotError({
+                reason: "conflict",
+                detail: "Acceptance command is already bound to another request.",
+              });
+            return yield* decodeWork(prior[0].result).pipe(
+              Effect.mapError(unavailable("Decode acceptance")),
+            );
+          }
+          const eventPrior =
+            yield* sql`SELECT 1 FROM bot_work_events WHERE command_id = ${input.commandId}`;
+          if (eventPrior.length)
+            return yield* new BotError({
+              reason: "conflict",
+              detail: "Acceptance command is already in use.",
+            });
+          const work = yield* read(input.workId);
+          if (work.status === "done" || work.status === "cancelled")
+            return yield* new BotError({ reason: "conflict", detail: "Work is closed." });
+          const current = yield* review(work);
+          if (
+            !current ||
+            current.proof.threadId !== input.proof.threadId ||
+            current.proof.runId !== input.proof.runId ||
+            current.proof.revision !== input.proof.revision
+          )
+            return yield* new BotError({
+              reason: "conflict",
+              detail: "Worker result is no longer available for acceptance.",
+            });
+          const value: BotWork = {
+            ...work,
+            status: "done",
+            waitingReason: null,
+            accepted: current.proof,
+          };
+          const data = yield* encodeWork(value).pipe(Effect.mapError(unavailable("Encode work")));
+          const eventData = yield* encodeEvent({
+            commandId: input.commandId,
+            kind: "update",
+            text: input.comment,
+            createdAt: DateTime.formatIso(yield* DateTime.now),
+          }).pipe(Effect.mapError(unavailable("Encode work event")));
+          yield* sql`UPDATE bot_work SET data = ${data} WHERE id = ${work.id}`;
+          yield* sql`INSERT INTO bot_work_events (command_id, work_id, data) VALUES (${input.commandId}, ${work.id}, ${eventData})`;
+          yield* sql`INSERT INTO bot_work_acceptances (command_id, work_id, request, result) VALUES (${input.commandId}, ${work.id}, ${request}, ${data})`;
+          return value;
+        }),
+      ),
+    );
   const activeWorkers = Effect.fn("BotWork.activeWorkers")(function* (
     botId: BotId,
     projectId?: ProjectId,
@@ -284,7 +458,9 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     const active = yield* activeWorkers(botId);
     const occupied = new Set(active.map((item) => item.threadId));
     if (threadId !== undefined && occupied.has(threadId)) return;
-    const limit = deps.workerLimit ? yield* deps.workerLimit(botId) : 3;
+    const ceiling = deps.workerLimit ? yield* deps.workerLimit(botId) : 3;
+    const bot = yield* deps.requireActive(botId);
+    const limit = Math.min(ceiling, bot.policy?.workerLimit ?? ceiling);
     if (!Number.isSafeInteger(limit) || limit < 0)
       return yield* invalid("Worker limit is invalid.");
     if (occupied.size >= limit)
@@ -329,6 +505,8 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         yield* sql`UPDATE bot_work_workers SET run_id = ${run.runId} WHERE command_id = ${input.commandId}`;
       return { threadId, runId: run?.runId ?? null };
     }
+    if (work.status === "done" || work.status === "cancelled")
+      return yield* new BotError({ reason: "conflict", detail: "Work is closed." });
     const expectedMode = prior[0]?.runtime_mode ?? input.expectedRuntimeMode;
     if (expectedMode !== undefined && expectedMode !== bot.runtimeMode)
       return yield* new BotError({
@@ -339,7 +517,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
       ? yield* Schema.decodeEffect(modelSelectionJson)(prior[0].model_selection).pipe(
           Effect.mapError(unavailable("Decode worker model")),
         )
-      : (input.modelSelection ?? bot.modelSelection);
+      : (input.modelSelection ?? (!owner ? bot.policy?.workerModel : null) ?? bot.modelSelection);
     if (!direct) {
       if (yield* managedFolders.isScratchProject(work.projectId))
         return yield* invalid("This project does not support isolated worktrees.");
@@ -430,6 +608,11 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
             reason: "conflict",
             detail: "Instruction command is already bound to another request.",
           });
+        if (
+          (work.status === "done" || work.status === "cancelled") &&
+          (!prior[0] || !(yield* threads.hasReceipt(input.commandId)))
+        )
+          return yield* new BotError({ reason: "conflict", detail: "Work is closed." });
         if (!prior[0]) {
           yield* requireSlot(work.botId, input.threadId);
           yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES (${input.commandId}, ${work.id}, ${input.threadId}, ${messageId}, ${input.text})`;
@@ -645,6 +828,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     list,
     get,
     update,
+    accept,
     updateLocked,
     dispatch,
     dispatchLocked,

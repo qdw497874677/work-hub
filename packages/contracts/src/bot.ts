@@ -5,6 +5,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -59,11 +60,40 @@ const BotIdentityFields = {
   runtimeMode: RuntimeMode,
 };
 
+export const BotPolicy = Schema.Struct({
+  workerLimit: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))),
+  workerModel: Schema.NullOr(ModelSelection),
+  inspections: Schema.Boolean,
+});
+export type BotPolicy = typeof BotPolicy.Type;
+export const BotPolicyInput = Schema.Struct({
+  botId: BotId,
+  expectedRevision: NonNegativeInt,
+  policy: BotPolicy,
+});
+export type BotPolicyInput = typeof BotPolicyInput.Type;
+
+export const BotEmergencyStopInput = Schema.Struct({ botId: BotId, commandId: CommandId });
+export type BotEmergencyStopInput = typeof BotEmergencyStopInput.Type;
+export const BotEmergencyStopResult = Schema.Struct({
+  botId: BotId,
+  runs: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      runId: Schema.NullOr(RunId),
+      status: Schema.Literals(["requested", "terminal", "failed", "unresolved"]),
+    }),
+  ),
+});
+export type BotEmergencyStopResult = typeof BotEmergencyStopResult.Type;
+
 export const BotProfile = Schema.Struct({
   id: BotId,
   handle: BotHandle,
   ...BotIdentityFields,
   paused: Schema.Boolean,
+  policy: Schema.optionalKey(BotPolicy),
+  policyRevision: Schema.optionalKey(NonNegativeInt),
   archivedAt: Schema.optionalKey(IsoDateTime),
   homeThreadId: Schema.NullOr(ThreadId),
   createdAt: IsoDateTime,

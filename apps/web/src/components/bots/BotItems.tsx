@@ -137,6 +137,7 @@ export function BotItems({
   const updateCommand = useRef(createRetryableItemCommand());
   const dispatchCommand = useRef(createRetryableItemCommand());
   const createCommand = useRef(createRetryableItemCommand());
+  const acceptCommand = useRef(createRetryableItemCommand());
   const acting = useRef(false);
 
   const openThread = (threadId: ThreadId) =>
@@ -202,6 +203,10 @@ export function BotItems({
   }, [commands, bot.bot.id, selected, initialWorkId, initializedWork]);
 
   const selectedWork = detail?.work.id === selected ? detail : null;
+  const closed = selectedWork?.work.status === "done" || selectedWork?.work.status === "cancelled";
+  const canUpdate = commands.canWrite && (!closed || commands.canAcceptWork);
+  const canMarkDone = commands.canAcceptWork && selectedWork?.workers.length === 0;
+  const canSaveProgress = canUpdate && !busy && (status !== "done" || canMarkDone);
   const selectedModel = retryModel ?? workerModel ?? bot.bot.modelSelection;
   const selectedProvider = entries.find((entry) => entry.instanceId === selectedModel.instanceId);
   const modelOptions = getCustomModelOptionsByInstance(
@@ -297,7 +302,9 @@ export function BotItems({
           <SettingsGroup className="p-4" divided={false}>
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-base font-semibold">{selectedWork.work.title}</h3>
+                <h3 className="min-w-0 break-words [overflow-wrap:anywhere] text-base font-semibold">
+                  {selectedWork.work.title}
+                </h3>
                 <Badge variant={statusBadgeVariant(selectedWork.work.status)} size="sm">
                   <Status value={selectedWork.work.status} />
                 </Badge>
@@ -305,11 +312,36 @@ export function BotItems({
               <p className="text-xs text-muted-foreground">
                 {projectLabel(selectedWork.work.projectId)}
               </p>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">
+              <p className="text-xs font-medium text-muted-foreground">
+                <T>Completion criteria</T>
+              </p>
+              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed">
                 {selectedWork.work.acceptance}
               </p>
+              {selectedWork.work.accepted ? (
+                <div className="space-y-1 text-sm">
+                  <p className="font-medium">
+                    <T>Accepted result</T>
+                  </p>
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">
+                      <T>Acceptance proof</T>
+                    </summary>
+                    <p className="break-all">
+                      {selectedWork.work.accepted.runId} · {selectedWork.work.accepted.revision}
+                    </p>
+                  </details>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openThread(selectedWork.work.accepted!.threadId)}
+                  >
+                    <T>Open accepted worker</T>
+                  </Button>
+                </div>
+              ) : null}
               {selectedWork.work.waitingReason ? (
-                <div className="rounded-md border border-warning/30 bg-warning/8 px-3 py-2 text-sm text-warning-foreground">
+                <div className="rounded-md border border-warning/30 bg-warning/8 px-3 py-2 text-sm break-words [overflow-wrap:anywhere] text-warning-foreground">
                   <span className="font-medium">
                     <T>Waiting reason:</T>{" "}
                   </span>
@@ -319,6 +351,62 @@ export function BotItems({
             </div>
           </SettingsGroup>
 
+          {selectedWork.review && !closed ? (
+            <SettingsSection title={gt`Review result`} variant="plain">
+              <SettingsGroup className="space-y-3 p-4" divided={false}>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">
+                    <T>Worker result</T>
+                  </p>
+                  <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">
+                    {selectedWork.review.result}
+                  </p>
+                </div>
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">
+                    <T>Result proof</T>
+                  </summary>
+                  <p className="break-all">
+                    {selectedWork.review.proof.runId} · {selectedWork.review.proof.revision}
+                  </p>
+                </details>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openThread(selectedWork.review!.proof.threadId)}
+                  >
+                    <T>Open worker run</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!commands.canAcceptWork || busy}
+                    onClick={() =>
+                      void act(async () => {
+                        if (!selectedWork.review) return;
+                        await acceptCommand.current.run(
+                          {
+                            workId: selectedWork.work.id,
+                            proof: selectedWork.review.proof,
+                            comment: "",
+                          },
+                          commands.acceptWork,
+                        );
+                        setStatus("done");
+                        await refresh();
+                      })
+                    }
+                  >
+                    <T>Accept result</T>
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <T>To request changes, send a follow-up instruction to the worker below.</T>
+                </p>
+              </SettingsGroup>
+            </SettingsSection>
+          ) : null}
+
           <SettingsSection title={gt`Progress`} variant="plain">
             {selectedWork.events.length > 0 ? (
               <SettingsGroup className="divide-y">
@@ -327,7 +415,9 @@ export function BotItems({
                     <time className="block text-xs text-muted-foreground">
                       {new Date(event.createdAt).toLocaleString()}
                     </time>
-                    <p className="whitespace-pre-wrap">{event.text}</p>
+                    <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                      {event.text}
+                    </p>
                   </div>
                 ))}
               </SettingsGroup>
@@ -337,6 +427,7 @@ export function BotItems({
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (!canSaveProgress) return;
                   void act(async () => {
                     await updateCommand.current.run(
                       {
@@ -365,7 +456,7 @@ export function BotItems({
                     </Label>
                     <Select
                       value={status}
-                      disabled={busy}
+                      disabled={!canUpdate || busy}
                       onValueChange={(v) => {
                         if (v && statuses.includes(v)) {
                           if (v !== status) updateCommand.current.invalidate();
@@ -379,11 +470,13 @@ export function BotItems({
                         </SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
-                        {statuses.map((s) => (
-                          <SelectItem key={s} value={s}>
-                            <Status value={s} />
-                          </SelectItem>
-                        ))}
+                        {statuses
+                          .filter((s) => s !== "done" || canMarkDone)
+                          .map((s) => (
+                            <SelectItem key={s} value={s}>
+                              <Status value={s} />
+                            </SelectItem>
+                          ))}
                       </SelectPopup>
                     </Select>
                   </div>
@@ -393,7 +486,7 @@ export function BotItems({
                     </Label>
                     <Input
                       id="item-waiting-reason"
-                      disabled={busy}
+                      disabled={!canUpdate || busy}
                       placeholder={gt`Optional`}
                       value={reason}
                       onChange={(e) => {
@@ -409,7 +502,7 @@ export function BotItems({
                   </Label>
                   <Textarea
                     id="item-comment"
-                    disabled={busy}
+                    disabled={!canUpdate || busy}
                     rows={2}
                     placeholder={gt`Add a progress update (optional)`}
                     value={comment}
@@ -419,7 +512,7 @@ export function BotItems({
                     }}
                   />
                 </div>
-                <Button type="submit" size="sm" disabled={!commands.canWrite || busy}>
+                <Button type="submit" size="sm" disabled={!canSaveProgress}>
                   <T>Update item</T>
                 </Button>
               </form>
@@ -455,7 +548,7 @@ export function BotItems({
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (acting.current || !canLaunchModel) return;
+                  if (acting.current || !canLaunchModel || closed) return;
                   void act(async () => {
                     if (mode === "direct") {
                       const prompt = gt`Start this worker in the original project directory?`;
@@ -496,9 +589,14 @@ export function BotItems({
                     </Badge>
                   ) : null}
                 </div>
+                {closed ? (
+                  <p className="text-xs text-muted-foreground">
+                    <T>Reopen this item before starting a worker or sending instructions.</T>
+                  </p>
+                ) : null}
                 <Textarea
                   required
-                  disabled={busy}
+                  disabled={busy || closed}
                   rows={3}
                   aria-label={gt`Instructions`}
                   placeholder={gt`Give the worker clear instructions for this item...`}
@@ -635,6 +733,7 @@ export function BotItems({
                     !commands.canWrite ||
                     busy ||
                     bot.bot.paused ||
+                    closed ||
                     !grant ||
                     !canLaunchModel ||
                     (mode === "direct" && grant.mode !== "direct") ||
@@ -911,7 +1010,9 @@ function WorkerRow({
           </Button>
         </div>
         {worker.result ? (
-          <p className="whitespace-pre-wrap text-sm leading-relaxed">{worker.result}</p>
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed">
+            {worker.result}
+          </p>
         ) : null}
         {worker.deliveryError ? (
           <p className="text-sm text-destructive">{worker.deliveryError}</p>
@@ -947,6 +1048,7 @@ function WorkerRow({
           className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
+            if (detail.work.status === "done" || detail.work.status === "cancelled") return;
             void act(async () => {
               await instructCommand.current.run(
                 {
@@ -961,7 +1063,7 @@ function WorkerRow({
           }}
         >
           <Input
-            disabled={busy}
+            disabled={busy || detail.work.status === "done" || detail.work.status === "cancelled"}
             aria-label={gt`Additional instruction`}
             placeholder={gt`Send follow-up instructions to this worker...`}
             value={text}
@@ -970,7 +1072,17 @@ function WorkerRow({
               setText(e.target.value);
             }}
           />
-          <Button type="submit" size="sm" disabled={!canWrite || busy || !text.trim()}>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={
+              !canWrite ||
+              busy ||
+              detail.work.status === "done" ||
+              detail.work.status === "cancelled" ||
+              !text.trim()
+            }
+          >
             <T>Send</T>
           </Button>
         </form>

@@ -17,11 +17,13 @@ import {
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import migration from "../persistence/Migrations/134_BotWork.ts";
 import answerMigration from "../persistence/Migrations/138_BotWorkOwnerAnswers.ts";
 import reservationMigration from "../persistence/Migrations/148_BotWorkerReservations.ts";
+import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -56,6 +58,12 @@ it.effect(
       let messageId = "";
       let completed = false;
       let stopped = false;
+      let superseded = false;
+      let followup = false;
+      let earlierActive = false;
+      let projectLive = true;
+      let projectArchived = false;
+      let reply = "finished";
       let deliveryAttempts = 0;
       const answers: Array<{
         commandId: CommandId;
@@ -101,11 +109,39 @@ it.effect(
                       ? [
                           {
                             id: runId,
+                            ordinal: 1,
+                            requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
                             userMessageId: messageId,
                             status: stopped ? "cancelled" : completed ? "completed" : "running",
                             activeAttemptId: "attempt",
                             providerThreadId: "provider-thread",
                           },
+                          ...(superseded
+                            ? [
+                                {
+                                  id: RunId.make("newer"),
+                                  userMessageId: MessageId.make(
+                                    followup ? "followup-message" : "newer-message",
+                                  ),
+                                  ordinal: 2,
+                                  requestedAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+                                  status: followup ? "completed" : "running",
+                                  activeAttemptId: "attempt",
+                                  providerThreadId: "provider-thread",
+                                },
+                              ]
+                            : []),
+                          ...(earlierActive
+                            ? [
+                                {
+                                  id: RunId.make("earlier"),
+                                  userMessageId: MessageId.make("earlier-message"),
+                                  ordinal: 0,
+                                  requestedAt: DateTime.makeUnsafe("2025-01-01T00:00:00.000Z"),
+                                  status: "running",
+                                },
+                              ]
+                            : []),
                         ]
                       : [],
                   }
@@ -123,12 +159,12 @@ it.effect(
                     turnItems: [
                       {
                         type: "assistant_message",
-                        runId,
+                        runId: followup ? RunId.make("newer") : runId,
                         phase: "final_answer",
                         status: "completed",
                         ordinal: 1,
                         streaming: false,
-                        text: "finished",
+                        text: reply,
                         messageId: "result-message",
                         providerTurnId: "provider-turn",
                       },
@@ -141,7 +177,17 @@ it.effect(
           isScratchProject: () => Effect.succeed(false),
           folderForBotWorker: ({ threadId }) => Effect.succeed(`/workers/${threadId}`),
         }),
-        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeed(
+              projectLive
+                ? Option.some({
+                    deletedAt: null,
+                    archivedAt: projectArchived ? "2026-01-01T00:00:00.000Z" : null,
+                  } as never)
+                : Option.none(),
+            ),
+        }),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
         NodeCrypto.layerDigest,
         NodeSqliteClient.layer({ filename: ":memory:" }),
@@ -150,6 +196,8 @@ it.effect(
         yield* migration;
         yield* answerMigration;
         yield* reservationMigration;
+        const db = yield* SqlClient.SqlClient;
+        yield* operationsMigration;
         const admission = yield* Semaphore.make(1);
         let admissionCalls = 0;
         const withAdmission: typeof admission.withPermit = (effect) => {
@@ -205,7 +253,7 @@ it.effect(
         };
         expect(yield* withAdmission(service.updateLocked(updateInput))).toEqual(work);
         expect(admissionCalls).toBe(3);
-        expect(yield* service.update(updateInput)).toEqual(work);
+        expect(yield* service.update(updateInput, false)).toEqual(work);
         expect(admissionCalls).toBe(4);
         expect((yield* withAdmission(service.get(work.id))).work).toEqual(work);
         expect(admissionCalls).toBe(5);
@@ -250,6 +298,90 @@ it.effect(
         expect(detail.work.status).toBe("open");
         expect(detail.events.map((event) => event.text)).toEqual(["Checked", "finished"]);
         expect(detail.workers[0]?.deliveryError).toBe("offline");
+        expect(detail.review?.result).toBe("finished");
+        const acceptInput = {
+          commandId: CommandId.make("accept"),
+          workId: work.id,
+          proof: detail.review!.proof,
+          comment: "Approved",
+        };
+        reply = " ";
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
+        reply = "finished";
+        earlierActive = true;
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        earlierActive = false;
+        superseded = true;
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
+        superseded = false;
+        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES ('followup', ${work.id}, ${dispatched.threadId}, 'followup-message', 'Continue')`;
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        superseded = true;
+        followup = true;
+        expect((yield* service.get(work.id)).review?.proof.runId).toBe("newer");
+        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES ('missing', ${work.id}, ${dispatched.threadId}, 'missing-message', 'Continue')`;
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        yield* db`DELETE FROM bot_worker_instructions WHERE command_id = 'missing'`;
+        expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
+        yield* db`DELETE FROM bot_worker_instructions WHERE command_id = 'followup'`;
+        followup = false;
+        superseded = false;
+        projectLive = false;
+        expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
+        projectLive = true;
+        projectArchived = true;
+        expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
+        projectArchived = false;
+        yield* db`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, request) VALUES ('failed-later', ${work.id}, 'failed-thread', 'failed-message', 'failed', '{}')`;
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        yield* db`DELETE FROM bot_work_workers WHERE command_id = 'failed-later'`;
+        expect(
+          (yield* service
+            .update({ ...updateInput, commandId: CommandId.make("bypass"), status: "done" }, true)
+            .pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* withAdmission(
+            service.updateLocked({
+              ...updateInput,
+              commandId: CommandId.make("bot-bypass"),
+              status: "done",
+            }),
+          ).pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        grant = null;
+        expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
+        grant = "worktree";
+        const accepted = yield* service.accept(acceptInput);
+        expect(accepted.accepted).toEqual(acceptInput.proof);
+        expect((yield* service.get(work.id)).review).toBeUndefined();
+        expect(
+          (yield* withAdmission(
+            service.updateLocked({ ...updateInput, commandId: CommandId.make("bot-reopen") }),
+          ).pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* service
+            .update({ ...updateInput, commandId: CommandId.make("limited-reopen") }, false)
+            .pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        expect((yield* service.get(work.id)).work.accepted).toEqual(acceptInput.proof);
+        expect(yield* service.accept(acceptInput)).toEqual(accepted);
+        expect(
+          (yield* service.accept({ ...acceptInput, comment: "changed" }).pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* service
+            .dispatch({ ...input, commandId: CommandId.make("closed") })
+            .pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        expect(yield* service.dispatch(input)).toEqual(dispatched);
+        expect(
+          (yield* service.update({ ...updateInput, commandId: CommandId.make("reopen") }, true))
+            .accepted,
+        ).toBeUndefined();
         yield* service.reconcile();
         yield* service.reconcile();
         detail = yield* service.get(work.id);
@@ -265,6 +397,7 @@ it.effect(
           comment: "Question",
         };
         yield* withAdmission(service.updateLocked(waiting));
+        expect((yield* service.get(work.id)).review).toBeUndefined();
         yield* withAdmission(
           service.updateLocked({
             ...waiting,
@@ -281,17 +414,20 @@ it.effect(
           waitingReason: null,
           comment: "Use option A",
         };
-        yield* service.update(answer);
-        yield* service.update(answer);
+        yield* service.update(answer, true);
+        yield* service.update(answer, true);
         yield* withAdmission(
           service.updateLocked({ ...waiting, commandId: CommandId.make("wait-again") }),
         );
-        yield* service.update(answer);
-        yield* service.update({
-          ...answer,
-          commandId: CommandId.make("blank-answer"),
-          comment: "  ",
-        });
+        yield* service.update(answer, true);
+        yield* service.update(
+          {
+            ...answer,
+            commandId: CommandId.make("blank-answer"),
+            comment: "  ",
+          },
+          true,
+        );
         active = false;
         yield* service.reconcile();
         expect(answers).toHaveLength(0);
@@ -375,6 +511,9 @@ it.effect(
       let failReads = false;
       let failSend = false;
       let limit = 3;
+      let policyLimit: number | null = null;
+      let policyModel: BotProfile["modelSelection"] | null = null;
+      let selectedModel: BotProfile["modelSelection"] | undefined;
       let sends = 0;
       let launchOutcome: "success" | "disabled" | "uncertain" = "success";
       let launchAttempts = 0;
@@ -383,6 +522,7 @@ it.effect(
           launch: (input) =>
             Effect.gen(function* () {
               launchAttempts++;
+              selectedModel = input.modelSelection;
               if (launchOutcome === "disabled")
                 return yield* new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
                   projectId: input.projectId,
@@ -412,7 +552,13 @@ it.effect(
           getThreadRecords: (id) =>
             failReads
               ? Effect.die("read failure")
-              : Effect.succeed({ runs: runs.get(id) ?? [] } as never),
+              : Effect.succeed({
+                  runs: (runs.get(id) ?? []).map((run, index) => ({
+                    ...run,
+                    ordinal: index + 1,
+                    requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                  })),
+                } as never),
           hasReceipt: () => Effect.succeed(false),
           sendToThread: (input) =>
             Effect.sync(() => {
@@ -454,7 +600,9 @@ it.effect(
             }),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () => Effect.succeedSome({ deletedAt: null } as never),
+        }),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
         NodeCrypto.layerDigest,
         NodeSqliteClient.layer({ filename: ":memory:" }),
@@ -466,7 +614,11 @@ it.effect(
         const admission = yield* Semaphore.make(1);
         const service = yield* makeBotWork({
           requireEnabled: Effect.void,
-          requireActive: () => Effect.succeed(bot),
+          requireActive: () =>
+            Effect.succeed({
+              ...bot,
+              policy: { workerLimit: policyLimit, workerModel: policyModel, inspections: false },
+            }),
           getGrant: () => Effect.succeed("direct" as const),
           withAdmission: admission.withPermit,
           workerLimit: () => Effect.succeed(limit),
@@ -531,16 +683,33 @@ it.effect(
         launchOutcome = "success";
         const resumed = yield* service.dispatch(uncertain);
         runs.get(resumed.threadId)![0]!.status = "completed";
+        policyLimit = 1;
+        policyModel = { instanceId: ProviderInstanceId.make("policy"), model: "policy" };
+        const auto = yield* admission.withPermit(
+          service.dispatchLocked({ ...input(0), commandId: CommandId.make("auto") }),
+        );
+        expect(selectedModel).toEqual(policyModel);
+        expect((yield* service.dispatch(input(1)).pipe(Effect.result))._tag).toBe("Failure");
+        runs.get(auto.threadId)![0]!.status = "completed";
+        policyLimit = null;
         const first = yield* service.dispatch(input(0));
+        expect(selectedModel).toEqual(bot.modelSelection);
         yield* service.dispatch(input(1));
         yield* service.dispatch(input(2));
-        yield* service.update({
-          commandId: CommandId.make("done-work"),
-          workId: work[0]!.id,
-          status: "done",
-          waitingReason: null,
-          comment: "",
-        });
+        expect(
+          (yield* service
+            .update(
+              {
+                commandId: CommandId.make("done-work"),
+                workId: work[0]!.id,
+                status: "done",
+                waitingReason: null,
+                comment: "",
+              },
+              true,
+            )
+            .pipe(Effect.result))._tag,
+        ).toBe("Failure");
         expect((yield* service.dispatch(input(3)).pipe(Effect.result))._tag).toBe("Failure");
         expect(yield* service.dispatch(input(0))).toEqual(first);
         const projection = runs.get(first.threadId)!;

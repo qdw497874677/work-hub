@@ -48,6 +48,13 @@ export function BotAttention({
   const navigate = useNavigate();
   const [filter, setFilter] = useState<string>("all");
   const [reloadKey, setReloadKey] = useState(0);
+  const [hiddenInspection, setHiddenInspection] = useState<{
+    botId: BotId;
+    evidence: string;
+    title: string;
+  } | null>(null);
+  const [inspectionError, setInspectionError] = useState<string | null>(null);
+  const [inspectionBusy, setInspectionBusy] = useState(false);
   const shells = useQuietThreadShells();
   const pendingIds = shells
     .filter(
@@ -107,7 +114,20 @@ export function BotAttention({
     id === null ? gt`Conversation` : (bots.find((bot) => bot.id === id)?.displayName ?? id);
   const failures =
     attention?.failures.filter((failure) => filter === "all" || failure.botId === filter) ?? [];
-  const offers = filter === "all" ? (attention?.offers ?? []) : [];
+  const offers = (attention?.offers ?? []).filter(
+    (offer) => filter === "all" || ("botId" in offer && offer.botId === filter),
+  );
+  const reviews = (attention?.reviews ?? []).filter(
+    (review) => filter === "all" || review.botId === filter,
+  );
+  const inspections = (attention?.inspections ?? []).filter(
+    (inspection) =>
+      (filter === "all" || inspection.botId === filter) &&
+      !(
+        hiddenInspection?.botId === inspection.botId &&
+        hiddenInspection.evidence === inspection.evidence
+      ),
+  );
   const currentBindings = bindings?.environmentId === environmentId && bindings.key === pendingKey;
   const pending = groupAttentionRequests(
     pendingIds,
@@ -122,6 +142,9 @@ export function BotAttention({
     visibleItems.length === 0 &&
     held.length === 0 &&
     offers.length === 0 &&
+    reviews.length === 0 &&
+    inspections.length === 0 &&
+    !hiddenInspection &&
     !bindingError &&
     !attentionError;
 
@@ -187,6 +210,127 @@ export function BotAttention({
         </SettingsGroup>
       ) : (
         <div className="space-y-6">
+          {inspectionError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {inspectionError}
+            </p>
+          ) : null}
+          {hiddenInspection ? (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span>
+                <T>Suggestion hidden for 30 days.</T> {hiddenInspection.title}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={inspectionBusy || !commands.canDismissInspection}
+                onClick={() => {
+                  setInspectionBusy(true);
+                  setInspectionError(null);
+                  void commands
+                    .dismissInspection({
+                      botId: hiddenInspection.botId,
+                      evidence: hiddenInspection.evidence,
+                      dismissed: false,
+                    })
+                    .then(() => {
+                      setHiddenInspection(null);
+                      onRefresh();
+                    })
+                    .catch((e: unknown) =>
+                      setInspectionError(e instanceof Error ? e.message : String(e)),
+                    )
+                    .finally(() => setInspectionBusy(false));
+                }}
+              >
+                <T>Undo</T>
+              </Button>
+            </div>
+          ) : null}
+          {reviews.length > 0 ? (
+            <SettingsSection title={gt`Results to review`}>
+              {reviews.map((review) => (
+                <div
+                  key={review.workId}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+                >
+                  <div>
+                    <p className="text-sm font-medium">{review.title}</p>
+                    <p className="text-xs text-muted-foreground">{name(review.botId)}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onItem(review.botId, review.workId)}
+                  >
+                    <T>Review result</T>
+                  </Button>
+                </div>
+              ))}
+            </SettingsSection>
+          ) : null}
+          {inspections.length > 0 ? (
+            <SettingsSection title={gt`Inspection suggestions`}>
+              {inspections.map((inspection) => (
+                <div
+                  key={`${inspection.botId}:${inspection.evidence}`}
+                  className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{inspection.title}</p>
+                    <p className="text-xs text-muted-foreground">{name(inspection.botId)}</p>
+                    <p className="break-words text-xs text-muted-foreground">
+                      {inspection.reason === "idle" ? (
+                        <T>Idle item</T>
+                      ) : inspection.reason === "failure" ? (
+                        <T>Worker needs attention</T>
+                      ) : (
+                        <T>Result may need review</T>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onItem(inspection.botId, inspection.workId)}
+                    >
+                      <T>Open item</T>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={inspectionBusy || !commands.canDismissInspection}
+                      onClick={() => {
+                        setInspectionBusy(true);
+                        setInspectionError(null);
+                        void commands
+                          .dismissInspection({
+                            botId: inspection.botId,
+                            evidence: inspection.evidence,
+                            dismissed: true,
+                          })
+                          .then(() => {
+                            setHiddenInspection({
+                              botId: inspection.botId,
+                              evidence: inspection.evidence,
+                              title: inspection.title,
+                            });
+                            onRefresh();
+                          })
+                          .catch((e: unknown) =>
+                            setInspectionError(e instanceof Error ? e.message : String(e)),
+                          )
+                          .finally(() => setInspectionBusy(false));
+                      }}
+                    >
+                      <T>Hide for 30 days</T>
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </SettingsSection>
+          ) : null}
           {offers.length > 0 ? (
             <SettingsSection title={gt`Suggestions to review`} variant="plain">
               <BotOfferReview environmentId={environmentId} offers={offers} onRefresh={onRefresh} />

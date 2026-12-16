@@ -106,6 +106,9 @@ export function botDirectoryAttentionCounts(
   if (attention) {
     for (const item of attention.waitingItems) bump(item.botId);
     for (const failure of attention.failures) bump(failure.botId);
+    for (const review of attention.reviews ?? []) bump(review.botId);
+    for (const inspection of attention.inspections ?? []) bump(inspection.botId);
+    for (const offer of attention.offers ?? []) if ("botId" in offer) bump(offer.botId);
   }
   return counts;
 }
