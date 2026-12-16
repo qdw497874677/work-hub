@@ -1,4 +1,10 @@
-import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
+import {
+  BotId,
+  EnvironmentId,
+  ThreadId,
+  ScheduledTaskId,
+  type ScheduledTask,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -7,7 +13,7 @@ const state = vi.hoisted(() => ({
   query: vi.fn(),
   toggle: vi.fn(),
   run: vi.fn(),
-  event: false,
+  task: null as ScheduledTask | null,
 }));
 vi.mock(import("./useClusterThreadRoute"), () => ({ useClusterThreadRoute: () => state.cluster }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -36,7 +42,7 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
   useEnvironmentQuery: (() => {
     state.query();
     return {
-      data: { tasks: [state.event ? { ...task, schedule: { type: "work_accepted" } } : task] },
+      data: { tasks: [state.task ?? task] },
       error: null,
     };
   }) as never,
@@ -58,7 +64,7 @@ const task = {
 async function setup() {
   state.allowed = true;
   state.cluster = false;
-  state.event = false;
+  state.task = null;
   state.query.mockReset();
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
@@ -108,7 +114,7 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
 
 it("shows an accepted-result automation without edit or run controls", async () => {
   await using fixture = await setup();
-  state.event = true;
+  state.task = { ...task, schedule: { type: "work_accepted" } };
   await fixture.renderPanel();
   expect(fixture.container.textContent).toContain("When the owner accepts a worker result");
   expect(fixture.container.querySelector('[aria-label="Run Daily review now"]')).toBeNull();
@@ -118,4 +124,30 @@ it("shows an accepted-result automation without edit or run controls", async () 
     environmentId,
     input: { id: task.id, enabled: false },
   });
+});
+
+it("allows pausing automatic memory but not resuming it without confirmation", async () => {
+  await using fixture = await setup();
+  state.task = {
+    ...task,
+    schedule: { type: "fixed_time", timeOfDay: "08:00" },
+    botSchedule: {
+      botId: BotId.make("review"),
+      target: { type: "thread", threadId },
+      action: "auto_save_memory",
+      missedRunPolicy: "skip",
+    },
+  };
+  await fixture.renderPanel();
+  expect(fixture.byLabel("Run Daily review now")).toBeNull();
+  expect(fixture.byLabel("Edit Daily review")).toBeNull();
+  await act(async () => fixture.byLabel("Pause Daily review").click());
+  expect(state.toggle).toHaveBeenCalledWith({
+    environmentId,
+    input: { id: task.id, enabled: false },
+  });
+  state.task = { ...state.task, enabled: false };
+  await fixture.renderPanel();
+  await act(async () => fixture.byLabel("Resume Daily review").click());
+  expect(state.toggle).toHaveBeenCalledTimes(1);
 });

@@ -273,7 +273,7 @@ export function scheduledTaskThreadMode(
 
 const BotScheduleOptions = {
   missedRunPolicy: Schema.NullOr(Schema.Literals(["skip", "latest", "ask"])),
-  action: Schema.NullOr(Schema.Literal("propose_memory")),
+  action: Schema.NullOr(Schema.Literals(["propose_memory", "auto_save_memory"])),
 };
 
 export const ScheduledTaskBotTarget = Schema.Struct({
@@ -333,6 +333,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   id: Schema.optional(ScheduledTaskId),
   expectedBotTrigger: Schema.optionalKey(Schema.Literals(["work_accepted", "other"])),
   expectedBotOptions: Schema.optionalKey(Schema.Struct(BotScheduleOptions)),
+  expectedBotEnabled: Schema.optionalKey(Schema.Boolean),
+  confirmAutomaticMemory: Schema.optionalKey(Schema.Literal(true)),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
     description:
       "Reject the save if the task no longer exists, for edits based on an earlier read.",

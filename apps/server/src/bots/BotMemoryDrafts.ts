@@ -27,6 +27,22 @@ const stale = new BotError({
 });
 const isBotError = Schema.is(BotError);
 const lifetime = 24 * 60 * 60 * 1_000;
+const evidenceId = /^[a-f0-9]{64}$/;
+
+const evidenceIds = (value: string): readonly string[] => {
+  if (evidenceId.test(value)) return [value];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) &&
+      parsed.length > 0 &&
+      parsed.every((id) => typeof id === "string" && evidenceId.test(id))
+      ? parsed
+      : [];
+  } catch {
+    return [];
+  }
+};
+const encodeEvidence = (ids: Iterable<string>) => JSON.stringify([...new Set(ids)].sort());
 
 // Called under the same admission lock as the global Bot disable operation.
 export const invalidateMemoryDrafts = Effect.fn("BotMemoryDrafts.invalidate")(function* () {
@@ -66,14 +82,21 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
     taskId: ScheduledTaskId,
     botId: BotId,
     threadId: ThreadId,
+    automatic: boolean,
   ) {
     yield* profiles.requireActive(botId);
-    yield* profiles.getLiveChat(botId, threadId);
+    const chat = yield* profiles.getLiveChat(botId, threadId);
+    if (automatic && chat.projectId !== `bot-home:${botId}`) return yield* stale;
+    const action = automatic ? "auto_save_memory" : "propose_memory";
     const [row] = yield* sql<{ title: string }>`
       SELECT t.title FROM scheduled_tasks t JOIN bot_schedule_bindings b ON b.task_id = t.task_id
       WHERE t.task_id = ${taskId} AND t.enabled = 1 AND json_extract(t.schedule_json, '$.type') = 'fixed_time'
         AND b.bot_id = ${botId} AND b.target_type = 'thread' AND b.target_thread_id = ${threadId}
-        AND b.result_thread_id IS NULL AND b.action = 'propose_memory'
+        AND b.result_thread_id IS NULL AND b.action = ${action}
+        AND (${automatic ? 0 : 1} OR (b.missed_run_policy = 'skip' AND t.project_id = ${chat.projectId}
+          AND t.created_by = 'user' AND t.creation_source = 'web'
+          AND EXISTS (SELECT 1 FROM projection_projects p WHERE p.project_id = t.project_id
+            AND p.deleted_at IS NULL AND p.archived_at IS NULL)))
     `;
     if (row === undefined) return yield* stale;
     return row.title;
@@ -84,25 +107,27 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
       ? "When delegated work fails, inspect the failure and ask the owner before retrying or changing direction."
       : "When delegated work is idle, review its next step and ask the owner if direction is unclear.";
 
-  const current = Effect.fn("BotMemoryDrafts.current")(function* (row: Draft) {
+  const current = Effect.fn("BotMemoryDrafts.current")(function* (row: Draft, automatic = false) {
     const botId = BotId.make(row.bot_id);
     const title = yield* binding(
       ScheduledTaskId.make(row.task_id),
       botId,
       ThreadId.make(row.thread_id),
+      automatic,
     );
     const now = yield* Clock.currentTimeMillis;
     if (row.invalidated !== 0 || now >= row.expires_at) return yield* stale;
     const { inspections } = yield* readBotInspections().pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
     );
-    const evidence = inspections.find(
-      (item) => item.botId === botId && item.evidence === row.evidence,
-    );
-    if (evidence === undefined || suggestion(evidence.reason) !== row.text) return yield* stale;
+    const supporting = inspections
+      .filter((item) => item.botId === botId && suggestion(item.reason) === row.text)
+      .map((item) => item.evidence);
+    const stored = evidenceIds(row.evidence);
+    if (!stored.some((id) => supporting.includes(id))) return yield* stale;
     const memory = yield* profiles.readHome({ botId, file: "MEMORY.md" });
     if (memory.revision !== row.revision || memory.content.includes(row.text)) return yield* stale;
-    return title;
+    return { title, evidence: encodeEvidence([...stored, ...supporting]) };
   });
 
   const propose = Effect.fn("BotMemoryDrafts.propose")(function* (input: {
@@ -110,41 +135,92 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
     readonly botId: BotId;
     readonly threadId: ThreadId;
     readonly occurrenceId: string;
+    readonly automatic?: boolean;
   }) {
-    yield* database(
+    const automatic = input.automatic === true;
+    const receipt = yield* database(
       sql.withTransaction(
         Effect.gen(function* () {
           const [prior] =
             yield* sql`SELECT 1 FROM bot_memory_draft_occurrences WHERE task_id = ${input.taskId} AND occurrence_id = ${input.occurrenceId}`;
           if (prior !== undefined) return;
-          yield* binding(input.taskId, input.botId, input.threadId);
+          yield* binding(input.taskId, input.botId, input.threadId, automatic);
           const { inspections } = yield* readBotInspections().pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
           );
           const memory = yield* profiles.readHome({ botId: input.botId, file: "MEMORY.md" });
-          const evidence = inspections.find(
-            (item) =>
-              item.botId === input.botId && !memory.content.includes(suggestion(item.reason)),
-          );
           const now = yield* Clock.currentTimeMillis;
           yield* sql`INSERT INTO bot_memory_draft_occurrences (task_id, occurrence_id) VALUES (${input.taskId}, ${input.occurrenceId})`;
-          if (evidence === undefined) return;
-          const candidates =
-            yield* sql<Draft>`SELECT * FROM bot_memory_drafts WHERE bot_id = ${input.botId} AND evidence = ${evidence.evidence} AND state IN ('pending', 'saving') AND invalidated = 0`;
-          for (const candidate of candidates) {
-            const checked = yield* Effect.result(current(candidate));
-            if (checked._tag === "Success") return;
-            if (!isBotError(checked.failure) || checked.failure.reason === "unavailable")
-              return yield* checked.failure;
-            yield* sql`UPDATE bot_memory_drafts SET invalidated = 1 WHERE receipt = ${candidate.receipt}`;
+          const candidates = yield* sql<Draft>`SELECT * FROM bot_memory_drafts
+              WHERE bot_id = ${input.botId}
+                AND (state IN ('saved', 'discarded', 'saving') OR (state = 'pending' AND invalidated = 0))`;
+          const groups = new Map<string, Set<string>>();
+          for (const item of inspections) {
+            if (item.botId !== input.botId) continue;
+            const text = suggestion(item.reason);
+            const ids = groups.get(text) ?? new Set<string>();
+            ids.add(item.evidence);
+            groups.set(text, ids);
           }
-          const receipt = `bot-memory-draft:${NodeCrypto.randomUUID()}`;
-          yield* sql`INSERT INTO bot_memory_drafts (receipt, task_id, bot_id, thread_id, evidence, text, revision, expires_at, state)
-        VALUES (${receipt}, ${input.taskId}, ${input.botId}, ${input.threadId}, ${evidence.evidence}, ${suggestion(evidence.reason)}, ${memory.revision}, ${now + lifetime}, 'pending')
-        ON CONFLICT DO NOTHING`;
+          for (const [text, ids] of groups) {
+            if (memory.content.includes(text)) continue;
+            let blocked = false;
+            const represented = new Set<string>();
+            const staleReceipts: string[] = [];
+            for (const candidate of candidates.filter((row) => row.text === text)) {
+              const stored = evidenceIds(candidate.evidence);
+              if (stored.length === 0 || candidate.state === "saving") {
+                blocked = true;
+                break;
+              }
+              if (candidate.state === "saved" || candidate.state === "discarded") {
+                for (const id of stored) represented.add(id);
+                continue;
+              }
+              if (
+                automatic ||
+                candidate.task_id !== input.taskId ||
+                candidate.thread_id !== input.threadId
+              ) {
+                blocked = true;
+                break;
+              }
+              if (
+                candidate.expires_at > now &&
+                candidate.revision === memory.revision &&
+                stored.some((id) => ids.has(id))
+              ) {
+                blocked = true;
+                break;
+              }
+              staleReceipts.push(candidate.receipt);
+            }
+            if (blocked || [...ids].every((id) => represented.has(id))) continue;
+            if (staleReceipts.length > 0) {
+              yield* sql`UPDATE bot_memory_drafts SET invalidated = 1 WHERE receipt IN ${sql.in(staleReceipts)}`;
+            }
+            const receipt = `bot-memory-draft:${NodeCrypto.randomUUID()}`;
+            const inserted = yield* sql<{
+              receipt: string;
+            }>`INSERT INTO bot_memory_drafts (receipt, task_id, bot_id, thread_id, evidence, text, revision, expires_at, state)
+              VALUES (${receipt}, ${input.taskId}, ${input.botId}, ${input.threadId}, ${encodeEvidence(ids)}, ${text}, ${memory.revision}, ${now + lifetime}, 'pending')
+              ON CONFLICT DO NOTHING RETURNING receipt`;
+            return inserted[0]?.receipt;
+          }
         }),
       ),
     );
+    if (automatic && receipt !== undefined) {
+      yield* decideDraft(
+        {
+          receipt,
+          sourceThreadId: input.threadId,
+          botId: input.botId,
+          decision: "save_draft",
+        },
+        true,
+      );
+    }
   });
 
   const read = Effect.fn("BotMemoryDrafts.read")(function* (): Effect.fn.Return<
@@ -156,20 +232,23 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
         yield* profiles.requireEnabled;
         const now = yield* Clock.currentTimeMillis;
         const rows =
-          yield* sql<Draft>`SELECT * FROM bot_memory_drafts WHERE state IN ('pending', 'saving') AND invalidated = 0 AND expires_at > ${now} ORDER BY rowid`;
+          yield* sql<Draft>`SELECT * FROM bot_memory_drafts WHERE state = 'saving' OR (state = 'pending' AND invalidated = 0 AND expires_at > ${now}) ORDER BY rowid`;
         const reviews: BotScheduleReview[] = [];
         for (const row of rows) {
-          if (
-            row.state === "saving" &&
-            (yield* profiles.hasRemembered(
-              BotId.make(row.bot_id),
-              row.text,
-              row.revision,
-              CommandId.make(row.receipt),
-            ))
-          ) {
-            yield* sql`UPDATE bot_memory_drafts SET state = 'saved' WHERE receipt = ${row.receipt} AND state = 'saving'`;
-            continue;
+          if (row.state === "saving") {
+            const receipt = yield* Effect.result(
+              profiles.hasRemembered(
+                BotId.make(row.bot_id),
+                row.text,
+                row.revision,
+                CommandId.make(row.receipt),
+              ),
+            );
+            if (receipt._tag === "Failure") continue;
+            if (receipt.success) {
+              yield* sql`UPDATE bot_memory_drafts SET state = 'saved' WHERE receipt = ${row.receipt} AND state = 'saving'`;
+              continue;
+            }
           }
           const checked = yield* Effect.result(current(row));
           if (checked._tag === "Failure") {
@@ -183,7 +262,7 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
             taskId: ScheduledTaskId.make(row.task_id),
             botId: BotId.make(row.bot_id),
             sourceThreadId: ThreadId.make(row.thread_id),
-            title: checked.success,
+            title: checked.success.title,
             expiresAt: row.expires_at,
             text: row.text,
           });
@@ -194,8 +273,9 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
   });
 
   // The caller holds admission: the filesystem receipt reconciles a crash after append.
-  const decide = Effect.fn("BotMemoryDrafts.decide")(function* (
+  const decideDraft = Effect.fn("BotMemoryDrafts.decide")(function* (
     input: BotOfferDecision,
+    automatic = false,
   ): Effect.fn.Return<BotOfferResult, BotError> {
     return yield* database(
       Effect.gen(function* () {
@@ -221,11 +301,13 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
         if (row.state !== "pending" && row.state !== "saving") return yield* stale;
         if (input.decision === "discard_draft") {
           if (row.state !== "pending") return yield* stale;
-          yield* sql`UPDATE bot_memory_drafts SET state = 'discarded' WHERE receipt = ${row.receipt} AND state = 'pending'`;
+          const checked = yield* Effect.result(current(row));
+          const evidence = checked._tag === "Success" ? checked.success.evidence : row.evidence;
+          yield* sql`UPDATE bot_memory_drafts SET state = 'discarded', evidence = ${evidence} WHERE receipt = ${row.receipt} AND state = 'pending'`;
           return { status: "rejected" as const };
         }
-        yield* current(row);
-        yield* sql`UPDATE bot_memory_drafts SET state = 'saving' WHERE receipt = ${row.receipt} AND state = 'pending'`;
+        const checked = yield* current(row, automatic);
+        yield* sql`UPDATE bot_memory_drafts SET state = 'saving', evidence = ${checked.evidence} WHERE receipt = ${row.receipt} AND state = 'pending'`;
         yield* profiles.rememberLocked(botId, row.text, row.revision, commandId).pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
@@ -244,5 +326,6 @@ export const makeBotMemoryDrafts = Effect.fn("BotMemoryDrafts.make")(function* (
       }).pipe(Effect.uninterruptible),
     );
   });
+  const decide = (input: BotOfferDecision) => decideDraft(input);
   return { propose, read, decide };
 });

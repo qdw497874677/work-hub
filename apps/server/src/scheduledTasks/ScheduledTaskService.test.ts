@@ -322,6 +322,7 @@ it.effect("fixed Bot slots queue and typed memory runs without provider dispatch
     const threadId = ThreadId.make("thread:fixed");
     const sent = yield* Ref.make<readonly string[]>([]);
     const proposals = yield* Ref.make<readonly string[]>([]);
+    const automatic = yield* Ref.make<readonly string[]>([]);
     const proposalFails = yield* Ref.make(false);
     const activeFailure = yield* Ref.make<BotError | null>(null);
     const onActive = yield* Ref.make<Effect.Effect<void>>(Effect.void);
@@ -361,7 +362,9 @@ it.effect("fixed Bot slots queue and typed memory runs without provider dispatch
                     ? Effect.fail(
                         new BotError({ reason: "unavailable", detail: "Memory unavailable" }),
                       )
-                    : Ref.update(proposals, (all) => [...all, input.occurrenceId]),
+                    : input.automatic === true
+                      ? Ref.update(automatic, (all) => [...all, input.occurrenceId])
+                      : Ref.update(proposals, (all) => [...all, input.occurrenceId]),
                 ),
               ),
           }),
@@ -645,6 +648,134 @@ it.effect("fixed Bot slots queue and typed memory runs without provider dispatch
           state: string;
         }>`SELECT state FROM bot_work_schedule_events WHERE task_id = 'task:fixed' AND slot_at = '2026-01-07T10:00:00.000Z'`;
         assert.equal(waiting?.state, "waiting_owner");
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.setEnabled({ id: ScheduledTaskId.make("task:fixed"), enabled: false });
+        const id = ScheduledTaskId.make("task:auto-memory");
+        const input = {
+          id,
+          title: "Auto memory",
+          prompt: "unused",
+          enabled: true,
+          schedule: {
+            type: "fixed_time" as const,
+            timeOfDay: `${String(DateTime.toParts(DateTime.setZone(DateTime.makeUnsafe("2026-01-08T10:00:00Z"), DateTime.zoneMakeLocal())).hour).padStart(2, "0")}:00`,
+          },
+          projectId,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          botSchedule: {
+            botId,
+            target: { type: "thread" as const, threadId },
+            missedRunPolicy: "skip" as const,
+            action: "auto_save_memory" as const,
+          },
+        };
+        assert.equal((yield* service.upsert(input).pipe(Effect.result))._tag, "Failure");
+        const confirmed = { ...input, confirmAutomaticMemory: true as const };
+        assert.equal(
+          (yield* service.upsert({ ...confirmed, expectedBotEnabled: false }).pipe(Effect.result))
+            ._tag,
+          "Failure",
+        );
+        const converting = {
+          ...confirmed,
+          id: ScheduledTaskId.make("task:fixed"),
+          expectedBotOptions: {
+            missedRunPolicy: "ask" as const,
+            action: "propose_memory" as const,
+          },
+        };
+        assert.equal((yield* service.upsert(converting).pipe(Effect.result))._tag, "Failure");
+        assert.equal(
+          (yield* service.upsert({ ...converting, expectedBotEnabled: true }).pipe(Effect.result))
+            ._tag,
+          "Failure",
+        );
+        for (const invalid of [
+          { ...confirmed, source: "template_import" as const },
+          { ...confirmed, createdBy: "agent" as const },
+          { ...confirmed, creationSource: "provider" as const },
+          {
+            ...confirmed,
+            botSchedule: { ...input.botSchedule, missedRunPolicy: "latest" as const },
+          },
+          {
+            ...confirmed,
+            botSchedule: { ...input.botSchedule, target: { type: "current_home" as const } },
+          },
+          { ...confirmed, schedule: { type: "interval" as const, everyMs: 60000 } },
+          { ...confirmed, projectId: ProjectId.make("project:not-home") },
+        ])
+          assert.equal((yield* service.upsert(invalid).pipe(Effect.result))._tag, "Failure");
+        yield* service.upsert(confirmed);
+        assert.equal((yield* service.runNow({ id }).pipe(Effect.result))._tag, "Failure");
+        const expectedBotOptions = {
+          missedRunPolicy: "skip" as const,
+          action: "auto_save_memory" as const,
+        };
+        assert.equal(
+          (yield* service.upsert({ ...input, expectedBotOptions }).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.equal(
+          (yield* service
+            .upsert({
+              ...confirmed,
+              expectedBotEnabled: true,
+              expectedBotOptions: { missedRunPolicy: null, action: null },
+            })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        yield* service.setEnabled({ id, enabled: false });
+        assert.equal(
+          (yield* service.setEnabled({ id, enabled: true }).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.equal(
+          (yield* service.upsert({ ...confirmed, expectedBotOptions }).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.equal(
+          (yield* service
+            .upsert({ ...confirmed, expectedBotOptions, expectedBotEnabled: true })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        const away = {
+          ...input,
+          botSchedule: { ...input.botSchedule, action: "propose_memory" as const },
+          expectedBotOptions,
+        };
+        assert.equal((yield* service.upsert(away).pipe(Effect.result))._tag, "Failure");
+        assert.equal(
+          (yield* service.upsert({ ...away, expectedBotEnabled: true }).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        yield* service.upsert({ ...confirmed, expectedBotOptions, expectedBotEnabled: false });
+        yield* Ref.set(proposalFails, false);
+        yield* TestClock.setTime(Date.parse("2026-01-08T10:01:00Z"));
+        yield* workers.get("scheduled-tasks")!;
+        yield* workers.get("scheduled-tasks")!;
+        assert.lengthOf(yield* Ref.get(automatic), 1);
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        yield* sql`INSERT INTO bot_memory_draft_occurrences (task_id, occurrence_id) VALUES (${id}, ${`${id}:${Date.parse("2026-01-08T10:01:00Z")}:scheduled`})`;
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-08T10:01:00.000Z', next_run_at = '2026-01-08T10:00:00.000Z' WHERE task_id = ${id}`;
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        yield* ScheduledTaskService.ScheduledTaskService;
+        const [recovered] = yield* sql<{
+          last_run_status: string;
+          next_run_at: string;
+        }>`SELECT last_run_status, next_run_at FROM scheduled_tasks WHERE task_id = 'task:auto-memory'`;
+        assert.equal(recovered?.last_run_status, "failed");
+        assert.notEqual(recovered?.next_run_at, "2026-01-08T10:00:00.000Z");
+        yield* workers.get("scheduled-tasks")!;
+        assert.lengthOf(yield* Ref.get(automatic), 1);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory));
   }),

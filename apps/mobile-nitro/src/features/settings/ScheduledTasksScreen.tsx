@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { requiresBotScheduleEditor } from "@t3tools/client-runtime/state/bots";
+import {
+  canRunScheduleManually,
+  canToggleScheduleOutsideEditor,
+  requiresBotScheduleEditor,
+} from "@t3tools/client-runtime/state/bots";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -170,7 +174,8 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           : null;
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
-    if (action === "run" && task.schedule.type === "work_accepted") return;
+    if (action === "run" && !canRunScheduleManually(task)) return;
+    if (action === "toggle" && !canToggleScheduleOutsideEditor(task)) return;
     const input = { id: task.id };
     const outcome =
       action === "run"
@@ -263,9 +268,9 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 {
                   id: "toggle",
                   title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
-                  disabled: !canOperate,
+                  disabled: !canOperate || !canToggleScheduleOutsideEditor(task),
                 },
-                ...(task.schedule.type === "webhook" || task.schedule.type === "work_accepted"
+                ...(!canRunScheduleManually(task)
                   ? []
                   : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
                 { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },

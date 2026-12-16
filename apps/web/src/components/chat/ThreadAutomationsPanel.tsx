@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  canRunScheduleManually,
+  canToggleScheduleOutsideEditor,
+  requiresBotScheduleEditor,
+} from "@t3tools/client-runtime/state/bots";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -124,6 +129,7 @@ function AvailableThreadAutomationsPanel(props: {
 
   const toggleEnabled = async (task: ScheduledTask, enabled: boolean) => {
     if (
+      !canToggleScheduleOutsideEditor(task) ||
       busyTaskId !== null ||
       !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
     )
@@ -141,6 +147,7 @@ function AvailableThreadAutomationsPanel(props: {
 
   const runNow = async (task: ScheduledTask) => {
     if (
+      !canRunScheduleManually(task) ||
       busyTaskId !== null ||
       !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
     )
@@ -225,7 +232,7 @@ function AvailableThreadAutomationsPanel(props: {
                 {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
               </p>
             </SharedTooltipTrigger>
-            {task.schedule.type !== "work_accepted" ? (
+            {!requiresBotScheduleEditor(task) ? (
               <SharedTooltipTrigger
                 render={
                   <ThreadDetailsControl
@@ -250,8 +257,7 @@ function AvailableThreadAutomationsPanel(props: {
                 }
               />
             ) : null}
-            {/* Webhook tasks need a request from their URL. */}
-            {task.schedule.type === "webhook" || task.schedule.type === "work_accepted" ? null : (
+            {canRunScheduleManually(task) ? (
               <SharedTooltipTrigger
                 render={
                   <ThreadDetailsControl
@@ -273,10 +279,10 @@ function AvailableThreadAutomationsPanel(props: {
                   </>
                 }
               />
-            )}
+            ) : null}
             <Switch
               checked={task.enabled}
-              disabled={!canOperate || busyTaskId !== null}
+              disabled={!canOperate || busyTaskId !== null || !canToggleScheduleOutsideEditor(task)}
               aria-label={
                 task.enabled
                   ? gt`Pause ${{ title: task.title }}`

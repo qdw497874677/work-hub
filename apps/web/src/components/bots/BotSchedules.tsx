@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { requiresBotScheduleEditor } from "@t3tools/client-runtime/state/bots";
 import type { BotDetail, EnvironmentId, ScheduledTask, ScheduledTaskId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -75,7 +76,7 @@ export function BotSchedules({
                 timeZone={tasks.data?.timeZone}
                 onEdit={() => setEditor({ task })}
                 extraActions={
-                  task.schedule.type === "work_accepted" ? null : (
+                  requiresBotScheduleEditor(task) ? null : (
                     <Button size="sm" variant="outline" onClick={() => settings(task.id)}>
                       <T>Edit in Settings</T>
                     </Button>

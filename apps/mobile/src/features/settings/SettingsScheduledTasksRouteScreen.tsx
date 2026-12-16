@@ -1,6 +1,10 @@
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { requiresBotScheduleEditor } from "@t3tools/client-runtime/state/bots";
+import {
+  canRunScheduleManually,
+  canToggleScheduleOutsideEditor,
+  requiresBotScheduleEditor,
+} from "@t3tools/client-runtime/state/bots";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -1640,7 +1644,8 @@ function EnvironmentTasks({
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
-    if (action === "run" && task.schedule.type === "work_accepted") return;
+    if (action === "run" && !canRunScheduleManually(task)) return;
+    if (action === "toggle" && !canToggleScheduleOutsideEditor(task)) return;
     const result =
       action === "run"
         ? await runNow({ environmentId, input: { id: task.id } })
@@ -1738,9 +1743,9 @@ function EnvironmentTasks({
                 {
                   id: "toggle",
                   title: task.enabled ? gt`Pause` : gt`Resume`,
-                  attributes: { disabled: !canOperate },
+                  attributes: { disabled: !canOperate || !canToggleScheduleOutsideEditor(task) },
                 },
-                ...(task.schedule.type === "webhook" || task.schedule.type === "work_accepted"
+                ...(!canRunScheduleManually(task)
                   ? []
                   : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
                 {

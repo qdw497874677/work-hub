@@ -309,7 +309,19 @@ export function BotItems({
                 <Badge variant={statusBadgeVariant(selectedWork.work.status)} size="sm">
                   <Status value={selectedWork.work.status} />
                 </Badge>
-                {queued ? (
+                {selectedWork.work.accepted ? (
+                  <Badge variant="success" size="sm">
+                    <T>Accepted</T>
+                  </Badge>
+                ) : !closed && selectedWork.review?.proof ? (
+                  <Badge variant="warning" size="sm">
+                    <T>Result ready for review</T>
+                  </Badge>
+                ) : !closed && selectedWork.workers.some((worker) => worker.state === "pending") ? (
+                  <Badge variant="info" size="sm">
+                    <T>Worker active or starting</T>
+                  </Badge>
+                ) : !closed && queued ? (
                   <Badge variant="secondary" size="sm">
                     <T>Waiting to start</T>
                   </Badge>

@@ -327,6 +327,15 @@ describe("RPC authorization scopes", () => {
     ).toEqual(AuthStandardClientScopes);
     expect(
       clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
+        confirmAutomaticMemory: true,
+        botSchedule: { action: "auto_save_memory" },
+      }),
+    ).toEqual(AuthStandardClientScopes);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, { expectedBotEnabled: false }),
+    ).toEqual(AuthStandardClientScopes);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
         expectedBotOptions: { missedRunPolicy: "ask", action: null },
       }),
     ).toEqual(AuthStandardClientScopes);

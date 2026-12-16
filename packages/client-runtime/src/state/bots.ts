@@ -300,3 +300,15 @@ export function requiresBotScheduleEditor(task: ScheduledTask | null | undefined
       task.botSchedule?.missedRunPolicy != null)
   );
 }
+
+export function canRunScheduleManually(task: ScheduledTask): boolean {
+  return (
+    task.schedule.type !== "webhook" &&
+    task.schedule.type !== "work_accepted" &&
+    task.botSchedule?.action !== "auto_save_memory"
+  );
+}
+
+export function canToggleScheduleOutsideEditor(task: ScheduledTask): boolean {
+  return task.enabled || task.botSchedule?.action !== "auto_save_memory";
+}

@@ -16,6 +16,7 @@ export class BotsForSchedule extends Context.Reference<{
   readonly requireActive: (botId: BotId) => Effect.Effect<void, BotError>;
   readonly openHome: (botId: BotId, commandId: CommandId) => Effect.Effect<ThreadId, BotError>;
   readonly proposeMemory?: (input: {
+    readonly automatic?: boolean;
     readonly taskId: ScheduledTaskId;
     readonly occurrenceId: string;
     readonly botId: BotId;

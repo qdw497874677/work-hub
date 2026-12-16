@@ -18,6 +18,8 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
+// Compile both lazy routes before the timed interaction, including the thread opened by Create.
+import "~/components/ChatView";
 import "./BotsPage";
 
 vi.mock(
@@ -149,6 +151,7 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
     <div className="h-screen">
       <AppRoot router={router} />
     </div>,
+    // AppRoot provides its own router.
     { router: false },
   );
   const button = (name: string) => page.getByRole("button", { name, exact: true });

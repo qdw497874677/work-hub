@@ -13,6 +13,7 @@ import {
   type UnifiedSettings,
   ScheduledTaskId,
   ThreadId,
+  TrimmedNonEmptyString,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -60,6 +61,7 @@ const threadFamilyRead = {
     {
       id: task.threadId,
       title: "Fix login bug",
+      projectId,
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
     },
   ],
@@ -72,6 +74,7 @@ const state = vi.hoisted(() => ({
   tasks: [] as ScheduledTask[],
   secondary: false,
   workSchedules: false,
+  botMemory: false,
   eventPermission: null as unknown as Atom.Writable<boolean>,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
@@ -97,6 +100,7 @@ function setup() {
   state.tasks = [task];
   state.secondary = false;
   state.workSchedules = false;
+  state.botMemory = false;
   state.eventPermission = Atom.make(true);
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
@@ -127,7 +131,12 @@ function environment() {
       ? {
           environment: {
             platform: "linux",
-            capabilities: { oneTimeSchedules: true, botWorkSchedules: state.workSchedules },
+            capabilities: {
+              oneTimeSchedules: true,
+              botWorkSchedules: state.workSchedules,
+              botScheduleReviews: state.botMemory,
+              botAutomaticMemory: state.botMemory,
+            },
           },
         }
       : null,
@@ -388,6 +397,148 @@ describe("ScheduledTasksSettings", () => {
     );
     await expect.element(page.getByText(/Settings changed elsewhere/)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Save task" })).toBeDisabled();
+  });
+
+  it("blocks stale automatic memory edits after the schedule is paused elsewhere", async () => {
+    setupEffortTask();
+    state.botMemory = true;
+    const bot = botDetail();
+    const original: ScheduledTask = {
+      ...task,
+      projectId: bot.homeProjectId,
+      threadId: null,
+      schedule: {
+        type: "fixed_time",
+        timeOfDay: TrimmedNonEmptyString.make("09:00"),
+        weekdays: [1],
+      },
+      botSchedule: {
+        botId: bot.bot.id,
+        target: { type: "thread", threadId: ThreadId.make("older-thread") },
+        resultTarget: null,
+        missedRunPolicy: "skip",
+        action: "auto_save_memory",
+      },
+    };
+    state.tasks = [{ ...original, enabled: false }];
+    await using _screen = await render(
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        task={original}
+        bot={bot}
+        onClose={() => {}}
+      />,
+    );
+    await expect.element(page.getByText(/Settings changed elsewhere/)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Save task" })).toBeDisabled();
+    expect(state.upsert).not.toHaveBeenCalled();
+  });
+
+  it("submits the opening enabled state when an automatic memory schedule is edited", async () => {
+    setupEffortTask();
+    state.botMemory = true;
+    const chat = {
+      threadId: ThreadId.make("older-thread"),
+      kind: "home" as const,
+      createdAt: task.createdAt,
+    };
+    const bot = {
+      ...botDetail(),
+      homeProjectId: projectId,
+      bot: { ...botDetail().bot, homeThreadId: chat.threadId },
+      chats: [chat],
+    };
+    const original: ScheduledTask = {
+      ...task,
+      threadId: null,
+      enabled: false,
+      schedule: {
+        type: "fixed_time",
+        timeOfDay: TrimmedNonEmptyString.make("09:00"),
+        weekdays: [1],
+      },
+      botSchedule: {
+        botId: bot.bot.id,
+        target: { type: "thread", threadId: chat.threadId },
+        resultTarget: null,
+        missedRunPolicy: "skip",
+        action: "auto_save_memory",
+      },
+    };
+    state.tasks = [original];
+    await using _screen = await render(
+      <>
+        <ScheduledTaskEditorDialog
+          initialEnvironmentId={environmentId}
+          task={original}
+          bot={bot}
+          onClose={() => {}}
+        />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await page.getByRole("switch", { name: "Enabled" }).click();
+    await page.getByRole("button", { name: "Save task" }).click();
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          expectedBotEnabled: false,
+          enabled: true,
+          confirmAutomaticMemory: true,
+        }),
+      }),
+    );
+  });
+
+  it("keeps a prompt schedule's result destination when changing its trigger", async () => {
+    setupEffortTask();
+    const chat = {
+      threadId: ThreadId.make("result-chat"),
+      kind: "chat" as const,
+      createdAt: task.createdAt,
+    };
+    const bot = { ...botDetail(), chats: [chat] };
+    const original: ScheduledTask = {
+      ...task,
+      projectId: bot.homeProjectId,
+      threadId: null,
+      schedule: {
+        type: "fixed_time",
+        timeOfDay: TrimmedNonEmptyString.make("09:00"),
+        weekdays: [1],
+      },
+      botSchedule: {
+        botId: bot.bot.id,
+        target: { type: "current_home" },
+        resultTarget: { type: "thread", threadId: chat.threadId },
+      },
+    };
+    state.tasks = [original];
+    await using _screen = await render(
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        task={original}
+        bot={bot}
+        onClose={() => {}}
+      />,
+    );
+    await page.getByRole("button", { name: "Every interval" }).click();
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          botSchedule: {
+            botId: bot.bot.id,
+            target: { type: "current_home" },
+            resultTarget: { type: "thread", threadId: chat.threadId },
+          },
+        }),
+      }),
+    );
+    expect(state.upsert.mock.calls[0]?.[1].input).not.toHaveProperty("expectedBotEnabled");
   });
 
   it("offers deletion but not edit or run in the generic event task menu", async () => {

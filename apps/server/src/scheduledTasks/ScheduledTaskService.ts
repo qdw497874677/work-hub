@@ -121,6 +121,8 @@ const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 // Queued webhook snapshots written before Bot reviews omit the two nullable options.
 const comparableBinding = (binding: ScheduledTask["botSchedule"]) =>
   binding && { missedRunPolicy: null, action: null, ...binding };
+const isMemoryAction = (action: string | null | undefined) =>
+  action === "propose_memory" || action === "auto_save_memory";
 const sameBotScheduleConfiguration = (a: ScheduledTask, b: ScheduledTask) =>
   a.createdAt === b.createdAt &&
   a.enabled === b.enabled &&
@@ -701,7 +703,7 @@ export const layer = Layer.effect(
             target_thread_id: string | null;
             result_thread_id: string | null;
             missed_run_policy: "skip" | "latest" | "ask" | null;
-            action: "propose_memory" | null;
+            action: "propose_memory" | "auto_save_memory" | null;
           }
         | undefined,
     ) => {
@@ -744,7 +746,7 @@ export const layer = Layer.effect(
         target_thread_id: string | null;
         result_thread_id: string | null;
         missed_run_policy: "skip" | "latest" | "ask" | null;
-        action: "propose_memory" | null;
+        action: "propose_memory" | "auto_save_memory" | null;
       }>`
         SELECT bot_id, target_type, target_thread_id, result_thread_id, missed_run_policy, action FROM bot_schedule_bindings WHERE task_id = ${task.id}
       `.pipe(
@@ -765,7 +767,7 @@ export const layer = Layer.effect(
         target_thread_id: string | null;
         result_thread_id: string | null;
         missed_run_policy: "skip" | "latest" | "ask" | null;
-        action: "propose_memory" | null;
+        action: "propose_memory" | "auto_save_memory" | null;
       }>`SELECT task_id, bot_id, target_type, target_thread_id, result_thread_id, missed_run_policy, action FROM bot_schedule_bindings`.pipe(
         NodeSqliteClient.readOnly,
       );
@@ -1287,6 +1289,18 @@ export const layer = Layer.effect(
             }
             return { task, threadId: null, dispatchFailed: false };
           }
+          if (
+            (active.botSchedule?.action === "auto_save_memory" ||
+              task.botSchedule?.action === "auto_save_memory") &&
+            (trigger !== "scheduled" ||
+              workEvent !== undefined ||
+              active.nextRunAt !== task.nextRunAt ||
+              !sameBotScheduleConfiguration(active, task))
+          ) {
+            return yield* taskError("Automatic memory runs only on its saved schedule.", {
+              taskId: active.id,
+            });
+          }
           if (workEvent !== undefined) {
             const fixedSlot = workEvent.slot_at !== null;
             const [valid] = fixedSlot
@@ -1430,7 +1444,7 @@ export const layer = Layer.effect(
                 : `${active.id}:${workEvent.slot_at === null ? "work-accepted" : "fixed-slot"}:${workEvent.id}`
               : `${active.id}:webhook:${webhook.deliveryId}`;
           const commandId = CommandId.make(`scheduled-task:${fireKey}`);
-          if (workEvent?.state === "running" && active.botSchedule?.action !== "propose_memory") {
+          if (workEvent?.state === "running" && !isMemoryAction(active.botSchedule?.action)) {
             yield* sql`SELECT command_id FROM orchestration_command_receipts WHERE command_id = ${commandId}`;
           }
           const [pendingWebhook] =
@@ -1493,11 +1507,29 @@ export const layer = Layer.effect(
                         "The Bot conversation target is no longer available. Choose another conversation.",
                         { taskId: active.id },
                       );
-                    if (binding.action === "propose_memory") {
+                    if (isMemoryAction(binding.action)) {
                       if (binding.target.type !== "thread" || binding.resultTarget != null)
                         return yield* taskError("Invalid memory proposal schedule.", {
                           taskId: active.id,
                         });
+                      if (binding.action === "auto_save_memory") {
+                        const [home] = yield* sql`SELECT 1 FROM projection_projects p
+                          JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id
+                          JOIN bot_chats c ON c.thread_id = t.thread_id AND c.bot_id = ${binding.botId}
+                          WHERE p.project_id = ${active.projectId} AND p.project_id = ${`bot-home:${binding.botId}`}
+                            AND p.deleted_at IS NULL AND p.archived_at IS NULL
+                            AND t.thread_id = ${threadId} AND t.deleted_at IS NULL AND t.archived_at IS NULL`;
+                        if (
+                          home === undefined ||
+                          active.schedule.type !== "fixed_time" ||
+                          binding.missedRunPolicy !== "skip" ||
+                          active.createdBy !== "user" ||
+                          active.creationSource !== "web"
+                        )
+                          return yield* taskError("Invalid automatic memory schedule.", {
+                            taskId: active.id,
+                          });
+                      }
                       const [committed] =
                         workEvent?.state === "running"
                           ? yield* sql`SELECT 1 FROM bot_memory_draft_occurrences WHERE task_id = ${active.id} AND occurrence_id = ${fireKey}`
@@ -1705,7 +1737,7 @@ export const layer = Layer.effect(
                 ? botTarget
                 : botTarget.value.receiptOnly
                   ? yield* Effect.exit(Effect.succeed(botTarget.value.threadId))
-                  : active.botSchedule?.action === "propose_memory"
+                  : isMemoryAction(active.botSchedule?.action)
                     ? yield* Effect.exit(
                         (bots.proposeMemory === undefined
                           ? Effect.fail(
@@ -1717,6 +1749,9 @@ export const layer = Layer.effect(
                                 botId: botTarget.value.botId,
                                 threadId: botTarget.value.threadId,
                                 occurrenceId: fireKey,
+                                ...(active.botSchedule?.action === "auto_save_memory"
+                                  ? { automatic: true as const }
+                                  : {}),
                               })
                               .pipe(
                                 Effect.mapError((cause) =>
@@ -1774,7 +1809,7 @@ export const layer = Layer.effect(
 
           if (
             workEvent !== undefined &&
-            active.botSchedule?.action !== "propose_memory" &&
+            !isMemoryAction(active.botSchedule?.action) &&
             result._tag === "Failure" &&
             botTarget?._tag === "Success" &&
             !botTarget.value.receiptOnly
@@ -1839,7 +1874,7 @@ export const layer = Layer.effect(
               startedAtIso,
               disable: movedOff,
               pendingOutcome:
-                threadId === null || active.botSchedule?.action === "propose_memory"
+                threadId === null || isMemoryAction(active.botSchedule?.action)
                   ? null
                   : { threadId, messageId },
             });
@@ -1878,7 +1913,7 @@ export const layer = Layer.effect(
               ),
             );
           if (written) yield* notifyChanged;
-          if (written && threadId !== null && active.botSchedule?.action !== "propose_memory") {
+          if (written && threadId !== null && !isMemoryAction(active.botSchedule?.action)) {
             yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId);
           }
           // The stored row can belong to a replacement, so report this dispatch separately.
@@ -2160,6 +2195,7 @@ export const layer = Layer.effect(
                     )}`
                   : [];
               const retry =
+                task.botSchedule?.action !== "auto_save_memory" &&
                 memoryCommitted === undefined &&
                 !newerMissedCursor &&
                 Option.isSome(retryAt) &&
@@ -2621,10 +2657,49 @@ export const layer = Layer.effect(
               action: binding?.action ?? null,
             };
             if (
+              ((storedOptions.action === "auto_save_memory" ||
+                newOptions.action === "auto_save_memory") &&
+                latest !== null &&
+                input.expectedBotEnabled === undefined) ||
+              (input.expectedBotEnabled !== undefined &&
+                (latest === null || latest.enabled !== input.expectedBotEnabled))
+            )
+              return yield* taskError(
+                "The Bot schedule enabled state changed. Refresh and try again.",
+                {
+                  taskId: id,
+                },
+              );
+            if (
               offerReceipt !== undefined &&
               (newOptions.missedRunPolicy !== null || newOptions.action !== null)
             )
               return yield* taskError("Bot offers cannot set schedule options.", { taskId: id });
+            if (
+              newOptions.action === "auto_save_memory" &&
+              (input.botSchedule?.action !== "auto_save_memory" ||
+                input.confirmAutomaticMemory !== true ||
+                input.source === "template_import" ||
+                offerReceipt !== undefined ||
+                (input.createdBy !== undefined && input.createdBy !== "user") ||
+                task.createdBy !== "user" ||
+                task.creationSource !== "web" ||
+                schedule.type !== "fixed_time" ||
+                binding?.target.type !== "thread" ||
+                binding.resultTarget != null ||
+                newOptions.missedRunPolicy !== "skip")
+            )
+              return yield* taskError(
+                "Automatic memory requires explicit confirmation and a fixed Bot Home schedule.",
+                { taskId: id },
+              );
+            if (newOptions.action !== "auto_save_memory" && input.confirmAutomaticMemory === true)
+              return yield* taskError(
+                "Automatic memory confirmation does not match the schedule.",
+                {
+                  taskId: id,
+                },
+              );
             const changesProtectedOptions =
               latest !== null &&
               (storedOptions.missedRunPolicy !== null ||
@@ -2649,7 +2724,11 @@ export const layer = Layer.effect(
               (newOptions.action !== null && binding?.resultTarget != null)
             )
               return yield* taskError("Invalid Bot schedule options.", { taskId: id });
-            if (newOptions.missedRunPolicy === "latest" || newOptions.missedRunPolicy === "ask") {
+            if (
+              newOptions.missedRunPolicy === "latest" ||
+              newOptions.missedRunPolicy === "ask" ||
+              newOptions.action === "auto_save_memory"
+            ) {
               if (binding === undefined || binding.target.type !== "thread")
                 return yield* taskError("Missed runs require a Bot Home conversation.", {
                   taskId: id,
@@ -2766,6 +2845,11 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           const existing = yield* loadTask(input.id);
           const options = existing.botSchedule;
+          if (input.enabled && options?.action === "auto_save_memory")
+            return yield* taskError(
+              "Resume automatic memory by editing and confirming the schedule.",
+              { taskId: input.id },
+            );
           if (
             input.enabled &&
             options !== undefined &&
@@ -2940,6 +3024,10 @@ export const layer = Layer.effect(
       "ScheduledTaskService.runNow",
     )(function* (input: ScheduledTaskRunNowInput) {
       const task = yield* loadTask(input.id);
+      if (task.botSchedule?.action === "auto_save_memory")
+        return yield* taskError("Automatic memory runs only on its saved schedule.", {
+          taskId: input.id,
+        });
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,

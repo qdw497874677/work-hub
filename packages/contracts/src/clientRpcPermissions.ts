@@ -186,6 +186,8 @@ export function clientRpcRequiredScopes(
     typeof input === "object" &&
     input !== null &&
     (("expectedBotTrigger" in input && input.expectedBotTrigger === "work_accepted") ||
+      ("confirmAutomaticMemory" in input && input.confirmAutomaticMemory === true) ||
+      ("expectedBotEnabled" in input && input.expectedBotEnabled !== undefined) ||
       ("expectedBotOptions" in input && input.expectedBotOptions !== undefined) ||
       ("botSchedule" in input &&
         typeof input.botSchedule === "object" &&
