@@ -9,9 +9,11 @@ import * as TestClock from "effect/testing/TestClock";
 import receiptsMigration from "../persistence/Migrations/002_OrchestrationCommandReceipts.ts";
 import profilesMigration from "../persistence/Migrations/132_BotProfiles.ts";
 import roomsMigration from "../persistence/Migrations/133_BotRooms.ts";
+import workMigration from "../persistence/Migrations/134_BotWork.ts";
 import migration from "../persistence/Migrations/137_BotActionStore.ts";
 import stagedRunMigration from "../persistence/Migrations/140_BotActionStagedRun.ts";
 import offersMigration from "../persistence/Migrations/147_BotOffers.ts";
+import coordinationMigration from "../persistence/Migrations/150_BotCoordination.ts";
 import { makeBotActions } from "./BotActions.ts";
 import { makeBotActionStore } from "./BotActionStore.ts";
 import { decodeBotActionRequest } from "./BotActionRequest.ts";
@@ -181,13 +183,16 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     const sql = yield* SqlClient.SqlClient;
     yield* profilesMigration;
     yield* roomsMigration;
+    yield* workMigration;
     yield* migration;
     yield* stagedRunMigration;
     yield* offersMigration;
+    yield* coordinationMigration;
     yield* receiptsMigration;
     yield* sql`ALTER TABLE orchestration_command_receipts ADD COLUMN command_type TEXT NOT NULL DEFAULT 'legacy'`;
     yield* sql`CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, provider TEXT NOT NULL, provider_thread_id TEXT, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL)`;
-    yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL)`;
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL, project_id TEXT)`;
+    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)`;
     yield* sql`CREATE TABLE orchestration_v2_projection_run_attempts (attempt_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT NOT NULL, attempt_ordinal INTEGER NOT NULL, root_node_id TEXT NOT NULL, provider TEXT NOT NULL, provider_thread_id TEXT NOT NULL, provider_turn_id TEXT, status TEXT NOT NULL, payload_json TEXT NOT NULL)`;
     yield* sql`CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, provider_thread_id TEXT NOT NULL, node_id TEXT NOT NULL, run_attempt_id TEXT, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL)`;
     yield* sql`CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, role TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL, payload_json TEXT NOT NULL)`;
@@ -196,6 +201,7 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     const homeThreadId = ThreadId.make("bot-home");
     const botId = BotId.make("bot-a");
     yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'bot-command', 'alice', 'Alice', '', '', '{}', 'full-access', '2026-01-01')`;
+    yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES ('bot-b', 'bot-b-command', 'bob', 'Bob', '', '', '{}', 'full-access', '2026-01-02')`;
     yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${homeThreadId}, 'chat-command', ${botId}, 'home', '2026-01-01')`;
     let ownerBinding = false;
     const profiles = {
@@ -216,8 +222,21 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
           homeThreadId,
           createdAt: "2026-01-01T00:00:00.000Z",
         },
+        {
+          id: BotId.make("bot-b"),
+          displayName: "Bob",
+          handle: "bob",
+          avatar: "",
+          purpose: "",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          runtimeMode: "full-access",
+          paused: false,
+          homeThreadId,
+          createdAt: "2026-01-02T00:00:00.000Z",
+        },
       ]),
-      requireActive: () => Effect.succeed({ id: botId, handle: "alice", paused: false }),
+      requireActive: (id: BotId) =>
+        Effect.succeed({ id, handle: id === botId ? "alice" : "bob", paused: false }),
       openChatLocked: () => Effect.succeed({ threadId: homeThreadId }),
     } as unknown as BotProfiles["Service"];
     const actions = yield* makeBotActions({
@@ -248,13 +267,19 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
         yield* sql`INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json)
           VALUES (${providerTurnId}, ${threadId}, ${providerThreadId}, ${nodeId}, ${attemptId}, 1, ${status}, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z', ${JSON.stringify({ id: providerTurnId })})`;
         yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, ordinal, role, run_id, created_at, payload_json)
-          VALUES (${messageId}, ${threadId}, ${runId === "run-ok" ? 1 : runId === "run-failed" ? 2 : 3}, 'user', ${runId}, '2026-01-01T00:00:00.000Z', ${JSON.stringify({ id: MessageId.make(messageId), threadId, runId, nodeId, role: "user", text: "@alice check this", attachments: [], streaming: false, createdBy: "user", creationSource: "web", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" })})`;
+          VALUES (${messageId}, ${threadId}, ${runId === "run-ok" ? 1 : runId === "run-failed" ? 2 : 3}, 'user', ${runId}, '2026-01-01T00:00:00.000Z', ${JSON.stringify({ id: MessageId.make(messageId), threadId, runId, nodeId, role: "user", text: runId === "run-independent" ? "@bob check this" : "@alice check this", attachments: [], streaming: false, createdBy: "user", creationSource: "web", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" })})`;
       });
-    yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES (${threadId}, NULL, NULL, '{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES (${threadId}, NULL, NULL, '{}', 'project')`;
+    yield* sql`INSERT INTO projection_projects VALUES ('project', NULL)`;
     yield* seedRun("run-ok", "completed", "default");
     yield* seedRun("run-failed", "failed", "default");
     yield* seedRun("run-plan", "completed", "plan");
     yield* seedRun("run-stale", "completed", "default");
+    yield* seedRun("run-takeback", "completed", "default");
+    yield* seedRun("run-independent", "completed", "default");
+    yield* seedRun("run-before-proof", "completed", "default");
+    yield* seedRun("run-independent-before-proof", "completed", "default");
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_set(payload_json, '$.text', '@bob check this') WHERE message_id = 'msg-run-independent-before-proof'`;
     yield* seedRun("run-propose", "completed", "default");
     yield* seedRun("run-propose-reject", "completed", "default");
     yield* seedRun("run-expire", "completed", "default");
@@ -307,6 +332,122 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
     expect(yield* actions.reconcile(threadId)).toBe(true);
     expect(sent).toHaveLength(0);
     expect((yield* actions.offers).map((offer) => offer.receipt)).toEqual([receipt, staleReceipt]);
+    yield* sql`INSERT INTO bot_thread_coordination VALUES (${threadId}, ${botId}, 1)`;
+    expect(yield* actions.offers).toEqual([]);
+    expect(
+      (yield* actions
+        .stage({
+          threadId,
+          providerSessionId: "session",
+          request: '{"type":"ask_bot","handle":"alice","text":"revoked"}',
+        })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    expect(
+      (yield* actions
+        .decideOffer({
+          receipt,
+          sourceThreadId: threadId,
+          decision: "send",
+          botId,
+        })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    expect(sent).toHaveLength(0);
+    yield* sql`INSERT INTO bot_project_grants VALUES (${botId}, 'project', 'direct')`;
+    const beforeProof = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      request: '{"type":"ask_bot","handle":"alice","text":"before proof"}',
+      stagedRunId: RunId.make("run-before-proof"),
+    });
+    const independentBeforeProof = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      request: '{"type":"ask_bot","handle":"bob","text":"independent before proof"}',
+      stagedRunId: RunId.make("run-independent-before-proof"),
+    });
+    const [beforeProofRow] = yield* sql<{
+      request: string;
+      request_sha256: string;
+      coordination_marker: string | null;
+    }>`
+      SELECT request, request_sha256, coordination_marker FROM bot_action_store WHERE receipt = ${beforeProof}
+    `;
+    expect(beforeProofRow?.coordination_marker).toBe(`coordinator:1:${botId}`);
+    expect(beforeProofRow?.request_sha256).toBe(hash(beforeProofRow!.request));
+    yield* sql`UPDATE bot_thread_coordination SET bot_id = NULL, revision = 2 WHERE thread_id = ${threadId}`;
+    yield* actions.reconcile(threadId);
+    expect((yield* actions.offers).some((offer) => offer.receipt === beforeProof)).toBe(false);
+    expect((yield* actions.offers).some((offer) => offer.receipt === independentBeforeProof)).toBe(
+      true,
+    );
+    expect(
+      yield* actions.decideOffer({
+        receipt: independentBeforeProof,
+        sourceThreadId: threadId,
+        decision: "send",
+        botId: BotId.make("bot-b"),
+      }),
+    ).toEqual({ status: "sent", threadId: homeThreadId });
+    sent.pop();
+    expect(
+      (yield* actions
+        .decideOffer({ receipt: beforeProof, sourceThreadId: threadId, decision: "send", botId })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    yield* sql`UPDATE bot_thread_coordination SET bot_id = ${botId}, revision = 3 WHERE thread_id = ${threadId}`;
+    const takeback = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      request: '{"type":"ask_bot","handle":"alice","text":"coordinator offer"}',
+      stagedRunId: RunId.make("run-takeback"),
+    });
+    const independent = yield* actions.stage({
+      threadId,
+      providerSessionId: "session",
+      request: '{"type":"ask_bot","handle":"bob","text":"independent"}',
+      stagedRunId: RunId.make("run-independent"),
+    });
+    yield* actions.reconcile(threadId);
+    expect((yield* actions.offers).some((offer) => offer.receipt === takeback)).toBe(true);
+    for (const payload of [
+      '{"linkOrigin":{"sessionId":"remote"}}',
+      '{"handoff":{"state":"departing"}}',
+      '{"handoff":{"state":"departed"}}',
+    ]) {
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload} WHERE thread_id = ${threadId}`;
+      expect((yield* actions.offers).some((offer) => offer.receipt === takeback)).toBe(false);
+      expect(
+        (yield* actions
+          .decideOffer({ receipt: takeback, sourceThreadId: threadId, decision: "send", botId })
+          .pipe(Effect.result))._tag,
+      ).toBe("Failure");
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE bot_thread_coordination SET bot_id = NULL, revision = 4 WHERE thread_id = ${threadId}`;
+    expect((yield* actions.offers).some((offer) => offer.receipt === takeback)).toBe(false);
+    expect((yield* actions.offers).some((offer) => offer.receipt === independent)).toBe(true);
+    expect(
+      yield* actions.decideOffer({
+        receipt: independent,
+        sourceThreadId: threadId,
+        decision: "send",
+        botId: BotId.make("bot-b"),
+      }),
+    ).toEqual({ status: "sent", threadId: homeThreadId });
+    sent.pop();
+    expect(
+      (yield* actions
+        .decideOffer({ receipt: takeback, sourceThreadId: threadId, decision: "send", botId })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
+    yield* sql`UPDATE bot_thread_coordination SET bot_id = ${botId}, revision = 5 WHERE thread_id = ${threadId}`;
+    expect(
+      (yield* actions
+        .decideOffer({ receipt: takeback, sourceThreadId: threadId, decision: "send", botId })
+        .pipe(Effect.result))._tag,
+    ).toBe("Failure");
     const [legacyState] = yield* sql<{
       completed_at: number | null;
       error: string | null;
@@ -535,6 +676,18 @@ it.effect("reconciles stagedRunId actions only when their exact non-plan run com
       ],
       ['{"type":"ask_bot","handle":"alice","text":"stale"}', "run-stale", null],
       ['{"type":"ask_bot","handle":"alice","text":"missing direct receipt"}', null, null],
+      [
+        '{"type":"ask_bot","handle":"alice","text":"before proof"}',
+        "run-before-proof",
+        "The coordination has changed.",
+      ],
+      [
+        '{"type":"ask_bot","handle":"bob","text":"independent before proof"}',
+        "run-independent-before-proof",
+        null,
+      ],
+      ['{"type":"ask_bot","handle":"alice","text":"coordinator offer"}', "run-takeback", null],
+      ['{"type":"ask_bot","handle":"bob","text":"independent"}', "run-independent", null],
       [
         '{"type":"propose_bot","handle":"helper","displayName":"Helper","purpose":"Help"}',
         "run-propose",

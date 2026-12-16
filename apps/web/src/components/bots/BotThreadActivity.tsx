@@ -4,6 +4,7 @@ import {
   type BotProfile,
   type BotWork,
   type EnvironmentId,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
@@ -18,7 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { useQuietThreadProjection } from "../../state/entities";
+import { useQuietThreadProjection, useThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
@@ -26,6 +27,8 @@ import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { BotAvatarBadge } from "./BotProfileForm";
 import { useBotCommands } from "./botCommands";
 import { useBotEnvironmentIds } from "./useBotEnvironmentIds";
+import { classifyBotThread } from "./botSidebar";
+import { BotCoordinator } from "./BotCoordinator";
 
 type Activity = {
   bots: readonly BotProfile[];
@@ -36,28 +39,43 @@ type Activity = {
 export function BotThreadActivity({
   environmentId,
   threadId,
+  projectId,
 }: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
+  projectId: ProjectId;
 }) {
   const enabled = useBotEnvironmentIds().includes(environmentId);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const shell = useThreadShell({ environmentId, threadId });
   if (!enabled || !canRead) return null;
   return (
-    <BotThreadActivityContent
-      key={`${environmentId}:${threadId}`}
-      environmentId={environmentId}
-      threadId={threadId}
-    />
+    <>
+      {shell && !shell.archivedAt && !classifyBotThread({ id: threadId, projectId }) ? (
+        <BotCoordinator
+          key={`${environmentId}:${threadId}`}
+          environmentId={environmentId}
+          threadId={threadId}
+        />
+      ) : null}
+      <BotThreadActivityContent
+        key={`${environmentId}:${threadId}`}
+        environmentId={environmentId}
+        threadId={threadId}
+        ordinary={!classifyBotThread({ id: threadId, projectId })}
+      />
+    </>
   );
 }
 
 function BotThreadActivityContent({
   environmentId,
   threadId,
+  ordinary,
 }: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
+  ordinary: boolean;
 }) {
   const commands = useBotCommands(environmentId);
   const navigate = useNavigate();
@@ -138,6 +156,7 @@ function BotThreadActivityContent({
     };
   }, [commands, threadId]);
 
+  if (error && ordinary) return null;
   if (error)
     return (
       <p role="alert" className="px-4 py-3 text-xs text-destructive">
@@ -283,6 +302,21 @@ function BotThreadActivityContent({
               {activity.bots.length > 1 ? (
                 <p className="px-2.5 pt-2 text-2xs text-muted-foreground">{botName(bot.id)}</p>
               ) : null}
+              <ThreadDetailsControl
+                part="row"
+                onClick={() =>
+                  void navigate({
+                    to: "/bots",
+                    search: { env: environmentId, section: "home", bot: bot.id },
+                  })
+                }
+              >
+                <BotIcon />
+                <span className="flex-1 text-left">
+                  <T>Home</T>
+                </span>
+                <ChevronRightIcon />
+              </ThreadDetailsControl>
               <ThreadDetailsControl
                 part="row"
                 onClick={() =>

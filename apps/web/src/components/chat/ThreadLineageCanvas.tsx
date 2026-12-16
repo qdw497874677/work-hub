@@ -14,6 +14,7 @@ import { useRef, useState, type MouseEvent } from "react";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
+import type { CanvasBotBinding } from "../bots/BotCoordinatorBindings";
 import { Input } from "../ui/input";
 import {
   DropdownMenu,
@@ -57,6 +58,7 @@ const statuses = [
 
 export function ThreadLineageCanvas({
   activeThreadId,
+  botBindings,
   nodes,
   onOpenThread,
   onRefresh,
@@ -64,6 +66,7 @@ export function ThreadLineageCanvas({
   sessionKey,
 }: {
   activeThreadId: ThreadId;
+  botBindings?: ReadonlyMap<ThreadId, CanvasBotBinding[]> | undefined;
   nodes: readonly ProjectThreadLineageNode[];
   onOpenThread: (threadId: ThreadId) => void;
   onRefresh: () => void;
@@ -169,6 +172,7 @@ export function ThreadLineageCanvas({
       <div onContextMenu={(event) => void showMenu(event, node)}>
         <ThreadLineageNodeCard
           node={node}
+          botBindings={botBindings?.get(id)}
           active={id === activeThreadId}
           focused={focus === id}
           tabStop={focus === id}
@@ -370,6 +374,7 @@ export function ThreadLineageCanvas({
           <div className="absolute inset-y-0 right-0 w-80 max-w-full p-2 @min-[44rem]/lineage:static @min-[44rem]/lineage:shrink-0">
             <ThreadLineagePreview
               node={preview}
+              botBindings={botBindings?.get(preview.threadId)}
               parent={preview.parentThreadId ? graph.byId.get(preview.parentThreadId) : undefined}
               onOpen={() => onOpenThread(preview.threadId)}
               onClose={closePreview}

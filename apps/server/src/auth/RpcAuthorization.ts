@@ -46,6 +46,8 @@ export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
   [WS_METHODS.toolsListPackages]: AuthProvidersManageScope,
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsArchived]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsCoordination]: AuthOrchestrationReadScope,
   [WS_METHODS.botsDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.botsRooms]: AuthOrchestrationReadScope,
   [WS_METHODS.botsRoom]: AuthOrchestrationReadScope,

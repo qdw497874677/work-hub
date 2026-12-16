@@ -72,6 +72,10 @@ import {
 import * as Schema from "effect/Schema";
 import {
   BotProfile,
+  BotArchiveInput,
+  BotCoordination,
+  BotCoordinateInput,
+  BotCoordinationLookup,
   BotDetail,
   BotCreateInput,
   BotUpdateInput,
@@ -766,6 +770,10 @@ export const WS_METHODS = {
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   botsList: "bots.list",
+  botsArchived: "bots.archived",
+  botsArchive: "bots.archive",
+  botsCoordination: "bots.coordination",
+  botsCoordinate: "bots.coordinate",
   botsDetail: "bots.detail",
   botsCreate: "bots.create",
   botsUpdate: "bots.update",
@@ -2793,6 +2801,26 @@ const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
   success: Schema.Array(BotProfile),
   error: botRpcError,
 });
+const WsBotsArchivedRpc = Rpc.make(WS_METHODS.botsArchived, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(BotProfile),
+  error: botRpcError,
+});
+const WsBotsArchiveRpc = Rpc.make(WS_METHODS.botsArchive, {
+  payload: BotArchiveInput,
+  success: BotProfile,
+  error: botRpcError,
+});
+const WsBotsCoordinationRpc = Rpc.make(WS_METHODS.botsCoordination, {
+  payload: BotCoordinationLookup,
+  success: BotCoordination,
+  error: botRpcError,
+});
+const WsBotsCoordinateRpc = Rpc.make(WS_METHODS.botsCoordinate, {
+  payload: BotCoordinateInput,
+  success: BotCoordination,
+  error: botRpcError,
+});
 const WsBotsDetailRpc = Rpc.make(WS_METHODS.botsDetail, {
   payload: BotLookupInput,
   success: BotDetail,
@@ -3020,6 +3048,10 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 
 export const WsRpcGroup = RpcGroup.make(
   WsBotsListRpc,
+  WsBotsArchivedRpc,
+  WsBotsArchiveRpc,
+  WsBotsCoordinationRpc,
+  WsBotsCoordinateRpc,
   WsBotsDetailRpc,
   WsBotsCreateRpc,
   WsBotsUpdateRpc,

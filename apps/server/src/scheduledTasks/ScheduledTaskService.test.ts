@@ -27,6 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as Deferred from "effect/Deferred";
 import * as Ref from "effect/Ref";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -51,6 +52,175 @@ const ordinaryTargets = Layer.succeed(BotSchedule.BotsForSchedule, {
   sendResult: () => Effect.void,
 });
 
+it.effect("queued Bot webhooks survive another delivery's run timestamp", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("bot:webhook");
+    const projectId = ProjectId.make("project:webhook");
+    const threadId = ThreadId.make("thread:webhook");
+    const sends = yield* Queue.unbounded<string>();
+    const release = yield* Deferred.make<void>();
+    const count = yield* Ref.make(0);
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            sendToThread: (input) =>
+              Effect.gen(function* () {
+                const index = yield* Ref.updateAndGet(count, (value) => value + 1);
+                yield* Queue.offer(sends, input.commandId);
+                if (index === 1) yield* Deferred.await(release);
+                return {} as never;
+              }),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.succeed(BotSchedule.BotsForSchedule, {
+            requireActive: () => Effect.void,
+            openHome: () => Effect.succeed(threadId),
+            classifyTarget: () => Effect.succeed(true),
+            withAdmission: (effect) => effect,
+            findRun: () => Effect.succeed(null),
+            hasReceipt: () => Effect.succeed(false),
+            sendResult: () => Effect.void,
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'create-webhook', 'webhook', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${threadId}, 'home-webhook', ${botId}, 'home', '2026-01-01T00:00:00.000Z')`;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:bot-webhook"),
+        title: "Webhook",
+        prompt: "Run",
+        enabled: true,
+        schedule: { type: "webhook" },
+        projectId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        botSchedule: { botId, target: { type: "current_home" } },
+      });
+      const request = {
+        hookId: task.id,
+        token: task.webhook!.path.split("/").at(-1)!,
+        method: "POST",
+        path: "/",
+        query: "",
+        headers: {},
+        body: new Uint8Array(),
+        bodyText: "",
+      };
+      assert.equal((yield* service.triggerWebhook(request))._tag, "accepted");
+      const first = yield* Queue.take(sends);
+      assert.equal((yield* service.triggerWebhook(request))._tag, "accepted");
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(release, undefined);
+      const second = yield* Queue.take(sends);
+      assert.notEqual(first, second);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("coalesced Bot webhook compares reconstructed target structurally", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("bot:coalesced");
+    const projectId = ProjectId.make("project:coalesced");
+    const threadId = ThreadId.make("thread:coalesced");
+    const sends = yield* Queue.unbounded<string>();
+    const workers = new Map<string, Effect.Effect<void>>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            sendToThread: (input) =>
+              Queue.offer(sends, input.commandId).pipe(Effect.as({} as never)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.succeed(BotSchedule.BotsForSchedule, {
+            requireActive: () => Effect.void,
+            openHome: () => Effect.succeed(threadId),
+            classifyTarget: () => Effect.succeed(true),
+            withAdmission: (effect) => effect,
+            findRun: () => Effect.succeed(null),
+            hasReceipt: () => Effect.succeed(false),
+            sendResult: () => Effect.void,
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, {
+            register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+              Effect.gen(function* () {
+                const context = yield* Effect.context<R>();
+                workers.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+              }),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'coalesce-create', 'coalesced', 'Bot', '', '', '{}', 'full-access', '2026-01-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${threadId}, 'coalesce-home', ${botId}, 'home', '2026-01-01T00:00:00.000Z')`;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:coalesced"),
+        title: "Webhook",
+        prompt: "Run",
+        enabled: true,
+        schedule: {
+          type: "webhook",
+          dedupe: { coalesceKey: "{{body.key}}", coalesceWindowSeconds: 10 },
+        },
+        projectId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        botSchedule: {
+          botId,
+          target: { type: "thread", threadId },
+          resultTarget: { type: "thread", threadId },
+        },
+      });
+      const bodyText = '{"key":"a"}';
+      yield* service.triggerWebhook({
+        hookId: task.id,
+        token: task.webhook!.path.split("/").at(-1)!,
+        method: "POST",
+        path: "/",
+        query: "",
+        headers: {},
+        body: new TextEncoder().encode(bodyText),
+        bodyText,
+      });
+      yield* TestClock.adjust("10 seconds");
+      const worker = workers.get("webhook-coalescing");
+      assert.isDefined(worker);
+      if (worker === undefined) return;
+      yield* worker;
+      assert.include(yield* Queue.take(sends), "task:coalesced:webhook:");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "Bot schedules resolve current Home and retain a visible failure when the Bot is paused",
   () =>
@@ -58,6 +228,9 @@ it.effect(
       const botId = BotId.make("bot:scheduler");
       const home = yield* Ref.make(ThreadId.make("thread:home-1"));
       const enabled = yield* Ref.make(true);
+      const blockAdmission = yield* Ref.make(false);
+      const admissionEntered = yield* Deferred.make<void>();
+      const resumeAdmission = yield* Deferred.make<void>();
       const sent = yield* Ref.make<readonly ThreadId[]>([]);
       const projectId = ProjectId.make("project:test");
       const layer = ScheduledTaskService.layer.pipe(
@@ -88,7 +261,14 @@ it.effect(
                 ),
               openHome: () => Ref.get(home),
               classifyTarget: () => Effect.succeed(true),
-              withAdmission: (effect) => effect,
+              withAdmission: (effect) =>
+                Effect.gen(function* () {
+                  if (yield* Ref.get(blockAdmission)) {
+                    yield* Deferred.succeed(admissionEntered, undefined);
+                    yield* Deferred.await(resumeAdmission);
+                  }
+                  return yield* effect;
+                }),
               findRun: () => Effect.succeed(null),
               hasReceipt: () => Effect.succeed(false),
               sendResult: () => Effect.void,
@@ -204,6 +384,28 @@ it.effect(
         assert.equal(stored?.lastRunStatus, "failed");
         assert.include(stored?.lastRunError ?? "", "Bot is paused");
         assert.equal(stored?.botSchedule?.botId, botId);
+        yield* service.setEnabled({ id: task.id, enabled: false });
+        assert.equal(
+          (yield* Effect.result(service.setEnabled({ id: task.id, enabled: true })))._tag,
+          "Failure",
+        );
+        assert.equal((yield* Effect.result(service.upsert(inputs)))._tag, "Failure");
+        assert.isFalse(
+          (yield* service.list()).tasks.find((entry) => entry.id === task.id)!.enabled,
+        );
+        yield* Ref.set(enabled, true);
+        assert.isFalse(
+          (yield* service.list()).tasks.find((entry) => entry.id === task.id)!.enabled,
+        );
+        yield* Ref.set(blockAdmission, true);
+        const stale = yield* Effect.forkChild(Effect.result(service.upsert(inputs)));
+        yield* Deferred.await(admissionEntered);
+        yield* sql`UPDATE bot_profiles SET archive_revision = archive_revision + 1 WHERE id = ${botId}`;
+        yield* Deferred.succeed(resumeAdmission, undefined);
+        assert.equal((yield* Fiber.join(stale))._tag, "Failure");
+        assert.isFalse(
+          (yield* service.list()).tasks.find((entry) => entry.id === task.id)!.enabled,
+        );
         yield* service.deleteForBot(botId);
         assert.lengthOf((yield* service.list()).tasks, 0);
       }).pipe(Effect.provide(layer));
@@ -224,7 +426,11 @@ it.effect(
       const dest = ThreadId.make("thread:destination");
       const projectId = ProjectId.make("project:test");
       const completed = yield* Ref.make(false);
+      const noRun = yield* Ref.make(false);
+      const sendInvalidReceipt = yield* Ref.make(true);
       const receipt = yield* Ref.make(false);
+      const markedBeforeRelease = yield* Ref.make(false);
+      const sql = yield* SqlClient.SqlClient;
       const sends = yield* Ref.make<readonly { threadId: ThreadId; text: string }[]>([]);
       const sourceSends = yield* Ref.make(0);
       const layer = ScheduledTaskService.layer.pipe(
@@ -246,12 +452,26 @@ it.effect(
               requireActive: () => Effect.void,
               openHome: () => Effect.succeed(source),
               classifyTarget: () => Effect.succeed(true),
-              withAdmission: (effect) => effect,
+              withAdmission: (effect) =>
+                effect.pipe(
+                  Effect.tap(() =>
+                    Effect.gen(function* () {
+                      if (yield* Ref.get(receipt)) {
+                        const rows = yield* sql<{
+                          state: string;
+                        }>`SELECT state FROM bot_schedule_results`;
+                        if (rows.some((row) => row.state === "delivered"))
+                          yield* Ref.set(markedBeforeRelease, true);
+                      }
+                    }).pipe(Effect.orDie),
+                  ),
+                ),
               findRun: (threadId, messageId) =>
-                Ref.get(completed).pipe(
-                  Effect.map((done) => {
+                Effect.all([Ref.get(completed), Ref.get(noRun)]).pipe(
+                  Effect.map(([done, missing]) => {
                     assert.equal(threadId, source);
                     assert.include(messageId, "scheduled-task-message:");
+                    if (missing) return null;
                     return {
                       runId: RunId.make("run:exact"),
                       state: done ? ("completed" as const) : ("pending" as const),
@@ -266,7 +486,11 @@ it.effect(
                     ...items,
                     { threadId: input.threadId, text: input.text },
                   ]);
-                  yield* Ref.set(receipt, true);
+                  const invalid = yield* Ref.get(sendInvalidReceipt);
+                  yield* Ref.set(receipt, !invalid);
+                  yield* sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${input.commandId}, 'thread', ${invalid ? "wrong-destination" : input.threadId}, 'message.dispatch', 'accepted', '2026-01-01T00:00:00.000Z', 1)`.pipe(
+                    Effect.orDie,
+                  );
                   return yield* new BotError({ reason: "unavailable", detail: "unknown receipt" });
                 }),
             }),
@@ -319,15 +543,59 @@ it.effect(
         assert.equal(blocked?.lastRunStatus, "failed");
         assert.include(blocked?.lastRunError ?? "", "unavailable");
         yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${dest}, 'result-dest', ${botId}, 'chat', '2026-01-01T00:00:00.000Z')`;
+        const [result] = yield* sql<{
+          message_id: string;
+          source_command_id: string;
+        }>`SELECT message_id, source_command_id FROM bot_schedule_results`;
+        assert.isDefined(result);
+        if (result === undefined) return;
+        yield* Ref.set(noRun, true);
+        yield* sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${result.source_command_id}, 'thread', 'wrong-source', 'message.dispatch', 'accepted', '2026-01-01T00:00:00.000Z', 1)`;
+        yield* service.reconcileBotResults(source);
+        assert.equal(yield* Ref.get(sourceSends), 1);
+        yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id = ${result.source_command_id}`;
+        yield* Ref.set(noRun, false);
         yield* service.reconcileBotResults(source);
         assert.lengthOf(yield* Ref.get(sends), 0);
         yield* Ref.set(completed, true);
+        yield* sql`UPDATE scheduled_tasks SET schedule_json = '{"type":"once","runAt":"1969-01-01T00:00:00.000Z"}', next_run_at = NULL WHERE task_id = ${input.id}`;
+        const resultCommand = `bot-schedule-result:${result.message_id}`;
+        for (const [kind, target, commandType, status] of [
+          ["thread", dest, "message.dispatch", "rejected"],
+          ["thread", "wrong-destination", "message.dispatch", "accepted"],
+          ["project", dest, "message.dispatch", "accepted"],
+          ["thread", dest, "thread.create", "accepted"],
+        ] as const) {
+          yield* sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${resultCommand}, ${kind}, ${target}, ${commandType}, ${status}, '2026-01-01T00:00:00.000Z', 1)`;
+          yield* service.reconcileBotResults(source);
+          assert.lengthOf(yield* Ref.get(sends), 0);
+          assert.equal(
+            (yield* sql<{ state: string }>`SELECT state FROM bot_schedule_results`)[0]?.state,
+            "pending",
+          );
+          assert.isDefined((yield* service.list()).tasks.find((task) => task.id === input.id));
+          yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id = ${resultCommand}`;
+        }
         yield* service.reconcileBotResults(source);
+        assert.equal(
+          (yield* sql<{ state: string }>`SELECT state FROM bot_schedule_results`)[0]?.state,
+          "pending",
+        );
+        assert.isDefined((yield* service.list()).tasks.find((task) => task.id === input.id));
         yield* service.reconcileBotResults(source);
-        assert.deepEqual(yield* Ref.get(sends), [{ threadId: dest, text: "certified answer" }]);
+        assert.lengthOf(yield* Ref.get(sends), 1);
+        yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id = ${resultCommand}`;
+        yield* Ref.set(sendInvalidReceipt, false);
+        yield* service.reconcileBotResults(source);
+        assert.isTrue(yield* Ref.get(markedBeforeRelease));
+        yield* service.reconcileBotResults(source);
+        assert.deepEqual(yield* Ref.get(sends), [
+          { threadId: dest, text: "certified answer" },
+          { threadId: dest, text: "certified answer" },
+        ]);
         assert.equal(yield* Ref.get(sourceSends), 1);
         const recovered = (yield* service.list()).tasks.find((task) => task.id === input.id);
-        assert.equal(recovered?.lastRunStatus, "succeeded");
+        assert.isUndefined(recovered);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

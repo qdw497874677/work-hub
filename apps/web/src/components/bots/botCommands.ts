@@ -15,6 +15,22 @@ const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "bots:list",
   tag: WS_METHODS.botsList,
 });
+const archived = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:archived",
+  tag: WS_METHODS.botsArchived,
+});
+const archive = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:archive",
+  tag: WS_METHODS.botsArchive,
+});
+const coordination = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:coordination",
+  tag: WS_METHODS.botsCoordination,
+});
+const coordinate = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "bots:coordinate",
+  tag: WS_METHODS.botsCoordinate,
+});
 const detail = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "bots:detail",
   tag: WS_METHODS.botsDetail,
@@ -164,6 +180,8 @@ export function useBotCommands(environmentId: EnvironmentId | null) {
   const registry = useContext(RegistryContext);
   const canWrite = useAtomValue(create.permissionAtom(environmentId));
   const canChat = useAtomValue(chat.permissionAtom(environmentId));
+  const canArchive = useAtomValue(archive.permissionAtom(environmentId));
+  const canCoordinate = useAtomValue(coordinate.permissionAtom(environmentId));
   const canDecideOffer = useAtomValue(decideOffer.permissionAtom(environmentId));
   const canChooseWorkerModel = useAtomValue(
     dispatchWork.permissionAtom(environmentId, { modelSelection: true }),
@@ -173,12 +191,18 @@ export function useBotCommands(environmentId: EnvironmentId | null) {
   return {
     canWrite,
     canChat,
+    canArchive,
+    canCoordinate,
     canDecideOffer,
     canChooseWorkerModel,
     decideOffer: invoke(registry, environmentId, decideOffer),
     canReadHome,
     canSaveHome,
     list: () => invoke(registry, environmentId, list)({}),
+    archived: () => invoke(registry, environmentId, archived)({}),
+    archive: invoke(registry, environmentId, archive),
+    coordination: invoke(registry, environmentId, coordination),
+    coordinate: invoke(registry, environmentId, coordinate),
     detail: invoke(registry, environmentId, detail),
     create: invoke(registry, environmentId, create),
     update: invoke(registry, environmentId, update),

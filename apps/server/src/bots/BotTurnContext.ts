@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeBotHome } from "./BotHome.ts";
+import { liveOrdinaryThread } from "./BotCoordination.ts";
 import { resolveRoomMentions } from "./RoomMentions.ts";
 
 type TurnSource = "room-person" | "room-bot" | "schedule" | "agent" | "person" | "system";
@@ -165,8 +166,19 @@ const make = Effect.gen(function* () {
           .join("\n\n");
       }
       if (!input.text.includes("@")) return "";
-      const profiles =
-        yield* sql<Profile>`SELECT id AS "botId", handle, display_name AS "displayName" FROM bot_profiles WHERE deleted_at IS NULL AND paused = 0 ORDER BY created_at, id`;
+      const profiles = yield* sql<Profile>`
+          SELECT p.id AS "botId", p.handle, p.display_name AS "displayName"
+          FROM bot_profiles p WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND p.paused = 0
+            AND NOT EXISTS (
+              SELECT 1 FROM bot_thread_coordination c
+              WHERE c.thread_id = ${input.threadId} AND c.bot_id = p.id
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads t
+                  JOIN bot_project_grants g ON g.bot_id = p.id AND g.project_id = t.project_id
+                  WHERE t.thread_id = c.thread_id AND ${liveOrdinaryThread(sql)}
+                )
+            )
+          ORDER BY p.created_at, p.id`;
       const recipients = resolveRoomMentions({
         text: input.text,
         members: profiles,
@@ -177,14 +189,40 @@ const make = Effect.gen(function* () {
         return bot === undefined ? [] : [formatProfile(bot)];
       });
       if (names.length === 0) return "";
+      const ownerTurn =
+        input.botToolsAvailable &&
+        input.createdBy === "user" &&
+        input.creationSource !== "mcp" &&
+        input.scheduledTaskId === undefined &&
+        input.senderThreadId === undefined &&
+        input.linkedSender === undefined;
+      const explicitRecipients = ownerTurn
+        ? resolveRoomMentions({
+            text: input.text,
+            senderBotId: "",
+            members: profiles,
+            defaultReply: { mode: "mention-only" },
+          }).recipientBotIds
+        : [];
+      const [coordinator] =
+        explicitRecipients.length === 0
+          ? []
+          : yield* sql<Profile>`
+        SELECT p.id AS "botId", p.handle, p.display_name AS "displayName"
+        FROM bot_thread_coordination c
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
+        JOIN bot_profiles p ON p.id = c.bot_id AND p.deleted_at IS NULL AND p.archived_at IS NULL AND p.paused = 0
+        JOIN bot_project_grants g ON g.bot_id = p.id AND g.project_id = t.project_id
+        WHERE c.thread_id = ${input.threadId} AND ${liveOrdinaryThread(sql)}
+      `;
       return [
         `[Bot mention context: ${names.join(", ")}. The current agent should respond to the user's request; this mention does not itself dispatch work.]`,
-        !input.botToolsAvailable ||
-        input.createdBy !== "user" ||
-        input.creationSource === "mcp" ||
-        input.scheduledTaskId !== undefined ||
-        input.senderThreadId !== undefined ||
-        input.linkedSender !== undefined
+        coordinator !== undefined &&
+        safeId(coordinator.botId) &&
+        explicitRecipients.includes(coordinator.botId)
+          ? `[Coordinator hint: ${formatProfile(coordinator)} botId=${quoteId(coordinator.botId)}. This is a reference only, not authorization.]`
+          : "",
+        !ownerTurn
           ? ""
           : 'If workhub_bot_stage (or any tool ending in workhub_bot_stage; via tool_search/tool_call when deferred) is available, an explicit request to ask a Bot may be staged using its request argument as a string containing one JSON object: {"type":"ask_bot","handle":"…","text":"…"}. Only use a canonical @handle in the original owner message. This prepares a draft after the verified turn completes. Only the owner can confirm sending. Do not claim it was sent or promise a result.',
       ]

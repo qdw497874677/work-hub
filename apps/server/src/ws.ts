@@ -3285,6 +3285,13 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.botsList]: () => Effect.flatMap(bots, (service) => service.list),
+        [WS_METHODS.botsArchived]: () => Effect.flatMap(bots, (service) => service.archived),
+        [WS_METHODS.botsArchive]: (input) =>
+          Effect.flatMap(bots, (service) => service.archive(input)),
+        [WS_METHODS.botsCoordination]: (input) =>
+          Effect.flatMap(bots, (service) => service.coordination(input)),
+        [WS_METHODS.botsCoordinate]: (input) =>
+          Effect.flatMap(bots, (service) => service.coordinate(input)),
         [WS_METHODS.botsDetail]: (input) =>
           Effect.flatMap(bots, (service) => service.detail(input)),
         [WS_METHODS.botsCreate]: (input) =>

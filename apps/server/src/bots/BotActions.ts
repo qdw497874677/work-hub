@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { decodeBotActionRequest } from "./BotActionRequest.ts";
+import { liveOrdinaryThread } from "./BotCoordination.ts";
 import { makeBotActionStore } from "./BotActionStore.ts";
 import type { BotProfiles } from "./BotProfiles.ts";
 import type { makeBotRooms } from "./BotRooms.ts";
@@ -79,6 +80,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
       JOIN orchestration_v2_projection_threads th ON th.thread_id = r.thread_id
         AND th.archived_at IS NULL AND th.deleted_at IS NULL
         AND json_extract(th.payload_json, '$.linkOrigin') IS NULL
+        AND COALESCE(json_extract(th.payload_json, '$.handoff.state'), '') NOT IN ('departing', 'departed')
       JOIN orchestration_v2_projection_run_attempts a
         ON a.attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
         AND a.run_id = r.run_id AND a.thread_id = r.thread_id AND a.status = 'completed'
@@ -121,6 +123,23 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     return message;
   });
 
+  const checkCoordinatorGrant = Effect.fn("BotActions.checkCoordinatorGrant")(function* (
+    threadId: ThreadId,
+    handle: string,
+  ) {
+    const [revoked] = yield* sql`
+      SELECT 1 FROM bot_thread_coordination c
+      JOIN bot_profiles b ON b.id = c.bot_id
+      WHERE c.thread_id = ${threadId} AND b.handle = ${handle}
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          JOIN bot_project_grants g ON g.bot_id = c.bot_id AND g.project_id = t.project_id
+          WHERE t.thread_id = c.thread_id AND ${liveOrdinaryThread(sql)}
+        )
+    `.pipe(Effect.mapError(invalidOfferData));
+    if (revoked) return yield* actionError("The coordinator no longer has project access.");
+  });
+
   const validateOffer = Effect.fn("BotActions.validateOffer")(function* (
     offer: BotOffer,
     sourceBotId: string | null,
@@ -137,6 +156,17 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     if (binding !== null) return yield* actionError("Only an owner conversation can ask a Bot.");
     const bot = yield* profiles.requireActive(offer.botId);
     if (bot.handle !== offer.handle) return yield* actionError("The target Bot has changed.");
+    yield* checkCoordinatorGrant(offer.sourceThreadId, offer.handle);
+    if (sourceBotId !== null) {
+      const [current] = yield* sql`
+        SELECT 1 FROM bot_thread_coordination c
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
+        WHERE c.thread_id = ${offer.sourceThreadId} AND c.bot_id = ${offer.botId}
+          AND ('coordinator:' || c.revision || ':' || c.bot_id) = ${sourceBotId}
+          AND ${liveOrdinaryThread(sql)}
+      `.pipe(Effect.mapError(invalidOfferData));
+      if (current === undefined) return yield* actionError("The coordination has changed.");
+    }
     const members = (yield* profiles.list)
       .filter((member) => !member.paused)
       .map((member) => ({ botId: member.id, handle: member.handle, displayName: member.handle }));
@@ -156,27 +186,52 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     readonly request: string;
     readonly stagedRunId?: RunId | undefined;
   }) {
-    yield* profiles.requireEnabled;
-    const binding = yield* profiles.ownership.lookup(input.threadId);
-    const request = yield* decodeRequest(input.request);
-    if (binding === null && request.type !== "ask_bot")
-      return yield* actionError("Only Bot chats and active room turns can manage Bot work.");
-    if (binding !== null) {
-      if (
-        (binding.kind !== "chat" && binding.kind !== "room") ||
-        request.type === "ask_bot" ||
-        (request.type === "propose_bot" && binding.kind !== "chat")
-      )
-        return yield* actionError("This action is not available in this thread.");
-      yield* profiles.requireActive(binding.botId);
-    }
-    return yield* store
-      .stage(input)
-      .pipe(
-        Effect.mapError(
-          () => new BotError({ reason: "unavailable", detail: "Cannot stage action." }),
-        ),
-      );
+    return yield* profiles.withAdmission(
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* profiles.requireEnabled;
+            const binding = yield* profiles.ownership.lookup(input.threadId);
+            const request = yield* decodeRequest(input.request);
+            if (binding === null && request.type !== "ask_bot")
+              return yield* actionError(
+                "Only Bot chats and active room turns can manage Bot work.",
+              );
+            if (request.type === "ask_bot")
+              yield* checkCoordinatorGrant(input.threadId, request.handle);
+            if (binding !== null) {
+              if (
+                (binding.kind !== "chat" && binding.kind !== "room") ||
+                request.type === "ask_bot" ||
+                (request.type === "propose_bot" && binding.kind !== "chat")
+              )
+                return yield* actionError("This action is not available in this thread.");
+              yield* profiles.requireActive(binding.botId);
+            }
+            const [coordinator] =
+              request.type === "ask_bot"
+                ? yield* sql<{ readonly marker: string }>`
+        SELECT 'coordinator:' || c.revision || ':' || c.bot_id AS marker
+        FROM bot_thread_coordination c JOIN bot_profiles b ON b.id = c.bot_id
+        WHERE c.thread_id = ${input.threadId} AND b.handle = ${request.handle}
+      `
+                : [];
+            const receipt = yield* store
+              .stage(input)
+              .pipe(
+                Effect.mapError(
+                  () => new BotError({ reason: "unavailable", detail: "Cannot stage action." }),
+                ),
+              );
+            if (coordinator !== undefined)
+              yield* sql`
+        UPDATE bot_action_store SET coordination_marker = ${coordinator.marker} WHERE receipt = ${receipt}
+      `;
+            return receipt;
+          }),
+        )
+        .pipe(Effect.mapError((error) => (isBotError(error) ? error : invalidOfferData()))),
+    );
   });
 
   const applyLocked = Effect.fn("BotActions.applyLocked")(function* (action: {
@@ -233,8 +288,17 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
       } else {
         offer = { receipt: action.receipt, sourceThreadId: threadId, runId, expiresAt, ...request };
       }
+      const [coordinator] =
+        offer.type === "ask_bot"
+          ? yield* sql<{ readonly marker: string }>`
+        SELECT coordination_marker AS marker FROM bot_action_store
+        WHERE receipt = ${action.receipt} AND thread_id = ${threadId} AND coordination_marker IS NOT NULL
+      `.pipe(Effect.mapError(invalidOfferData))
+          : [];
       const sourceBotId =
-        request.type === "propose_bot" && binding?.kind === "chat" ? binding.botId : null;
+        request.type === "propose_bot" && binding?.kind === "chat"
+          ? binding.botId
+          : (coordinator?.marker ?? null);
       yield* validateOffer(offer, sourceBotId);
       const commandId = `workhub-bot-offer:${NodeCrypto.randomUUID()}`;
       const encodedOffer = yield* encodeOffer(offer).pipe(Effect.mapError(invalidOfferData));

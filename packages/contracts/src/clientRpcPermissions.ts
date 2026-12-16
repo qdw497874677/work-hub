@@ -33,6 +33,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDecideOffer]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsArchive]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsCoordinate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsChat]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsReadHome]: AuthFilesystemReadScope,
@@ -162,7 +164,12 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
-  if (method === WS_METHODS.toolsManagePackage || method === WS_METHODS.botsDecideOffer)
+  if (
+    method === WS_METHODS.toolsManagePackage ||
+    method === WS_METHODS.botsDecideOffer ||
+    method === WS_METHODS.botsArchive ||
+    method === WS_METHODS.botsCoordinate
+  )
     return AuthStandardClientScopes;
   if (
     method === WS_METHODS.botsDispatchWork &&

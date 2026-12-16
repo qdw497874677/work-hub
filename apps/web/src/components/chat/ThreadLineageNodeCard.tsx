@@ -6,6 +6,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
+import type { CanvasBotBinding } from "../bots/BotCoordinatorBindings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { lineageStatus } from "./ThreadLineageCanvasGraph";
 
@@ -96,6 +97,7 @@ export function LineageUpdatedAt({ node }: { node: ProjectThreadLineageNode }) {
 
 export function ThreadLineageNodeCard({
   node,
+  botBindings,
   active,
   focused,
   tabStop = false,
@@ -104,6 +106,7 @@ export function ThreadLineageNodeCard({
   branches,
 }: {
   node: ProjectThreadLineageNode;
+  botBindings?: readonly CanvasBotBinding[] | undefined;
   active: boolean;
   focused: boolean;
   tabStop?: boolean;
@@ -220,7 +223,9 @@ export function ThreadLineageNodeCard({
           </span>
         )}
       </div>
-      <p className="mt-1 min-h-4 truncate text-xs text-muted-foreground">{preview}</p>
+      <p className="mt-1 min-h-4 truncate text-xs text-muted-foreground">
+        {botBindings?.length ? <LineageBotBindings bindings={botBindings} /> : preview}
+      </p>
       <div className="mt-auto flex min-w-0 items-center gap-1.5">
         <LineageStatus status={lineageStatus(node)} />
         {!handoff && provider && (
@@ -231,5 +236,18 @@ export function ThreadLineageNodeCard({
         </span>
       </div>
     </div>
+  );
+}
+
+export function LineageBotBindings({ bindings }: { bindings: readonly CanvasBotBinding[] }) {
+  return (
+    <>
+      {bindings.map((binding, index) => (
+        <span key={`${binding.role}:${binding.botId}`}>
+          {index > 0 ? " · " : null}
+          {binding.role === "coordinator" ? <T>Coordinator</T> : <T>Worker</T>}: {binding.name}
+        </span>
+      ))}
+    </>
   );
 }

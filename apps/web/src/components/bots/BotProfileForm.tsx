@@ -104,6 +104,7 @@ export function NewBotDialog({
   canWrite,
   existingBots = [],
   initialProfile,
+  requireModelChoice = false,
   onOpenChange,
   onCreate,
 }: {
@@ -111,7 +112,10 @@ export function NewBotDialog({
   environmentId: EnvironmentId;
   canWrite: boolean;
   existingBots?: readonly BotProfile[];
-  initialProfile?: Pick<BotProfileValues, "handle" | "displayName" | "purpose">;
+  initialProfile?: Pick<BotProfileValues, "handle" | "displayName" | "purpose"> & {
+    avatar?: string;
+  };
+  requireModelChoice?: boolean;
   onOpenChange: (open: boolean) => void;
   onCreate: (values: BotProfileValues) => Promise<void>;
 }) {
@@ -124,7 +128,12 @@ export function NewBotDialog({
             <T>New bot</T>
           </DialogTitle>
           <DialogDescription>
-            {initialProfile ? (
+            {requireModelChoice ? (
+              <T>
+                Only display name, icon and purpose are imported. Review them before creating the
+                bot.
+              </T>
+            ) : initialProfile ? (
               <T>
                 Review this untrusted suggestion and choose the model and permissions before
                 creating the bot.
@@ -143,6 +152,7 @@ export function NewBotDialog({
           canWrite={canWrite}
           existingBots={existingBots}
           {...(initialProfile === undefined ? {} : { initialProfile })}
+          requireModelChoice={requireModelChoice}
           submitLabel={gt`Create bot`}
           onCancel={() => onOpenChange(false)}
           onSave={onCreate}
@@ -157,7 +167,10 @@ export function BotProfileForm(
     environmentId: EnvironmentId;
     canWrite: boolean;
     existingBots?: readonly BotProfile[];
-    initialProfile?: Pick<BotProfileValues, "handle" | "displayName" | "purpose">;
+    initialProfile?: Pick<BotProfileValues, "handle" | "displayName" | "purpose"> & {
+      avatar?: string;
+    };
+    requireModelChoice?: boolean;
     submitLabel?: string;
     onCancel?: () => void;
   } & (
@@ -174,6 +187,7 @@ export function BotProfileForm(
     bot,
     existingBots = [],
     initialProfile,
+    requireModelChoice = false,
     canWrite,
     variant = "settings",
     submitLabel,
@@ -195,7 +209,7 @@ export function BotProfileForm(
   );
   const [handle, setHandle] = useState(bot?.handle ?? initialProfile?.handle ?? "");
   const [handleEdited, setHandleEdited] = useState(Boolean(bot || initialProfile));
-  const [avatarDraft, setAvatar] = useState<string | null>(null);
+  const [avatarDraft, setAvatar] = useState<string | null>(initialProfile?.avatar ?? null);
   const [purposeDraft, setPurpose] = useState<string | null>(initialProfile?.purpose ?? null);
   const displayName = displayNameDraft ?? bot?.displayName ?? "";
   const avatar = avatarDraft ?? bot?.avatar ?? "";
@@ -272,6 +286,7 @@ export function BotProfileForm(
     canWrite &&
     !busy &&
     displayName.trim().length > 0 &&
+    (!requireModelChoice || modelEdited) &&
     handleValid &&
     (Boolean(bot) ||
       (modelSelection !== null &&
@@ -622,6 +637,24 @@ export function BotProfileForm(
                     <T>Model</T>
                   </Label>
                   {modelControls}
+                  {requireModelChoice && !modelEdited ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-muted-foreground">
+                        <T>Choose a model for this new bot, or confirm the suggested model.</T>
+                      </p>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={
+                          !modelSelection || !activeEntry?.enabled || !activeEntry.isAvailable
+                        }
+                        onClick={() => setModelEdited(true)}
+                      >
+                        <T>Use suggested model</T>
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="space-y-1.5">
                   <Label>

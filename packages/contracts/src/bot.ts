@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   CommandId,
   IsoDateTime,
+  NonNegativeInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -19,8 +20,28 @@ export const BotThreadBindingsInput = Schema.Struct({
 });
 export type BotThreadBindingsInput = typeof BotThreadBindingsInput.Type;
 
-export const BotThreadBinding = Schema.Struct({ botId: BotId, threadId: ThreadId });
+export const BotThreadBinding = Schema.Struct({
+  botId: BotId,
+  threadId: ThreadId,
+  role: Schema.optionalKey(Schema.Literals(["coordinator", "worker"])),
+});
 export type BotThreadBinding = typeof BotThreadBinding.Type;
+
+export const BotCoordinationLookup = Schema.Struct({ threadId: ThreadId });
+export type BotCoordinationLookup = typeof BotCoordinationLookup.Type;
+export const BotCoordination = Schema.Struct({
+  threadId: ThreadId,
+  botId: Schema.NullOr(BotId),
+  revision: NonNegativeInt,
+  eligibleBotIds: Schema.optionalKey(Schema.Array(BotId)),
+});
+export type BotCoordination = typeof BotCoordination.Type;
+export const BotCoordinateInput = Schema.Struct({
+  threadId: ThreadId,
+  botId: Schema.NullOr(BotId),
+  expectedRevision: NonNegativeInt,
+});
+export type BotCoordinateInput = typeof BotCoordinateInput.Type;
 
 export const BotHandle = Schema.String.check(
   Schema.isPattern(/^(?!everyone$)[a-z][a-z0-9_-]{1,31}$/),
@@ -43,6 +64,7 @@ export const BotProfile = Schema.Struct({
   handle: BotHandle,
   ...BotIdentityFields,
   paused: Schema.Boolean,
+  archivedAt: Schema.optionalKey(IsoDateTime),
   homeThreadId: Schema.NullOr(ThreadId),
   createdAt: IsoDateTime,
 });
@@ -71,6 +93,8 @@ export type BotUpdateInput = typeof BotUpdateInput.Type;
 
 export const BotLookupInput = Schema.Struct({ botId: BotId });
 export type BotLookupInput = typeof BotLookupInput.Type;
+export const BotArchiveInput = Schema.Struct({ botId: BotId, archived: Schema.Boolean });
+export type BotArchiveInput = typeof BotArchiveInput.Type;
 
 export const BotChatInput = Schema.Struct({
   botId: BotId,

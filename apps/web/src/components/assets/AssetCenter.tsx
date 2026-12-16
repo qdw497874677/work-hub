@@ -55,7 +55,9 @@ export function AssetCenter(center: AssetCenterProps) {
   const [binding, setBinding] = useState(false);
   const [dialog, setDialog] = useState<AssetDialog | null>(null);
   const project =
-    center.projects.find((item) => item.id === projectId) ?? center.projects[0] ?? null;
+    projectId === null
+      ? (center.projects[0] ?? null)
+      : (center.projects.find((item) => item.id === projectId) ?? null);
   const groupName = filter.startsWith("group:") ? filter.slice(6) : null;
   const visible = center.assets.filter((asset) => {
     const inFilter =

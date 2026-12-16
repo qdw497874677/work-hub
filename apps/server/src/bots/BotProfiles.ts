@@ -90,6 +90,7 @@ const make = Effect.gen(function* () {
     readonly paused: number;
     readonly home_thread_id: string | null;
     readonly created_at: string;
+    readonly archived_at: string | null;
   }
   const decode = (row: ProfileRow) =>
     database(
@@ -106,6 +107,7 @@ const make = Effect.gen(function* () {
             paused: row.paused !== 0,
             homeThreadId: row.home_thread_id,
             createdAt: row.created_at,
+            ...(row.archived_at === null ? {} : { archivedAt: row.archived_at }),
           }),
         ),
       ),
@@ -127,18 +129,79 @@ const make = Effect.gen(function* () {
     requireEnabled.pipe(
       Effect.andThen(requireBot(botId)),
       Effect.filterOrFail(
-        (bot) => !bot.paused,
+        (bot) => !bot.paused && bot.archivedAt === undefined,
         (bot) => fail("paused", `@${bot.handle} is paused.`),
       ),
     );
   const list = requireEnabled.pipe(
     Effect.andThen(
       database(sql<ProfileRow>`
-      SELECT * FROM bot_profiles WHERE deleted_at IS NULL ORDER BY created_at, id
+      SELECT * FROM bot_profiles WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY created_at, id
     `),
     ),
     Effect.flatMap((rows) => Effect.forEach(rows, decode)),
   );
+  const archived = requireEnabled.pipe(
+    Effect.andThen(
+      database(sql<ProfileRow>`
+        SELECT * FROM bot_profiles WHERE deleted_at IS NULL AND archived_at IS NOT NULL ORDER BY created_at, id
+      `),
+    ),
+    Effect.flatMap((rows) => Effect.forEach(rows, decode)),
+  );
+  const archiveLocked = Effect.fn("BotProfiles.archiveLocked")(function* (
+    botId: BotId,
+    archived: boolean,
+  ) {
+    yield* requireEnabled;
+    const bot = yield* requireBot(botId);
+    if ((bot.archivedAt !== undefined) === archived) return bot;
+    const archivedAt = archived ? (bot.archivedAt ?? (yield* now)) : null;
+    const [row] = yield* database(sql<ProfileRow>`
+      UPDATE bot_profiles SET archived_at = ${archivedAt}, paused = 1,
+        archive_revision = archive_revision + ${archived && bot.archivedAt === undefined ? 1 : 0}
+      WHERE id = ${botId} AND deleted_at IS NULL RETURNING *
+    `);
+    if (row === undefined) return yield* missing;
+    if (archived) {
+      yield* database(sql`
+        UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL, updated_at = ${archivedAt}
+        WHERE task_id IN (SELECT task_id FROM bot_schedule_bindings WHERE bot_id = ${botId})
+      `);
+      yield* database(sql`
+        UPDATE bot_schedule_results SET state = 'delivered', error = NULL
+        WHERE bot_id = ${botId} AND state = 'pending' AND EXISTS (
+          SELECT 1 FROM orchestration_command_receipts r
+          WHERE r.command_id = 'bot-schedule-result:' || bot_schedule_results.message_id
+            AND r.aggregate_kind = 'thread' AND r.aggregate_id = bot_schedule_results.destination_thread_id
+            AND r.command_type = 'message.dispatch' AND r.status = 'accepted'
+        )
+      `);
+      yield* database(sql`
+        UPDATE bot_schedule_results SET state = 'failed', error = 'Bot was archived before delivery.'
+        WHERE bot_id = ${botId} AND state = 'pending'
+      `);
+      yield* database(sql`
+        UPDATE scheduled_task_webhook_pending SET state = 'completed'
+        WHERE state = 'running' AND EXISTS (
+          SELECT 1 FROM bot_schedule_bindings b
+          JOIN orchestration_command_receipts r
+            ON r.command_id = 'scheduled-task:' || scheduled_task_webhook_pending.task_id || ':webhook:' || scheduled_task_webhook_pending.delivery_id
+          WHERE b.task_id = scheduled_task_webhook_pending.task_id AND b.bot_id = ${botId}
+            AND r.aggregate_kind = 'thread'
+            AND r.aggregate_id = scheduled_task_webhook_pending.bot_source_thread_id
+            AND r.command_type = 'message.dispatch' AND r.status = 'accepted'
+        )
+      `);
+      yield* database(sql`
+        UPDATE scheduled_task_webhook_pending SET state = 'failed'
+        WHERE state IN ('pending', 'dispatching', 'running') AND task_id IN (
+          SELECT task_id FROM bot_schedule_bindings WHERE bot_id = ${botId}
+        )
+      `);
+    }
+    return yield* decode(row);
+  });
   const getChats = (botId: BotId) =>
     database(sql<BotChat>`
       SELECT thread_id AS "threadId", kind, created_at AS "createdAt"
@@ -196,6 +259,9 @@ const make = Effect.gen(function* () {
   const updateLocked = Effect.fn("BotProfiles.update")(function* (input: BotUpdateInput) {
     yield* requireEnabled;
     const bot = yield* requireBot(input.botId);
+    if (bot.archivedAt !== undefined && input.paused === false) {
+      return yield* fail("paused", "Restore this Bot before resuming it.");
+    }
     const modelSelection = yield* database(
       encodeModelSelection(input.modelSelection ?? bot.modelSelection),
     );
@@ -369,6 +435,8 @@ const make = Effect.gen(function* () {
     getGrant,
     detail,
     list,
+    archived,
+    archiveLocked,
     create,
     createLocked,
     updateLocked,

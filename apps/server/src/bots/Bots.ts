@@ -4,6 +4,8 @@ import {
   MessageId,
   RunId,
   ThreadId,
+  type BotArchiveInput,
+  type BotCoordinateInput,
   type BotCreateInput,
   type BotLookupInput,
   type BotOfferDecision,
@@ -27,6 +29,7 @@ import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeBotActions } from "./BotActions.ts";
 import { readBotAttentionFailures } from "./BotAttention.ts";
+import { makeBotCoordination } from "./BotCoordination.ts";
 import { BotProfiles } from "./BotProfiles.ts";
 import { makeBotRoomAttachments } from "./BotRoomAttachments.ts";
 import { makeBotRooms } from "./BotRooms.ts";
@@ -44,6 +47,7 @@ const isBotError = Schema.is(BotError);
 
 const make = Effect.gen(function* () {
   const profiles = yield* BotProfiles;
+  const coordination = yield* makeBotCoordination(profiles);
   const scheduled = yield* ScheduledTasks.ScheduledTaskService;
   const events = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -182,6 +186,19 @@ const make = Effect.gen(function* () {
 
   const safe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.mapError((error) => (isBotError(error) ? error : storageError())));
+  const archive = Effect.fn("Bots.archive")(function* ({ botId, archived }: BotArchiveInput) {
+    const result = yield* profiles.withAdmission(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const bot = yield* profiles.archiveLocked(botId, archived);
+          if (archived) yield* rooms.expireWaitingLocked(botId);
+          return bot;
+        }),
+      ),
+    );
+    if (archived) yield* scheduled.notifyBotArchive;
+    return result;
+  });
   const remove = Effect.fn("Bots.remove")(function* ({ botId }: BotLookupInput) {
     yield* profiles.withAdmission(
       Effect.gen(function* () {
@@ -307,6 +324,10 @@ const make = Effect.gen(function* () {
   return {
     stageAction: actions.stage,
     list: profiles.list,
+    archived: profiles.archived,
+    archive: (input: BotArchiveInput) => changed(safe(archive(input))),
+    coordination: coordination.read,
+    coordinate: (input: BotCoordinateInput) => changed(coordination.assign(input)),
     attentionFailures: safe(
       profiles.requireEnabled.pipe(
         Effect.andThen(readBotAttentionFailures()),

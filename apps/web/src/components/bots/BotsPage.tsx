@@ -75,8 +75,10 @@ import { BotItems } from "./BotItems";
 import { BotAvatarBadge, BotProfileForm, NewBotDialog } from "./BotProfileForm";
 import { BotRooms } from "./BotRooms";
 import { BotSchedules } from "./BotSchedules";
+import { BotTemplateActions, BotTemplates } from "./BotTemplates";
+import type { BotTemplate } from "./botTemplateCodec";
 import { useBotAttention, useBotCommands } from "./botCommands";
-import { botDirectoryAttentionCounts } from "./botPresentation";
+import { botDirectoryAttentionCounts, suggestBotHandle } from "./botPresentation";
 import { loadBotRequestBindings } from "./botRequestBindings";
 import { isBotHomeProjectId } from "./botSidebar";
 import { createRetryableItemCommand } from "./retryableItemCommand";
@@ -205,11 +207,11 @@ function BotsWorkspace({
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const entries = providerInstanceEntriesFor(providers, settings, null);
-  const projects = useProjects().filter(
-    (p) => p.environmentId === environmentId && !isBotHomeProjectId(p.id),
-  );
+  const environmentProjects = useProjects().filter((p) => p.environmentId === environmentId);
+  const projects = environmentProjects.filter((p) => !isBotHomeProjectId(p.id));
 
   const [bots, setBots] = useState<readonly BotProfile[]>([]);
+  const [initialTemplate, setInitialTemplate] = useState<BotTemplate | null>(null);
   const { attention, attentionError, refresh: refreshAttention } = useBotAttention(environmentId);
   const [attentionReloadKey, setAttentionReloadKey] = useState(0);
   const shells = useQuietThreadShells();
@@ -414,7 +416,23 @@ function BotsWorkspace({
               </SelectPopup>
             </Select>
           ) : null}
-          <Button size="sm" disabled={!commands.canWrite} onClick={() => setCreateOpen(true)}>
+          {!inBotWorkspace ? (
+            <BotTemplates
+              canCreate={commands.canWrite}
+              onUse={(template) => {
+                setInitialTemplate(template);
+                setCreateOpen(true);
+              }}
+            />
+          ) : null}
+          <Button
+            size="sm"
+            disabled={!commands.canWrite}
+            onClick={() => {
+              setInitialTemplate(null);
+              setCreateOpen(true);
+            }}
+          >
             <PlusIcon />
             <T>New bot</T>
           </Button>
@@ -492,7 +510,10 @@ function BotsWorkspace({
                       <Button
                         size="sm"
                         disabled={!commands.canWrite}
-                        onClick={() => setCreateOpen(true)}
+                        onClick={() => {
+                          setInitialTemplate(null);
+                          setCreateOpen(true);
+                        }}
                       >
                         <PlusIcon />
                         <T>New bot</T>
@@ -809,27 +830,43 @@ function BotsWorkspace({
                     description={gt`Markdown personality and durable memory injected into this bot's turns.`}
                     variant="plain"
                     headerAction={
-                      <ToggleGroup
-                        aria-label={gt`Home files`}
-                        value={activeHomeFile ? [activeHomeFile] : []}
-                        onValueChange={(values) => {
-                          const name = values[0] as BotHomeFileName | undefined;
-                          if (!name) return;
-                          setActiveHomeFile(name);
-                          void act(async () =>
-                            setFile({
-                              name,
-                              data: await commands.readHome({ botId: bot.id, file: name }),
-                            }),
-                          );
-                        }}
-                      >
-                        {(["SOUL.md", "MEMORY.md"] as const).map((name) => (
-                          <Toggle key={name} value={name} disabled={!commands.canReadHome}>
-                            {name}
-                          </Toggle>
-                        ))}
-                      </ToggleGroup>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!environmentProjects.some((p) => p.id === detail.homeProjectId)}
+                          onClick={() =>
+                            void navigate({
+                              to: "/assets",
+                              search: { env: environmentId, project: detail.homeProjectId },
+                            })
+                          }
+                        >
+                          <T>Open asset center</T>
+                        </Button>
+                        <ToggleGroup
+                          aria-label={gt`Home files`}
+                          value={activeHomeFile ? [activeHomeFile] : []}
+                          onValueChange={(values) => {
+                            const name = values[0] as BotHomeFileName | undefined;
+                            if (!name) return;
+                            setActiveHomeFile(name);
+                            void act(async () =>
+                              setFile({
+                                name,
+                                data: await commands.readHome({ botId: bot.id, file: name }),
+                              }),
+                            );
+                          }}
+                        >
+                          {(["SOUL.md", "MEMORY.md"] as const).map((name) => (
+                            <Toggle key={name} value={name} disabled={!commands.canReadHome}>
+                              {name}
+                            </Toggle>
+                          ))}
+                        </ToggleGroup>
+                      </div>
                     }
                   >
                     {file && commands.canReadHome ? (
@@ -885,6 +922,25 @@ function BotsWorkspace({
                       openSection("home", bot.id);
                     }}
                   />
+
+                  <SettingsSection
+                    title={gt`Template`}
+                    description={gt`Save or share a copy of the profile fields only.`}
+                  >
+                    <SettingsRow
+                      title={gt`Personal template`}
+                      control={
+                        <BotTemplateActions
+                          template={{
+                            version: 1,
+                            displayName: bot.displayName,
+                            avatar: bot.avatar,
+                            purpose: bot.purpose,
+                          }}
+                        />
+                      }
+                    />
+                  </SettingsSection>
 
                   <SettingsSection
                     title={gt`Project access`}
@@ -978,6 +1034,34 @@ function BotsWorkspace({
                     description={gt`Pausing stops new requests. Running work is not stopped.`}
                   >
                     <SettingsRow
+                      title={gt`Archive bot`}
+                      description={gt`Hide this bot without deleting its identity or history. Running workers continue and associated schedules are paused. Restoring leaves the bot paused.`}
+                      control={
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!commands.canArchive || busy}
+                          onClick={() =>
+                            void act(async () => {
+                              if (
+                                !(await confirmDestructive(
+                                  gt`Archive this bot? Its identity and history are kept. Running workers continue, and associated schedules are paused. Restoring leaves the bot paused.`,
+                                ))
+                              )
+                                return;
+                              await commands.archive({ botId: bot.id, archived: true });
+                              await refresh();
+                              setDetail(null);
+                              openSection("directory");
+                            })
+                          }
+                        >
+                          <T>Archive bot</T>
+                        </Button>
+                      }
+                    />
+                    <SettingsRow
                       title={bot.paused ? gt`Bot is paused` : gt`Bot is active`}
                       description={
                         bot.paused
@@ -1041,10 +1125,22 @@ function BotsWorkspace({
         existingBots={bots}
         environmentId={environmentId}
         canWrite={commands.canWrite}
+        requireModelChoice={initialTemplate !== null}
+        {...(initialTemplate
+          ? {
+              initialProfile: {
+                ...initialTemplate,
+                handle: suggestBotHandle(
+                  initialTemplate.displayName,
+                  bots.map((candidate) => candidate.handle),
+                ),
+              },
+            }
+          : {})}
         onOpenChange={setCreateOpen}
         onCreate={async (values) => {
           const created = await createCommand.run(values, commands.create);
-          if (!commands.canChat) {
+          if (!commands.canChat || initialTemplate) {
             await navigate({
               to: "/bots",
               search: { env: environmentId, section: "home", bot: created.id },

@@ -28,6 +28,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ArchivedBotsPanel } from "./ArchivedBotsPanel";
 
 const ARCHIVE_ACTIONS = [
   {
@@ -367,6 +368,7 @@ export function ArchivedThreadsPanel() {
           </SettingsSection>
         ))
       )}
+      <ArchivedBotsPanel />
     </SettingsPageContainer>
   );
 }

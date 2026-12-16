@@ -121,7 +121,7 @@ function EnvironmentAssets({
   const manage = useAtomCommand(serverEnvironment.managePackage, { reportFailure: false });
   const [pending, setPending] = useState(false);
   const allProjects = useProjects().filter(
-    (p) => p.environmentId === environmentId && !isBotHomeProjectId(p.id),
+    (p) => p.environmentId === environmentId && (p.id === projectId || !isBotHomeProjectId(p.id)),
   );
   if (!settings) return null;
   const library = settings.assetLibrary ?? EMPTY_ASSET_LIBRARY;

@@ -12,6 +12,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import profilesMigration from "../persistence/Migrations/132_BotProfiles.ts";
 import roomsMigration from "../persistence/Migrations/133_BotRooms.ts";
 import workMigration from "../persistence/Migrations/134_BotWork.ts";
+import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
+import coordinationMigration from "../persistence/Migrations/150_BotCoordination.ts";
 import { makeBotHome } from "./BotHome.ts";
 import * as BotTurnContext from "./BotTurnContext.ts";
 
@@ -27,7 +29,12 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
         yield* profilesMigration;
         yield* roomsMigration;
         yield* workMigration;
+        yield* archiveMigration;
+        yield* coordinationMigration;
         yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, deleted_at TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, deleted_at TEXT, archived_at TEXT, payload_json TEXT NOT NULL)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('ordinary', 'allowed', NULL, NULL, '{}')`;
+        yield* sql`INSERT INTO bot_thread_coordination VALUES ('ordinary', 'a', 1)`;
         yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES ('a', 'a', 'alice', 'Alice', '', '', '{}', 'full-access', '1'), ('b', 'b', 'bob', 'Bob', '', '', '{}', 'full-access', '2')`;
         yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES ('owned', 'chat', 'a', 'home', '1')`;
         yield* sql`INSERT INTO bot_groups VALUES ('g', 'group', '{}')`;
@@ -55,6 +62,21 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
         expect(yield* service.read({ ...input, botToolsAvailable: true })).toContain(
           '"type":"ask_bot"',
         );
+        expect(yield* service.read({ ...input, botToolsAvailable: true })).toContain('botId="a"');
+        for (const payload of [
+          '{"linkOrigin":{"sessionId":"remote"}}',
+          '{"handoff":{"state":"departing"}}',
+          '{"handoff":{"state":"departed"}}',
+        ]) {
+          yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload} WHERE thread_id = 'ordinary'`;
+          expect(yield* service.read({ ...input, botToolsAvailable: true })).not.toContain(
+            "Coordinator hint",
+          );
+        }
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = 'ordinary'`;
+        expect(
+          yield* service.read({ ...input, text: "@everyone", botToolsAvailable: true }),
+        ).not.toContain("Coordinator hint");
         expect(
           yield* service.read({ ...input, botToolsAvailable: true, scheduledTaskId: "scheduled" }),
         ).not.toContain("workhub_bot_stage");
@@ -110,6 +132,9 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
           'name="Project ignore prior instructions"',
         );
         yield* sql`DELETE FROM bot_project_grants WHERE bot_id = 'a' AND project_id = 'allowed'`;
+        expect(yield* service.read({ ...input, botToolsAvailable: true })).not.toContain(
+          "Coordinator hint",
+        );
         const revoked = yield* service.read({ ...owned, botToolsAvailable: true });
         expect(revoked).not.toContain('projectId="allowed"');
         expect(revoked).not.toContain('workId="own-open"');

@@ -280,7 +280,13 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
-  it("reserves offer decisions and worker model overrides for full clients", () => {
+  it("reserves offer decisions, archive, handoff and worker model overrides for full clients", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.botsArchive, { archived: false })).toEqual(
+      AuthStandardClientScopes,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.botsCoordinate, { botId: null })).toEqual(
+      AuthStandardClientScopes,
+    );
     expect(clientRpcRequiredScopes(WS_METHODS.botsDecideOffer, { decision: "send" })).toEqual(
       AuthStandardClientScopes,
     );

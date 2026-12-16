@@ -20,6 +20,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { Button } from "../ui/button";
+import { useCanvasBotBindings } from "../bots/BotCoordinatorBindings";
 import { Spinner } from "../ui/spinner";
 import { ThreadLineageCanvas } from "./ThreadLineageCanvas";
 import { getLineageSession } from "./ThreadLineageCanvasSession";
@@ -214,7 +215,7 @@ function VisibleLineageCanvas({
   const hidingAnywhere = useAnyEnvironmentHiding();
   const hiddenTags = useAtomValue(serverEnvironment.hiddenThreadTagsAtom(environmentId));
   if (!hidingAnywhere && hiddenKeys.size === 0) {
-    return <ThreadLineageCanvas {...props} nodes={nodes} />;
+    return <BoundLineageCanvas {...props} environmentId={environmentId} nodes={nodes} />;
   }
   const loadedKeys = new Set(loadedThreads.map(threadKey));
   const blocked = new Set(hiddenKeys);
@@ -246,16 +247,41 @@ function VisibleLineageCanvas({
     loadedKeys,
     hidingAnywhere,
   );
+  const visibleNodes = nodes
+    .filter((node) => !hidden.has(localKey(node.threadId)))
+    .map((node) =>
+      node.parentThreadId !== null && hidden.has(localKey(node.parentThreadId))
+        ? { ...node, parentThreadId: null, sourceUnavailable: true }
+        : node,
+    );
+  return <BoundLineageCanvas {...props} environmentId={environmentId} nodes={visibleNodes} />;
+}
+
+function BoundLineageCanvas({
+  environmentId,
+  nodes,
+  ...props
+}: {
+  environmentId: EnvironmentId;
+  nodes: readonly ProjectThreadLineageNode[];
+  activeThreadId: ThreadId;
+  onOpenThread: (threadId: ThreadId) => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+  sessionKey: string;
+}) {
+  const result = useCanvasBotBindings(
+    environmentId,
+    nodes.map((node) => node.threadId),
+  );
   return (
-    <ThreadLineageCanvas
-      {...props}
-      nodes={nodes
-        .filter((node) => !hidden.has(localKey(node.threadId)))
-        .map((node) =>
-          node.parentThreadId !== null && hidden.has(localKey(node.parentThreadId))
-            ? { ...node, parentThreadId: null, sourceUnavailable: true }
-            : node,
-        )}
-    />
+    <>
+      {result?.failed ? (
+        <p role="status" className="border-b px-4 py-2 text-xs text-destructive">
+          <T>Could not load bot relationships.</T>
+        </p>
+      ) : null}
+      <ThreadLineageCanvas {...props} nodes={nodes} botBindings={result?.bindings} />
+    </>
   );
 }

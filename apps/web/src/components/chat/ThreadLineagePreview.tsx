@@ -2,8 +2,10 @@ import type { ProjectThreadLineageNode } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { ArrowUpRightIcon, GitBranchIcon, GitForkIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import type { CanvasBotBinding } from "../bots/BotCoordinatorBindings";
 import { lineageStatus } from "./ThreadLineageCanvasGraph";
 import {
+  LineageBotBindings,
   LineageRelation,
   LineageStatus,
   LineageUpdatedAt,
@@ -14,11 +16,13 @@ import {
 
 export function ThreadLineagePreview({
   node,
+  botBindings,
   parent,
   onOpen,
   onClose,
 }: {
   node: ProjectThreadLineageNode;
+  botBindings?: readonly CanvasBotBinding[] | undefined;
   parent: ProjectThreadLineageNode | undefined;
   onOpen: () => void;
   onClose: () => void;
@@ -54,6 +58,11 @@ export function ThreadLineagePreview({
           <h3 className="min-w-0 text-sm font-semibold break-words">{node.title}</h3>
           <LineageStatus status={lineageStatus(node)} />
         </div>
+        {botBindings?.length ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            <LineageBotBindings bindings={botBindings} />
+          </p>
+        ) : null}
         <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
           {provider && <span>{provider}</span>}
           {facts?.model && <span>{facts.model}</span>}
