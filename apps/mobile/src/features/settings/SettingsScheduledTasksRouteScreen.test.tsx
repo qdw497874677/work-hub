@@ -1,12 +1,13 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
+  BotId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -23,6 +24,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     } | null,
   },
 }));
+const taskListAtom = Atom.make(AsyncResult.success({ tasks: [] as ScheduledTask[] }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
@@ -137,7 +139,7 @@ vi.mock("../../state/session", () => ({
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
-    scheduledTasksLive: () => ({}),
+    scheduledTasksLive: () => taskListAtom,
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
   },
 }));
@@ -193,6 +195,7 @@ beforeEach(() => {
     runCount: 0,
   };
   mocks.tasks = [task];
+  appAtomRegistry.set(taskListAtom, AsyncResult.success({ tasks: mocks.tasks }));
   const draft = editDraft(task);
   startScheduledTaskEditor({
     environmentId: EnvironmentId.make("environment"),
@@ -241,6 +244,28 @@ describe("scheduled task batched edits", () => {
     act(() => startScheduledTaskEditor({ ...editor }));
     expect(container.textContent).toContain("Edit this task in Bot settings on desktop or web.");
     expect(container.textContent).not.toContain("Save changes");
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the opening Bot options protected after removal and blocks additions before render", async () => {
+    const generic = mocks.tasks[0]!;
+    const botSchedule = {
+      botId: BotId.make("bot"),
+      target: { type: "current_home" as const },
+      missedRunPolicy: "skip" as const,
+    };
+    const protectedTask = { ...generic, botSchedule };
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    act(() => startScheduledTaskEditor({ ...editor, draft: editDraft(protectedTask) }));
+    expect(container.textContent).toContain("Edit this task in Bot settings on desktop or web.");
+    expect(container.textContent).not.toContain("Save changes");
+
+    act(() => startScheduledTaskEditor({ ...editor, draft: editDraft(generic) }));
+    await act(async () => {
+      appAtomRegistry.set(taskListAtom, AsyncResult.success({ tasks: [protectedTask] }));
+      button("Save changes").click();
+    });
     expect(mocks.upsert).not.toHaveBeenCalled();
   });
 

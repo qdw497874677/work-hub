@@ -1,3 +1,5 @@
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -256,6 +258,7 @@ function renderHomeScrollView(props: ScrollViewProps) {
 }
 
 export function HomeScreen(props: HomeScreenProps) {
+  const navigation = useNavigation();
   const gt = useGT();
   const rowLayout = useThreadRowLayout();
   const m = useMessages();
@@ -876,6 +879,14 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId === null
       ? null
       : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
+  const botEntry = (
+    <View className="mx-3 my-2 overflow-hidden rounded-xl">
+      <ListActionRow
+        label={gt`My Bots`}
+        onPress={() => navigation.dispatch(StackActions.push("Bots"))}
+      />
+    </View>
+  );
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
   const bottomNotice = (
     <ThreadUndoNotice
@@ -922,6 +933,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 variant="plain"
               />
+              {botEntry}
               {emptyState.loading ? (
                 <View className="mt-4 items-center">
                   <AppActivityIndicator colorClassName="accent-icon-muted" />
@@ -940,6 +952,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {botEntry}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

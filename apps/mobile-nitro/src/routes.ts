@@ -53,6 +53,7 @@ export type AddProjectRoutes = {
 
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
+  Bots: undefined;
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** The draft's pickers: branch, the worktree's repository checklist, project and environment. */

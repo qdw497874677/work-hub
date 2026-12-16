@@ -1,5 +1,6 @@
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { requiresBotScheduleEditor } from "@t3tools/client-runtime/state/bots";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -42,6 +43,8 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { AsyncResult } from "effect/reactivity";
+import { appAtomRegistry } from "../../state/atom-registry";
 import type { MessageResolver } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
@@ -511,7 +514,7 @@ export function SettingsScheduledTasksRouteScreen() {
                       .map((member) => member.project.id) ?? [])
               }
               onEdit={(task) => {
-                if (task.schedule.type === "work_accepted") return;
+                if (requiresBotScheduleEditor(task)) return;
                 startEditor({
                   environmentId: environment.environmentId,
                   environmentLabel: environment.label,
@@ -636,7 +639,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
         contentContainerClassName="gap-5 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {editor?.draft.task?.schedule.type === "work_accepted" ? (
+        {requiresBotScheduleEditor(editor?.draft.task) ? (
           <Text className="px-2 text-base text-foreground-muted">
             <T>Edit this task in Bot settings on desktop or web.</T>
           </Text>
@@ -825,12 +828,12 @@ function TaskForm({
     )
       return;
     // Preserve signatures edited on other clients by sending the task's current value.
-    const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
-    if (
-      liveTask?.schedule.type === "work_accepted" ||
-      draft.task?.schedule.type === "work_accepted"
-    )
-      return;
+    const liveData = AsyncResult.getOrElse(
+      appAtomRegistry.get(serverEnvironment.scheduledTasksLive({ environmentId, input: {} })),
+      () => tasks.data,
+    );
+    const liveTask = liveData?.tasks.find((task) => task.id === draft.task?.id);
+    if (requiresBotScheduleEditor(liveTask) || requiresBotScheduleEditor(draft.task)) return;
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
@@ -922,9 +925,7 @@ function TaskForm({
     onSaved();
   };
 
-  if (
-    tasks.data?.tasks.find((task) => task.id === draft.task?.id)?.schedule.type === "work_accepted"
-  ) {
+  if (requiresBotScheduleEditor(tasks.data?.tasks.find((task) => task.id === draft.task?.id))) {
     return (
       <Text className="px-2 text-base text-foreground-muted">
         <T>Edit this task in Bot settings on desktop or web.</T>
@@ -1690,13 +1691,11 @@ function EnvironmentTasks({
             }
           >
             <Pressable
-              accessibilityRole={task.schedule.type === "work_accepted" ? undefined : "button"}
+              accessibilityRole={requiresBotScheduleEditor(task) ? undefined : "button"}
               accessibilityLabel={
-                task.schedule.type === "work_accepted"
-                  ? task.title
-                  : gt`Edit ${{ title: task.title }}`
+                requiresBotScheduleEditor(task) ? task.title : gt`Edit ${{ title: task.title }}`
               }
-              disabled={task.schedule.type === "work_accepted"}
+              disabled={requiresBotScheduleEditor(task)}
               onPress={() => {
                 onEdit(task);
               }}
@@ -1724,7 +1723,7 @@ function EnvironmentTasks({
                   </T>
                 </Text>
               ) : null}
-              {task.schedule.type === "work_accepted" ? (
+              {requiresBotScheduleEditor(task) ? (
                 <Text className="text-sm text-foreground-muted">
                   <T>Edit this task in Bot settings on desktop or web.</T>
                 </Text>
@@ -1732,9 +1731,7 @@ function EnvironmentTasks({
             </Pressable>
             <Menu
               actions={[
-                ...(task.schedule.type === "work_accepted"
-                  ? []
-                  : [{ id: "edit", title: gt`Edit` }]),
+                ...(requiresBotScheduleEditor(task) ? [] : [{ id: "edit", title: gt`Edit` }]),
                 ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
                   ? [{ id: "thread", title: gt`Open thread` }]
                   : []),

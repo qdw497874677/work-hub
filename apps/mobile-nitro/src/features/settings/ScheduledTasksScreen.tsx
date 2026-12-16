@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { requiresBotScheduleEditor } from "@t3tools/client-runtime/state/bots";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -196,7 +197,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
     );
   };
   const edit = (task: ScheduledTask) => {
-    if (task.schedule.type !== "work_accepted")
+    if (!requiresBotScheduleEditor(task))
       navigation.push("ScheduledTask", { environmentId, taskId: task.id });
   };
 
@@ -228,7 +229,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
               </Text>
             ) : null}
-            {task.schedule.type === "work_accepted" ? (
+            {requiresBotScheduleEditor(task) ? (
               <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
                 {m(msg("Edit this task in Bot settings on desktop or web."))}
               </Text>
@@ -248,7 +249,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
               paddingBottom: 12,
             }}
           >
-            {task.schedule.type === "work_accepted" ? (
+            {requiresBotScheduleEditor(task) ? (
               <View layout={{ flex: 1, gap: 4 }}>{details}</View>
             ) : (
               <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
@@ -258,9 +259,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
             <EllipsisMenu
               accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
               items={[
-                ...(task.schedule.type === "work_accepted"
-                  ? []
-                  : [{ id: "edit", title: m(msg("Edit")) }]),
+                ...(requiresBotScheduleEditor(task) ? [] : [{ id: "edit", title: m(msg("Edit")) }]),
                 {
                   id: "toggle",
                   title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
@@ -319,13 +318,6 @@ export function ScheduledTaskScreen() {
     return (
       <SettingsPage>
         <Note tone="danger">{m(msg("This task no longer exists."))}</Note>
-      </SettingsPage>
-    );
-  }
-  if (task?.schedule.type === "work_accepted") {
-    return (
-      <SettingsPage>
-        <Note>{m(msg("Edit this task in Bot settings on desktop or web."))}</Note>
       </SettingsPage>
     );
   }
@@ -477,12 +469,14 @@ function ScheduledTaskEditor(props: {
       environmentId: props.initialEnvironmentId,
       draft: initialDraft,
     });
+  }, [props.initialEnvironmentId, props.task, sessionKey]);
+  useEffect(() => {
     return () => {
       if (readScheduledTaskEditorSession()?.key === sessionKey) {
         setScheduledTaskEditorSession(null);
       }
     };
-  }, [props.initialEnvironmentId, props.task, sessionKey]);
+  }, [sessionKey]);
 
   const activeSession = session !== null && session.key === sessionKey ? session : null;
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
@@ -588,9 +582,15 @@ function ScheduledTaskEditor(props: {
     const currentDraft = currentSession?.key === sessionKey ? currentSession.draft : draft;
     const currentEnvId =
       currentSession?.key === sessionKey ? currentSession.environmentId : environmentId;
+    const liveData = AsyncResult.getOrElse(
+      appAtomRegistry.get(tasksAtom(currentEnvId)),
+      () => null,
+    );
+    const liveTask = liveData?.tasks.find((entry) => entry.id === currentDraft.task?.id);
     if (
-      task?.schedule.type === "work_accepted" ||
-      currentDraft.task?.schedule.type === "work_accepted"
+      requiresBotScheduleEditor(task) ||
+      requiresBotScheduleEditor(liveTask) ||
+      requiresBotScheduleEditor(currentDraft.task)
     )
       return;
     if (
@@ -711,6 +711,14 @@ function ScheduledTaskEditor(props: {
     }
     navigation.goBack();
   };
+
+  if (requiresBotScheduleEditor(task) || requiresBotScheduleEditor(draft.task)) {
+    return (
+      <SettingsPage>
+        <Note>{m(msg("Edit this task in Bot settings on desktop or web."))}</Note>
+      </SettingsPage>
+    );
+  }
 
   const scheduleOptions = [
     { value: "fixed_time" as const, label: m(msg("At a time")) },

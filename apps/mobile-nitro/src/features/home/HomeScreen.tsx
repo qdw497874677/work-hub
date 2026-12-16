@@ -134,6 +134,7 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
+import { Button } from "../../ui/Button.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import {
@@ -1530,6 +1531,18 @@ function ChatsContent() {
           : {})}
         railCompose
       />
+      {!selectionMode ? (
+        <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}>
+          <Button
+            compact
+            tone="text"
+            label={m(msg("My Bots"))}
+            onPress={() =>
+              selectSplitDetail<DetailRoutes, "Bots">(stackNavigation, splitRole, "Bots", undefined)
+            }
+          />
+        </View>
+      ) : null}
       {hasAnyThreads ? (
         chatsList
       ) : (
