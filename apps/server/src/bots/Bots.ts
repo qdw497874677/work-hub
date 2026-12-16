@@ -42,6 +42,7 @@ import { makeBotRooms } from "./BotRooms.ts";
 import { readBotThreadBindings } from "./BotThreadBindings.ts";
 import { makeBotThreads } from "./BotThreads.ts";
 import { makeBotWork } from "./BotWork.ts";
+import { enqueueAcceptedWork, invalidateDisabledBotWorkSchedules } from "./BotWorkSchedules.ts";
 
 const disabled = new BotError({
   reason: "disabled",
@@ -106,6 +107,11 @@ const make = Effect.gen(function* () {
     expireWaitingLocked: rooms.expireWaitingLocked,
   });
   const work = yield* makeBotWork({
+    enqueueAcceptedWork: (work) =>
+      enqueueAcceptedWork(work).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError((error) => (isBotError(error) ? error : storageError())),
+      ),
     workerLimit: () =>
       settings.getSettings.pipe(
         Effect.map((value) => value.botWorkerLimit),
@@ -290,10 +296,15 @@ const make = Effect.gen(function* () {
     Stream.map((value) => value.botsEnabled),
     Stream.changes,
     Stream.runForEach((enabled) =>
-      (enabled ? settle() : profiles.withAdmission(rooms.expireWaitingLocked())).pipe(
-        Effect.andThen(notify),
-        Effect.catch(report),
-      ),
+      (enabled
+        ? settle()
+        : profiles.withAdmission(
+            invalidateDisabledBotWorkSchedules().pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.andThen(rooms.expireWaitingLocked()),
+            ),
+          )
+      ).pipe(Effect.andThen(notify), Effect.catch(report)),
     ),
     Effect.forkScoped,
   );
@@ -306,7 +317,17 @@ const make = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const afterSequence = yield* events.latestSequence();
     yield* reconcileRemovedBots;
-    if (yield* profiles.readEnabled) yield* settle().pipe(Effect.catch(report));
+    const enabled = yield* profiles.withAdmission(
+      Effect.gen(function* () {
+        const enabled = yield* profiles.readEnabled;
+        if (!enabled)
+          yield* invalidateDisabledBotWorkSchedules().pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        return enabled;
+      }),
+    );
+    if (enabled) yield* settle().pipe(Effect.catch(report));
     yield* events.stream({ afterSequence, eventType: "run.updated" }).pipe(
       Stream.runForEach(({ event }) => {
         if (

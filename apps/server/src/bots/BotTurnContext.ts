@@ -8,7 +8,7 @@ import type {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
-import { ModelSelection } from "@t3tools/contracts";
+import { isBotScheduleOccurrenceMessage, ModelSelection } from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,6 +21,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { makeBotHome } from "./BotHome.ts";
 import { liveOrdinaryThread } from "./BotCoordination.ts";
 import { readScopedMemory } from "./BotMemory.ts";
+import { isAcceptedWorkMessage, readAcceptedWorkEvent } from "./BotWorkSchedules.ts";
 import { resolveRoomMentions } from "./RoomMentions.ts";
 
 type TurnSource = "room-person" | "room-bot" | "schedule" | "agent" | "person" | "system";
@@ -39,7 +40,9 @@ type TurnInput = {
 
 type ScheduledTurn = {
   readonly threadId: ThreadId;
-  readonly scheduledTaskId: string;
+  readonly messageId: MessageId;
+  readonly scheduledTaskId: string | undefined;
+  readonly senderThreadId?: ThreadId | undefined;
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
 };
@@ -83,12 +86,41 @@ const make = Effect.gen(function* () {
   // A queued run resolves its actual mode at turn start, not when the scheduler sent it.
   const canStartSchedule = Effect.fn("BotTurnContext.canStartSchedule")(
     function* (input: ScheduledTurn) {
+      let taskId = input.scheduledTaskId;
+      let sourceThreadId = input.threadId;
+      let messageId: string = input.messageId;
+      const forwarded = taskId === undefined;
+      if (forwarded) {
+        // Result receipts prove delivery, not permission to start a turn in the destination.
+        if (
+          !input.senderThreadId ||
+          !messageId.startsWith("bot-schedule-result:") ||
+          !isBotScheduleOccurrenceMessage(messageId)
+        )
+          return false;
+        sourceThreadId = input.senderThreadId;
+        messageId = messageId.slice("bot-schedule-result:".length);
+        const [result] = yield* sql<{ task_id: string }>`
+          SELECT r.task_id FROM bot_schedule_results r
+          JOIN bot_chats c ON c.thread_id = r.destination_thread_id AND c.bot_id = r.bot_id
+          JOIN bot_schedule_bindings b ON b.task_id = r.task_id AND b.bot_id = r.bot_id
+          WHERE r.message_id = ${messageId} AND r.source_thread_id = ${sourceThreadId}
+            AND r.destination_thread_id = ${input.threadId} AND r.state IN ('pending', 'delivered')
+        `;
+        if (!result) return false;
+        taskId = result.task_id;
+      }
+      if (taskId === undefined) return false;
+      const fromAcceptance = isAcceptedWorkMessage(taskId, messageId);
+      if (forwarded && !fromAcceptance) return false;
       const [row] = yield* sql<{
         readonly botModel: string | null;
         readonly taskModel: string | null;
+        readonly trigger: string | null;
       }>`
-        SELECT p.model_selection_json AS botModel, t.model_selection_json AS taskModel
-        FROM (SELECT ${input.threadId} AS thread_id, ${input.scheduledTaskId} AS task_id) turn
+        SELECT p.model_selection_json AS botModel, t.model_selection_json AS taskModel,
+          json_extract(t.schedule_json, '$.type') AS "trigger"
+        FROM (SELECT ${sourceThreadId} AS thread_id, ${taskId} AS task_id) turn
         LEFT JOIN bot_chats c ON c.thread_id = turn.thread_id
         LEFT JOIN bot_schedule_bindings b ON b.task_id = turn.task_id
         LEFT JOIN bot_profiles p ON p.id = c.bot_id AND p.id = b.bot_id
@@ -98,13 +130,19 @@ const make = Effect.gen(function* () {
         LEFT JOIN scheduled_tasks t ON t.task_id = b.task_id AND t.runtime_mode = ${input.runtimeMode}
         WHERE c.bot_id IS NOT NULL OR b.bot_id IS NOT NULL
       `;
-      if (row === undefined) return true;
+      if (row === undefined) return !fromAcceptance;
       if (
         row.botModel === null ||
         row.taskModel === null ||
+        (row.trigger === "work_accepted") !== fromAcceptance ||
         !(yield* settings.getSettings).botsEnabled
       )
         return false;
+      if (fromAcceptance) {
+        const event = yield* readAcceptedWorkEvent(sql, taskId, messageId, sourceThreadId);
+        if (event === null || (forwarded && event.result_thread_id !== input.threadId))
+          return false;
+      }
       return (
         modelSelectionsEqual(yield* decodeModel(row.botModel), input.modelSelection) &&
         modelSelectionsEqual(yield* decodeModel(row.taskModel), input.modelSelection)

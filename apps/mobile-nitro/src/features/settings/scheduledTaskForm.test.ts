@@ -10,6 +10,12 @@ import {
 } from "./scheduledTaskForm.ts";
 
 describe("scheduleDraftForTask", () => {
+  it("never turns a worker acceptance trigger into a timer", () => {
+    const draft = scheduleDraftForTask({ schedule: { type: "work_accepted" } });
+    expect(draft.mode).toBe("work_accepted");
+    expect(scheduleFromDraft(draft)).toBeNull();
+  });
+
   it("opens legacy sub-minute schedules at the writable minimum", () => {
     const draft = scheduleDraftForTask({ schedule: { type: "interval", everyMs: 30_000 } });
     expect(draft.intervalMinutes).toBe("1");
@@ -122,6 +128,7 @@ describe("describeSchedule", () => {
     expect(describe({ type: "interval", everyMs: 5_400_000 })).toBe("Every 1 hour 30 minutes");
     expect(describe({ type: "interval", everyMs: 60_000 })).toBe("Every minute");
     expect(describe({ type: "webhook", signature: null })).toBe("On webhook");
+    expect(describe({ type: "work_accepted" })).toBe("When the owner accepts a worker result");
   });
 });
 

@@ -293,6 +293,22 @@ describe("RPC authorization scopes", () => {
     expect(clientRpcRequiredScopes(WS_METHODS.botsAcceptWork, {})).toEqual(
       AuthStandardClientScopes,
     );
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
+        schedule: { type: "work_accepted" },
+      }),
+    ).toEqual(AuthStandardClientScopes);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
+        expectedBotTrigger: "work_accepted",
+        schedule: { type: "interval", everyMs: 60_000 },
+      }),
+    ).toEqual(AuthStandardClientScopes);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
+        schedule: { type: "fixed_time", timeOfDay: "10:00" },
+      }),
+    ).toEqual([AuthOrchestrationOperateScope]);
     expect(clientRpcRequiredScopes(WS_METHODS.botsArchive, { archived: false })).toEqual(
       AuthStandardClientScopes,
     );

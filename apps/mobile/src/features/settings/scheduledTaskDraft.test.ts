@@ -17,6 +17,12 @@ import {
 } from "./scheduledTaskDraft";
 
 describe("scheduleDraftForTask", () => {
+  it("never turns a worker acceptance trigger into a timer", () => {
+    const draft = scheduleDraftForTask({ schedule: { type: "work_accepted" } });
+    expect(draft.mode).toBe("work_accepted");
+    expect(scheduleFromDraft(draft)).toBeNull();
+  });
+
   it("keeps a webhook signature on save without sending a secret", () => {
     const signature = {
       header: "x-hub-signature-256",

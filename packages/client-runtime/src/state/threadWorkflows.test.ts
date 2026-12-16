@@ -237,6 +237,30 @@ describe("thread workflows", () => {
     ]);
   });
 
+  it("marks bot schedule occurrences without hiding them or ordinary timers", () => {
+    const ids = [
+      "scheduled-task-message:task:work-accepted:1",
+      "bot-schedule-result:scheduled-task-message:task:work-accepted:1",
+      "scheduled-task-message:task:2026-01-01T00:00:00Z",
+    ];
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: ids.map((id, ordinal) => ({ id, status: "queued", userMessageId: id, ordinal })),
+      messages: ids.map((id) => ({ id, text: id })),
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.queuedRuns.map(({ isBotScheduleOccurrence }) => isBotScheduleOccurrence)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(state.canSendNow).toBe(true);
+  });
+
   it.each(["completed"])(
     "allows sending a held message after a %s turn without a live session",
     (status) => {

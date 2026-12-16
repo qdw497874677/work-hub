@@ -863,7 +863,9 @@ it.effect("sends a selected held message once and preserves the remaining queue 
           type: "message.dispatch",
           commandId: CommandId.make(text),
           threadId,
-          messageId: MessageId.make(`message:${text}`),
+          messageId: MessageId.make(
+            text === "selected" ? "scheduled-task-message:task:work-accepted:1" : `message:${text}`,
+          ),
           text,
           attachments: [],
           modelSelection: runSelection,
@@ -874,7 +876,8 @@ it.effect("sends a selected held message once and preserves the remaining queue 
       );
       const before = yield* orchestrator.getThreadProjection(threadId);
       const selected = before.runs.find(
-        (run) => run.userMessageId === MessageId.make("message:selected"),
+        (run) =>
+          run.userMessageId === MessageId.make("scheduled-task-message:task:work-accepted:1"),
       )!;
       const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
@@ -3574,6 +3577,58 @@ it.effect.each(["next"])("promoting %s into a compaction stops it and sends it n
       const compactRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.userMessageId === MessageId.make("message:compact"),
       )!;
+      for (const [index, messageId] of [
+        "scheduled-task-message:task:work-accepted:1",
+        "bot-schedule-result:scheduled-task-message:task:work-accepted:1",
+      ].entries()) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`occurrence-${index}`),
+          threadId,
+          messageId: MessageId.make(messageId),
+          text: "Scheduled occurrence",
+          attachments: [],
+          modelSelection: runSelection,
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        const occurrence = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === messageId,
+        )!;
+        const editError = yield* orchestrator
+          .dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make(`edit-occurrence-${index}`),
+            threadId,
+            runId: occurrence.id,
+            text: "Changed",
+          })
+          .pipe(Effect.flip);
+        assert.include(String(editError.cause), "cannot be edited");
+        const promoteError = yield* orchestrator
+          .dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make(`promote-occurrence-${index}`),
+            threadId,
+            queuedRunId: occurrence.id,
+            targetRunId: compactRun.id,
+          })
+          .pipe(Effect.flip);
+        assert.include(String(promoteError.cause), "cannot be promoted");
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.id === occurrence.id,
+          )?.status,
+          "queued",
+        );
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`cancel-occurrence-${index}`),
+          threadId,
+          runId: occurrence.id,
+        });
+      }
       const nextRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.userMessageId === MessageId.make("message:next"),
       )!;

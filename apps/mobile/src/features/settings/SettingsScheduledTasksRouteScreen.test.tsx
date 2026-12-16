@@ -219,6 +219,31 @@ function button(label: string) {
   return element;
 }
 describe("scheduled task batched edits", () => {
+  it("does not open a worker acceptance task in the generic editor", () => {
+    const task = { ...mocks.tasks[0]!, schedule: { type: "work_accepted" as const } };
+    mocks.tasks = [task];
+    act(() =>
+      startScheduledTaskEditor({
+        environmentId: EnvironmentId.make("environment"),
+        environmentLabel: "Environment",
+        draft: editDraft(task),
+      }),
+    );
+    expect(container.textContent).toContain("Edit this task in Bot settings on desktop or web.");
+    expect(container.textContent).not.toContain("Save changes");
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it("does not save a stale editor after the task becomes a worker acceptance trigger", () => {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    mocks.tasks = [{ ...mocks.tasks[0]!, schedule: { type: "work_accepted" } }];
+    act(() => startScheduledTaskEditor({ ...editor }));
+    expect(container.textContent).toContain("Edit this task in Bot settings on desktop or web.");
+    expect(container.textContent).not.toContain("Save changes");
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
   it("submits the selected interval when saved before React commits", async () => {
     await act(async () => {
       button("Interval").click();

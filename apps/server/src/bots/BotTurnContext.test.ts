@@ -13,6 +13,9 @@ import profilesMigration from "../persistence/Migrations/132_BotProfiles.ts";
 import roomsMigration from "../persistence/Migrations/133_BotRooms.ts";
 import workMigration from "../persistence/Migrations/134_BotWork.ts";
 import scheduleMigration from "../persistence/Migrations/135_BotSchedules.ts";
+import threadModeMigration from "../persistence/Migrations/080_ScheduledTaskThreadMode.ts";
+import resultMigration from "../persistence/Migrations/136_BotScheduleResults.ts";
+import workScheduleMigration from "../persistence/Migrations/153_BotWorkSchedules.ts";
 import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
 import coordinationMigration from "../persistence/Migrations/150_BotCoordination.ts";
 import memoryMigration from "../persistence/Migrations/151_BotMemory.ts";
@@ -205,6 +208,7 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
         );
         const scheduled = {
           threadId: owned.threadId,
+          messageId: owned.messageId,
           scheduledTaskId: "daily",
           runtimeMode: "approval-required" as const,
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
@@ -234,6 +238,43 @@ it.layer(NodeServices.layer)("Bot turn context", (it) => {
             scheduledTaskId: "ordinary",
           }),
         ).toBe(true);
+        yield* threadModeMigration;
+        yield* resultMigration;
+        yield* sql`ALTER TABLE projection_projects ADD COLUMN archived_at TEXT`;
+        yield* workScheduleMigration;
+        yield* sql`INSERT INTO bot_project_grants VALUES ('a', 'allowed', 'worktree')`;
+        yield* sql`UPDATE scheduled_tasks SET schedule_json = '{"type":"work_accepted"}' WHERE task_id = 'daily'`;
+        yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES ('results', 'result-chat', 'a', 'chat', '1')`;
+        yield* sql`UPDATE bot_schedule_bindings SET target_type = 'thread', target_thread_id = 'owned', result_thread_id = 'results' WHERE task_id = 'daily'`;
+        yield* sql`UPDATE bot_work SET data = '{"status":"done","accepted":{"runId":"r","revision":"1"}}' WHERE id = 'own-done'`;
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id,bot_id,work_id,project_id,proof_run_id,proof_revision,thread_id,result_thread_id,state)
+          VALUES ('daily','a','own-done','allowed','r','1','owned','results','completed')`;
+        const queued = {
+          ...scheduled,
+          messageId: MessageId.make("scheduled-task-message:daily:work-accepted:1"),
+        };
+        expect(yield* service.canStartSchedule(scheduled)).toBe(false);
+        expect(yield* service.canStartSchedule(queued)).toBe(true);
+        const forwarded = {
+          ...scheduled,
+          threadId: ThreadId.make("results"),
+          senderThreadId: scheduled.threadId,
+          scheduledTaskId: undefined,
+          messageId: MessageId.make(`bot-schedule-result:${queued.messageId}`),
+        };
+        expect(yield* service.canStartSchedule(forwarded)).toBe(false);
+        yield* sql`INSERT INTO bot_schedule_results (message_id,task_id,started_at,bot_id,source_thread_id,destination_thread_id,source_command_id,prompt,fresh_context,created_by,creation_source,state)
+          VALUES (${queued.messageId},'daily','1','a','owned','results','scheduled-task:daily:work-accepted:1','Review',0,'user','web','pending')`;
+        expect(yield* service.canStartSchedule(forwarded)).toBe(true);
+        expect(
+          yield* service.canStartSchedule({ ...forwarded, threadId: scheduled.threadId }),
+        ).toBe(false);
+        yield* sql`UPDATE bot_schedule_results SET state = 'delivered' WHERE message_id = ${queued.messageId}`;
+        expect(yield* service.canStartSchedule(forwarded)).toBe(true);
+        yield* sql`DELETE FROM bot_project_grants WHERE project_id = 'allowed' AND bot_id = 'a'`;
+        yield* sql`INSERT INTO bot_project_grants VALUES ('a', 'allowed', 'worktree')`;
+        expect(yield* service.canStartSchedule(queued)).toBe(false);
+        expect(yield* service.canStartSchedule(forwarded)).toBe(false);
         yield* sql`UPDATE bot_profiles SET paused = 1 WHERE id = 'a'`;
         expect(yield* service.canStartSchedule(scheduled)).toBe(false);
         expect(yield* service.read(input)).toBe("");

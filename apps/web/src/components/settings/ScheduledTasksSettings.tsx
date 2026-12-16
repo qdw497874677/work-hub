@@ -419,7 +419,8 @@ export function ScheduledTasksSettings(target: {
   }
   if (linkedTask && linkedEnvironmentId !== undefined && openedLinkTaskId !== target.taskId) {
     setOpenedLinkTaskId(target.taskId);
-    if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
+    if (editor === null && linkedTask.schedule.type !== "work_accepted")
+      setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
   }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
   const closeEditor = () => {
@@ -786,6 +787,7 @@ export function ScheduledTaskRow({
   onEdit,
   extraStatus,
   extraActions,
+  allowEventEdit = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask;
@@ -793,6 +795,7 @@ export function ScheduledTaskRow({
   readonly onEdit: () => void;
   readonly extraStatus?: ReactNode;
   readonly extraActions?: ReactNode;
+  readonly allowEventEdit?: boolean;
 }) {
   const messages = useMessages();
   const locale = useLocale();
@@ -807,6 +810,7 @@ export function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  const isWorkAccepted = task.schedule.type === "work_accepted";
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -863,7 +867,7 @@ export function ScheduledTaskRow({
               task.blockedByPolicy
             ) : !task.enabled ? (
               gt`Paused`
-            ) : isWebhook ? (
+            ) : isWebhook || isWorkAccepted ? (
               gt`Listening`
             ) : task.nextRunAt ? (
               <T>
@@ -908,21 +912,23 @@ export function ScheduledTaskRow({
               <MoreHorizontalIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={onEdit}>
-                <PencilIcon />
-                <T>Edit</T>
-              </MenuItem>
+              {!isWorkAccepted || allowEventEdit ? (
+                <MenuItem onClick={onEdit}>
+                  <PencilIcon />
+                  <T>Edit</T>
+                </MenuItem>
+              ) : null}
               {isWebhook ? (
                 <MenuItem onClick={() => setDeliveriesOpen(true)}>
                   <InboxIcon />
                   <T>Deliveries</T>
                 </MenuItem>
-              ) : (
+              ) : !isWorkAccepted ? (
                 <MenuItem onClick={() => void act("run")}>
                   <PlayIcon />
                   <T>Run now</T>
                 </MenuItem>
-              )}
+              ) : null}
               <MenuSeparator />
               <MenuItem onClick={() => void act("delete")}>
                 <Trash2Icon />
@@ -1519,6 +1525,15 @@ function ScheduledTaskEditorForm({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+  const canSaveWorkAccepted = useAtomValue(
+    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId, {
+      schedule: { type: "work_accepted" },
+    }),
+  );
+  const offersWorkAccepted =
+    bot !== undefined &&
+    environment?.serverConfig?.environment.capabilities.botWorkSchedules === true &&
+    canSaveWorkAccepted;
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
@@ -1570,6 +1585,12 @@ function ScheduledTaskEditorForm({
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
+  const editingAcceptance = task?.schedule.type === "work_accepted";
+  const triggerChanged =
+    task != null &&
+    liveTask != null &&
+    editingAcceptance !== (liveTask.schedule.type === "work_accepted");
+  const triggerLocked = triggerChanged || (editingAcceptance && !offersWorkAccepted);
   const selectedProjectId = draft.projectId || projects[0]?.id || "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
   const automaticBaseRef =
@@ -1634,11 +1655,13 @@ function ScheduledTaskEditorForm({
 
   const submit = async () => {
     if (
+      triggerLocked ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
       saving ||
       editingTaskMissing ||
       !connected ||
+      (draft.scheduleMode === "work_accepted" && (!offersWorkAccepted || botTarget === "home")) ||
       tasksQuery.data === null ||
       automaticBaseRefLoading
     )
@@ -1708,6 +1731,9 @@ function ScheduledTaskEditorForm({
             };
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
+      ...(bot && draft.editingId
+        ? { expectedBotTrigger: editingAcceptance ? "work_accepted" : "other" }
+        : {}),
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       enabled: draft.enabled,
@@ -1759,12 +1785,14 @@ function ScheduledTaskEditorForm({
     <>
       <DialogHeader>
         <DialogTitle>{draft.editingId ? gt`Edit task` : gt`New task`}</DialogTitle>
-        <DialogDescription>
-          <T>
-            Run a prompt automatically on an interval, at a fixed time, once at a set date, or when
-            a webhook is called.
-          </T>
-        </DialogDescription>
+        {!bot ? (
+          <DialogDescription>
+            <T>
+              Run a prompt automatically on an interval, at a fixed time, once at a set date, or
+              when a webhook is called.
+            </T>
+          </DialogDescription>
+        ) : null}
       </DialogHeader>
 
       <DialogPanel>
@@ -1848,6 +1876,11 @@ function ScheduledTaskEditorForm({
               <T>This scheduled task no longer exists.</T>
             </p>
           ) : null}
+          {triggerChanged ? (
+            <p className="text-xs text-destructive" role="status">
+              <T>Settings changed elsewhere. Your draft is preserved; reload it before saving.</T>
+            </p>
+          ) : null}
           <Field label={gt`Name`} htmlFor="scheduled-task-title">
             <Input
               id="scheduled-task-title"
@@ -1880,9 +1913,11 @@ function ScheduledTaskEditorForm({
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    <SelectItem value="home">
-                      <T>Current Home chat</T>
-                    </SelectItem>
+                    {draft.scheduleMode !== "work_accepted" ? (
+                      <SelectItem value="home">
+                        <T>Current Home chat</T>
+                      </SelectItem>
+                    ) : null}
                     {bot.chats.map((chat) => (
                       <SelectItem key={chat.threadId} value={chat.threadId}>
                         {botChatLabel(chat)}
@@ -1893,6 +1928,11 @@ function ScheduledTaskEditorForm({
                 {botTarget !== "home" && !targetChat ? (
                   <p className="text-destructive">
                     <T>The conversation target is no longer available. Choose another.</T>
+                  </p>
+                ) : null}
+                {draft.scheduleMode === "work_accepted" && botTarget === "home" ? (
+                  <p className="text-destructive">
+                    <T>Choose an existing conversation for this trigger.</T>
                   </p>
                 ) : null}
               </Field>
@@ -2130,6 +2170,7 @@ function ScheduledTaskEditorForm({
               </Label>
               <ToggleGroup
                 aria-label={gt`Schedule type`}
+                className="max-w-full flex-wrap *:h-auto *:max-w-full"
                 value={[draft.scheduleMode]}
                 onValueChange={(values) => {
                   const mode = values[0] as ScheduleMode | undefined;
@@ -2137,7 +2178,8 @@ function ScheduledTaskEditorForm({
                     mode === "fixed" ||
                     mode === "once" ||
                     mode === "interval" ||
-                    mode === "webhook"
+                    mode === "webhook" ||
+                    (mode === "work_accepted" && offersWorkAccepted)
                   )
                     setDraft((current) => {
                       const suggested =
@@ -2163,22 +2205,37 @@ function ScheduledTaskEditorForm({
                 }}
               >
                 <Toggle value="fixed">
-                  <T>At a time</T>
+                  <span className="min-w-0 whitespace-normal break-words py-1">
+                    <T>At a time</T>
+                  </span>
                 </Toggle>
                 {offersOnce || draft.scheduleMode === "once" ? (
                   <Toggle value="once">
-                    <T>Once</T>
+                    <span className="min-w-0 whitespace-normal break-words py-1">
+                      <T>Once</T>
+                    </span>
                   </Toggle>
                 ) : null}
                 <Toggle value="interval">
-                  <T>Every interval</T>
+                  <span className="min-w-0 whitespace-normal break-words py-1">
+                    <T>Every interval</T>
+                  </span>
                 </Toggle>
                 <Toggle
                   value="webhook"
                   disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
                 >
-                  <T>On webhook</T>
+                  <span className="min-w-0 whitespace-normal break-words py-1">
+                    <T>On webhook</T>
+                  </span>
                 </Toggle>
+                {offersWorkAccepted || draft.scheduleMode === "work_accepted" ? (
+                  <Toggle value="work_accepted" disabled={!offersWorkAccepted}>
+                    <span className="min-w-0 whitespace-normal break-words py-1">
+                      <T>When the owner accepts a worker result</T>
+                    </span>
+                  </Toggle>
+                ) : null}
               </ToggleGroup>
             </div>
 
@@ -2437,7 +2494,7 @@ function ScheduledTaskEditorForm({
                   ))}
                 </ToggleGroup>
               </div>
-            ) : (
+            ) : draft.scheduleMode === "interval" ? (
               <div className="flex items-center gap-2">
                 <Label htmlFor="scheduled-task-interval">
                   <T>Run every</T>
@@ -2464,7 +2521,7 @@ function ScheduledTaskEditorForm({
                   )}`}
                 </span>
               </div>
-            )}
+            ) : null}
           </div>
 
           <div className="flex items-center justify-between gap-4">
@@ -2494,6 +2551,9 @@ function ScheduledTaskEditorForm({
           size="sm"
           disabled={
             !canOperate ||
+            triggerLocked ||
+            (draft.scheduleMode === "work_accepted" &&
+              (!offersWorkAccepted || botTarget === "home" || !targetChat)) ||
             saving ||
             editingTaskMissing ||
             !connected ||

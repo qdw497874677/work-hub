@@ -140,7 +140,7 @@ function taskSummary(
 ): string {
   const schedule = describeSchedule(task, timeZone, resolve, locale);
   if (!task.enabled) return resolve(msg`${{ schedule }} · Paused`);
-  return task.nextRunAt
+  return task.schedule.type !== "work_accepted" && task.nextRunAt
     ? resolve(
         msg`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, resolve) }}`,
       )
@@ -169,6 +169,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           : null;
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
+    if (action === "run" && task.schedule.type === "work_accepted") return;
     const input = { id: task.id };
     const outcome =
       action === "run"
@@ -194,8 +195,10 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
       outcome,
     );
   };
-  const edit = (task: ScheduledTask) =>
-    navigation.push("ScheduledTask", { environmentId, taskId: task.id });
+  const edit = (task: ScheduledTask) => {
+    if (task.schedule.type !== "work_accepted")
+      navigation.push("ScheduledTask", { environmentId, taskId: task.id });
+  };
 
   return (
     <GroupedSection title={props.target.label}>
@@ -206,20 +209,9 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
         />
       )}
-      {tasks.map((task) => (
-        <View
-          key={task.id}
-          layout={{
-            flexDirection: "row",
-            alignItems: "flex-start",
-            gap: 4,
-            paddingLeft: 18,
-            paddingRight: 10,
-            paddingTop: 12,
-            paddingBottom: 12,
-          }}
-        >
-          <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
+      {tasks.map((task) => {
+        const details = (
+          <>
             <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
               {task.title}
             </Text>
@@ -236,35 +228,64 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
               </Text>
             ) : null}
-          </Pressable>
-          <EllipsisMenu
-            accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
-            items={[
-              { id: "edit", title: m(msg("Edit")) },
-              {
-                id: "toggle",
-                title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
-                disabled: !canOperate,
-              },
-              ...(task.schedule.type === "webhook"
-                ? []
-                : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
-              { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
-            ]}
-            onSelect={(id) => {
-              if (id === "edit") edit(task);
-              else if (id === "delete") {
-                void showAlert(m(msg("Delete task?")), task.title, [
-                  { title: m(msg("Cancel")), style: "cancel" },
-                  { title: m(msg("Delete")), style: "destructive" },
-                ]).then((choice) => {
-                  if (choice === 1) void act(task, "delete");
-                });
-              } else if (id === "toggle" || id === "run") void act(task, id);
+            {task.schedule.type === "work_accepted" ? (
+              <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+                {m(msg("Edit this task in Bot settings on desktop or web."))}
+              </Text>
+            ) : null}
+          </>
+        );
+        return (
+          <View
+            key={task.id}
+            layout={{
+              flexDirection: "row",
+              alignItems: "flex-start",
+              gap: 4,
+              paddingLeft: 18,
+              paddingRight: 10,
+              paddingTop: 12,
+              paddingBottom: 12,
             }}
-          />
-        </View>
-      ))}
+          >
+            {task.schedule.type === "work_accepted" ? (
+              <View layout={{ flex: 1, gap: 4 }}>{details}</View>
+            ) : (
+              <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
+                {details}
+              </Pressable>
+            )}
+            <EllipsisMenu
+              accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
+              items={[
+                ...(task.schedule.type === "work_accepted"
+                  ? []
+                  : [{ id: "edit", title: m(msg("Edit")) }]),
+                {
+                  id: "toggle",
+                  title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
+                  disabled: !canOperate,
+                },
+                ...(task.schedule.type === "webhook" || task.schedule.type === "work_accepted"
+                  ? []
+                  : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
+                { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
+              ]}
+              onSelect={(id) => {
+                if (id === "edit") edit(task);
+                else if (id === "delete") {
+                  void showAlert(m(msg("Delete task?")), task.title, [
+                    { title: m(msg("Cancel")), style: "cancel" },
+                    { title: m(msg("Delete")), style: "destructive" },
+                  ]).then((choice) => {
+                    if (choice === 1) void act(task, "delete");
+                  });
+                } else if (id === "toggle" || id === "run") void act(task, id);
+              }}
+            />
+          </View>
+        );
+      })}
       {canOperate ? (
         <ActionRow
           key="new"
@@ -298,6 +319,13 @@ export function ScheduledTaskScreen() {
     return (
       <SettingsPage>
         <Note tone="danger">{m(msg("This task no longer exists."))}</Note>
+      </SettingsPage>
+    );
+  }
+  if (task?.schedule.type === "work_accepted") {
+    return (
+      <SettingsPage>
+        <Note>{m(msg("Edit this task in Bot settings on desktop or web."))}</Note>
       </SettingsPage>
     );
   }
@@ -561,6 +589,11 @@ function ScheduledTaskEditor(props: {
     const currentEnvId =
       currentSession?.key === sessionKey ? currentSession.environmentId : environmentId;
     if (
+      task?.schedule.type === "work_accepted" ||
+      currentDraft.task?.schedule.type === "work_accepted"
+    )
+      return;
+    if (
       !canOperate ||
       submissionPending.current ||
       saving ||
@@ -691,6 +724,14 @@ function ScheduledTaskEditor(props: {
         ]
       : []),
     { value: "interval" as const, label: m(msg("Interval")) },
+    ...(draft.schedule.mode === "work_accepted"
+      ? [
+          {
+            value: "work_accepted" as const,
+            label: m(msg("When the owner accepts a worker result")),
+          },
+        ]
+      : []),
     ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
       ? [{ value: "webhook" as const, label: m(msg("On webhook")) }]
       : []),

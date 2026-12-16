@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isDeliveredProviderTurn,
+  isBotScheduleOccurrenceMessage,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -1186,10 +1187,13 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (
-        providerMessage.scheduledTaskId !== undefined &&
+        (providerMessage.scheduledTaskId !== undefined ||
+          isBotScheduleOccurrenceMessage(providerMessage.id)) &&
         !(yield* botTurnContext.canStartSchedule({
           threadId,
+          messageId: providerMessage.id,
           scheduledTaskId: providerMessage.scheduledTaskId,
+          senderThreadId: providerMessage.senderThreadId,
           modelSelection: run.modelSelection,
           runtimeMode: resolvedRuntimePolicy.runtimeMode,
         }))

@@ -131,6 +131,8 @@ function describeSchedule(
   resolve: MessageResolver,
   locale: string,
 ): string {
+  if (task.schedule.type === "work_accepted")
+    return resolve(msg("When the owner accepts a worker result"));
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
@@ -509,6 +511,7 @@ export function SettingsScheduledTasksRouteScreen() {
                       .map((member) => member.project.id) ?? [])
               }
               onEdit={(task) => {
+                if (task.schedule.type === "work_accepted") return;
                 startEditor({
                   environmentId: environment.environmentId,
                   environmentLabel: environment.label,
@@ -633,7 +636,11 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
         contentContainerClassName="gap-5 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {editor ? (
+        {editor?.draft.task?.schedule.type === "work_accepted" ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            <T>Edit this task in Bot settings on desktop or web.</T>
+          </Text>
+        ) : editor ? (
           <TaskForm
             key={editor.environmentId}
             environmentId={editor.environmentId}
@@ -819,6 +826,11 @@ function TaskForm({
       return;
     // Preserve signatures edited on other clients by sending the task's current value.
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+    if (
+      liveTask?.schedule.type === "work_accepted" ||
+      draft.task?.schedule.type === "work_accepted"
+    )
+      return;
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
@@ -909,6 +921,16 @@ function TaskForm({
     }
     onSaved();
   };
+
+  if (
+    tasks.data?.tasks.find((task) => task.id === draft.task?.id)?.schedule.type === "work_accepted"
+  ) {
+    return (
+      <Text className="px-2 text-base text-foreground-muted">
+        <T>Edit this task in Bot settings on desktop or web.</T>
+      </Text>
+    );
+  }
 
   return (
     <View className="gap-5">
@@ -1153,6 +1175,14 @@ function TaskForm({
                     ]
                   : []),
                 { value: "interval", label: gt`Interval` },
+                ...(draft.schedule.mode === "work_accepted"
+                  ? [
+                      {
+                        value: "work_accepted" as const,
+                        label: gt`When the owner accepts a worker result`,
+                      },
+                    ]
+                  : []),
                 ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
                   ? [{ value: "webhook" as const, label: gt`On webhook` }]
                   : []),
@@ -1609,6 +1639,7 @@ function EnvironmentTasks({
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    if (action === "run" && task.schedule.type === "work_accepted") return;
     const result =
       action === "run"
         ? await runNow({ environmentId, input: { id: task.id } })
@@ -1659,8 +1690,13 @@ function EnvironmentTasks({
             }
           >
             <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Edit ${{ title: task.title }}`}
+              accessibilityRole={task.schedule.type === "work_accepted" ? undefined : "button"}
+              accessibilityLabel={
+                task.schedule.type === "work_accepted"
+                  ? task.title
+                  : gt`Edit ${{ title: task.title }}`
+              }
+              disabled={task.schedule.type === "work_accepted"}
               onPress={() => {
                 onEdit(task);
               }}
@@ -1672,7 +1708,7 @@ function EnvironmentTasks({
               <Text className="text-sm text-foreground-muted" numberOfLines={2}>
                 {!task.enabled
                   ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
-                  : task.nextRunAt
+                  : task.schedule.type !== "work_accepted" && task.nextRunAt
                     ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
                     : describeSchedule(task, tasks.data?.timeZone, m, locale)}
               </Text>
@@ -1688,10 +1724,17 @@ function EnvironmentTasks({
                   </T>
                 </Text>
               ) : null}
+              {task.schedule.type === "work_accepted" ? (
+                <Text className="text-sm text-foreground-muted">
+                  <T>Edit this task in Bot settings on desktop or web.</T>
+                </Text>
+              ) : null}
             </Pressable>
             <Menu
               actions={[
-                { id: "edit", title: gt`Edit` },
+                ...(task.schedule.type === "work_accepted"
+                  ? []
+                  : [{ id: "edit", title: gt`Edit` }]),
                 ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
                   ? [{ id: "thread", title: gt`Open thread` }]
                   : []),
@@ -1700,7 +1743,7 @@ function EnvironmentTasks({
                   title: task.enabled ? gt`Pause` : gt`Resume`,
                   attributes: { disabled: !canOperate },
                 },
-                ...(task.schedule.type === "webhook"
+                ...(task.schedule.type === "webhook" || task.schedule.type === "work_accepted"
                   ? []
                   : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
                 {

@@ -70,6 +70,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as BotSchedule from "../bots/BotSchedule.ts";
+import { isAcceptedWorkMessage, readAcceptedWorkEvent } from "../bots/BotWorkSchedules.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -250,6 +251,9 @@ const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
 const decodeMissingFieldsJson = Schema.decodeUnknownOption(MissingFieldsJson);
 const encodeHeadersJson = Schema.encodeSync(HeadersJson);
 const encodeMissingFieldsJson = Schema.encodeSync(MissingFieldsJson);
+const encodeAcceptedWorkIds = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ workId: Schema.String, runId: Schema.String })),
+);
 
 /**
  * Clients that predate thread modes send none, and may send a thread loaded before the first run
@@ -288,6 +292,20 @@ interface ScheduledTaskRow {
   readonly run_count: number;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
+}
+
+interface WorkScheduleEvent {
+  readonly id: number;
+  readonly task_id: string;
+  readonly bot_id: string;
+  readonly work_id: string;
+  readonly project_id: string;
+  readonly proof_run_id: string;
+  readonly proof_revision: string;
+  readonly thread_id: string;
+  readonly result_thread_id: string | null;
+  readonly state: string;
+  readonly started_at: string | null;
 }
 
 interface WebhookDeliveryRow {
@@ -1212,7 +1230,7 @@ export const layer = Layer.effect(
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
-      trigger: "scheduled" | "manual" | "webhook",
+      trigger: "scheduled" | "manual" | "webhook" | "work_accepted",
       webhook?: {
         readonly deliveryId: string;
         readonly prompt: string;
@@ -1220,9 +1238,13 @@ export const layer = Layer.effect(
         readonly archiveRevision?: number;
       },
       slot?: DateTime.DateTime,
+      workEvent?: WorkScheduleEvent,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
-      const startedAt = yield* localNow;
+      const startedAt =
+        workEvent?.started_at == null
+          ? yield* localNow
+          : DateTime.setZone(DateTime.makeUnsafe(workEvent.started_at), DateTime.zoneMakeLocal());
       const startedAtIso = iso(startedAt);
       const run = bots.withAdmission(
         Effect.gen(function* () {
@@ -1238,6 +1260,39 @@ export const layer = Layer.effect(
               return yield* taskError("Schedule task not found.", { taskId: task.id });
             }
             return { task, threadId: null, dispatchFailed: false };
+          }
+          if (workEvent !== undefined) {
+            const [valid] = yield* sql`
+              SELECT 1 FROM bot_work_schedule_events e
+              JOIN bot_work w ON w.id = e.work_id AND w.bot_id = e.bot_id AND w.project_id = e.project_id
+              JOIN bot_project_grants g ON g.bot_id = e.bot_id AND g.project_id = e.project_id
+              JOIN projection_projects p ON p.project_id = e.project_id AND p.deleted_at IS NULL AND p.archived_at IS NULL
+              WHERE e.id = ${workEvent.id} AND e.state IN ('pending', 'running')
+                AND json_extract(w.data, '$.status') = 'done'
+                AND json_extract(w.data, '$.accepted.runId') = e.proof_run_id
+                AND json_extract(w.data, '$.accepted.revision') = e.proof_revision
+            `;
+            const binding = active.botSchedule;
+            if (
+              !valid ||
+              !active.enabled ||
+              active.schedule.type !== "work_accepted" ||
+              binding === undefined ||
+              binding.botId !== workEvent.bot_id ||
+              binding.target.type !== "thread" ||
+              binding.target.threadId !== workEvent.thread_id ||
+              (binding.resultTarget?.threadId ?? null) !== workEvent.result_thread_id
+            ) {
+              yield* sql`UPDATE bot_work_schedule_events SET state = 'failed' WHERE id = ${workEvent.id} AND state IN ('pending', 'running')`;
+              if (workEvent.started_at !== null) {
+                yield* sql`UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_error = 'Work event was invalidated.' WHERE task_id = ${active.id} AND last_run_status = 'running' AND last_run_at = ${workEvent.started_at}`;
+              }
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+          } else if (active.schedule.type === "work_accepted") {
+            return yield* taskError("This task runs only when a worker result is accepted.", {
+              taskId: active.id,
+            });
           }
           if (
             webhook !== undefined &&
@@ -1332,7 +1387,9 @@ export const layer = Layer.effect(
 
           const fireKey =
             webhook === undefined
-              ? directRunFireKey(active.id, startedAt, trigger)
+              ? workEvent === undefined
+                ? directRunFireKey(active.id, startedAt, trigger)
+                : `${active.id}:work-accepted:${workEvent.id}`
               : `${active.id}:webhook:${webhook.deliveryId}`;
           const commandId = CommandId.make(`scheduled-task:${fireKey}`);
           const [pendingWebhook] =
@@ -1396,9 +1453,17 @@ export const layer = Layer.effect(
                         { taskId: active.id },
                       );
                     const [accepted] =
-                      pendingWebhook?.state === "running"
+                      pendingWebhook?.state === "running" || workEvent?.state === "running"
                         ? yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId} AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND command_type = 'message.dispatch' AND status = 'accepted'`
                         : [];
+                    if (workEvent?.state === "running" && accepted === undefined) {
+                      const [conflictingReceipt] =
+                        yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId}`;
+                      if (conflictingReceipt !== undefined)
+                        return yield* taskError("The work event dispatch receipt is invalid.", {
+                          taskId: active.id,
+                        });
+                    }
                     if (accepted !== undefined)
                       return {
                         threadId,
@@ -1460,7 +1525,17 @@ export const layer = Layer.effect(
                   }),
                 );
 
-          if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
+          if (workEvent !== undefined) {
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                const claimed =
+                  yield* sql`UPDATE bot_work_schedule_events SET state = 'running', started_at = COALESCE(started_at, ${startedAtIso}) WHERE id = ${workEvent.id} AND state IN ('pending', 'running') RETURNING id`;
+                if (claimed.length === 0)
+                  return yield* taskError("The work event was invalidated.", { taskId: active.id });
+                yield* markRunning(active.id, startedAtIso);
+              }),
+            );
+          } else if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
           else
             yield* sql
               .withTransaction(
@@ -1479,7 +1554,10 @@ export const layer = Layer.effect(
           yield* notifyChanged;
 
           const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-          const prompt = webhook?.prompt ?? active.prompt;
+          const prompt =
+            workEvent === undefined
+              ? (webhook?.prompt ?? active.prompt)
+              : `${active.prompt}\n${encodeAcceptedWorkIds({ workId: workEvent.work_id, runId: workEvent.proof_run_id })}`;
           const threadMode = scheduledTaskThreadMode(active);
 
           if (botTarget?._tag === "Success" && botTarget.value.resultThreadId !== null) {
@@ -1539,7 +1617,7 @@ export const layer = Layer.effect(
             );
 
           // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-          const result =
+          let result =
             botTarget !== null
               ? botTarget._tag === "Failure"
                 ? botTarget
@@ -1592,12 +1670,34 @@ export const layer = Layer.effect(
                       ),
                     );
 
+          if (
+            workEvent !== undefined &&
+            result._tag === "Failure" &&
+            botTarget?._tag === "Success" &&
+            !botTarget.value.receiptOnly
+          ) {
+            const [receipt] = yield* sql<{
+              aggregate_kind: string;
+              aggregate_id: string;
+              command_type: string;
+              status: string;
+            }>`SELECT aggregate_kind, aggregate_id, command_type, status FROM orchestration_command_receipts WHERE command_id = ${commandId}`;
+            if (
+              receipt?.aggregate_kind === "thread" &&
+              receipt.aggregate_id === botTarget.value.threadId &&
+              receipt.command_type === "message.dispatch" &&
+              receipt.status === "accepted"
+            ) {
+              result = Exit.succeed(botTarget.value.threadId);
+            }
+          }
           const runSucceeded = result._tag === "Success";
           if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
           const completedAt = yield* localNow;
           const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
-          const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
-          const threadId = runSucceeded ? result.value : null;
+          const lastRunError =
+            result._tag === "Failure" ? dispatchErrorMessage(result.cause) : null;
+          const threadId = result._tag === "Success" ? result.value : null;
           const moved = result._tag === "Failure" && threadMovedAway(result.cause);
           // One transaction, so an edit cannot land between reading the schedule and
           // writing the next run computed from it. The origin is read first: it reads
@@ -1636,7 +1736,11 @@ export const layer = Layer.effect(
               pendingOutcome: threadId === null ? null : { threadId, messageId },
             });
             let written = false;
-            if (webhook === undefined) written = yield* completion;
+            if (workEvent !== undefined) {
+              const counted =
+                yield* sql`UPDATE bot_work_schedule_events SET state = ${runSucceeded ? "completed" : "failed"} WHERE id = ${workEvent.id} AND state = 'running' RETURNING id`;
+              if (counted.length > 0) written = yield* completion;
+            } else if (webhook === undefined) written = yield* completion;
             else {
               const pending =
                 yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId}`;
@@ -1673,7 +1777,9 @@ export const layer = Layer.effect(
           return { task: recorded, threadId, dispatchFailed: !runSucceeded };
         }).pipe(
           Effect.onError((cause) =>
-            releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
+            workEvent === undefined
+              ? releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId)
+              : Effect.void,
           ),
         ),
       );
@@ -1689,7 +1795,7 @@ export const layer = Layer.effect(
         (reserved) =>
           reserved
             ? run
-            : trigger !== "scheduled"
+            : trigger !== "scheduled" && trigger !== "work_accepted"
               ? Effect.fail(taskError("Schedule task is already running.", { taskId: task.id }))
               : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
         (reserved) =>
@@ -1746,6 +1852,20 @@ export const layer = Layer.effect(
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
         const now = yield* localNow;
+        const events =
+          yield* sql<WorkScheduleEvent>`SELECT * FROM bot_work_schedule_events WHERE state IN ('pending', 'running') ORDER BY id LIMIT 100`.pipe(
+            NodeSqliteClient.readOnly,
+          );
+        for (const event of events) {
+          const task = yield* findTask(ScheduledTaskId.make(event.task_id));
+          if (task !== null) {
+            yield* runTask(task, "work_accepted", undefined, undefined, event).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Work schedule event failed", { taskId: task.id, cause }),
+              ),
+            );
+          }
+        }
         const nowMs = DateTime.toEpochMillis(now);
         if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
@@ -1803,7 +1923,13 @@ export const layer = Layer.effect(
     // Recover crash-left running rows that the due-task filter would otherwise skip forever.
     yield* Effect.gen(function* () {
       const rows = yield* selectAllRows();
-      const stuck = rows.filter((row) => row.last_run_status === "running");
+      const eventRuns = yield* sql<{
+        task_id: string;
+      }>`SELECT DISTINCT task_id FROM bot_work_schedule_events WHERE state = 'running'`;
+      const eventTaskIds = new Set(eventRuns.map((row) => row.task_id));
+      const stuck = rows.filter(
+        (row) => row.last_run_status === "running" && !eventTaskIds.has(row.task_id),
+      );
       if (stuck.length === 0) return;
       const now = yield* localNow;
       yield* Effect.forEach(
@@ -2218,6 +2344,26 @@ export const layer = Layer.effect(
                 return yield* taskError("Bot schedule already exists.", { taskId: id });
             }
             const latest = yield* findTask(id);
+            if (
+              input.expectedBotTrigger !== undefined &&
+              (latest === null ||
+                (latest.schedule.type === "work_accepted" ? "work_accepted" : "other") !==
+                  input.expectedBotTrigger)
+            ) {
+              return yield* taskError("The Bot schedule trigger changed. Refresh and try again.", {
+                taskId: id,
+              });
+            }
+            if (
+              latest?.schedule.type === "work_accepted" &&
+              input.schedule.type !== "work_accepted" &&
+              (input.botSchedule === undefined || input.expectedBotTrigger !== "work_accepted")
+            ) {
+              return yield* taskError(
+                "Changing a work acceptance trigger requires its Bot schedule binding.",
+                { taskId: id },
+              );
+            }
             const [archiveCurrent] = yield* sql<{ archive_revision: number }>`
               SELECT p.archive_revision FROM bot_profiles p WHERE p.id = COALESCE(
                 (SELECT bot_id FROM bot_schedule_bindings WHERE task_id = ${id}),
@@ -2260,6 +2406,17 @@ export const layer = Layer.effect(
                         ? (latest?.botSchedule?.resultTarget ?? null)
                         : input.botSchedule.resultTarget,
                   };
+            if (
+              schedule.type === "work_accepted" &&
+              (input.botSchedule === undefined ||
+                binding === undefined ||
+                binding.target.type !== "thread")
+            ) {
+              return yield* taskError(
+                "Work acceptance schedules require an explicit Bot conversation.",
+                { taskId: id },
+              );
+            }
             if (binding !== undefined) {
               yield* bots
                 .requireActive(binding.botId)
@@ -2514,6 +2671,11 @@ export const layer = Layer.effect(
       const task = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
+          taskId: input.id,
+        });
+      }
+      if (task.schedule.type === "work_accepted") {
+        return yield* taskError("This task runs only when a worker result is accepted.", {
           taskId: input.id,
         });
       }
@@ -3523,6 +3685,26 @@ export const layer = Layer.effect(
                 const [pending] =
                   yield* sql`SELECT 1 FROM bot_schedule_results WHERE message_id = ${messageId} AND state = 'pending'`;
                 if (pending === undefined) return { kind: "invalidated" as const };
+                const workMessage = isAcceptedWorkMessage(taskId, messageId);
+                if (workMessage) {
+                  const priorReceipt = yield* dispatchReceipt(resultCommand, destination);
+                  if (priorReceipt === "accepted") {
+                    yield* sql`UPDATE bot_schedule_results SET state = 'delivered', error = NULL WHERE message_id = ${messageId} AND state = 'pending'`;
+                    return { kind: "delivered" as const };
+                  }
+                  if (priorReceipt === "invalid")
+                    return {
+                      kind: "blocked" as const,
+                      reason: "The Bot result dispatch receipt is invalid.",
+                    };
+                  const event = yield* readAcceptedWorkEvent(sql, taskId, messageId, source);
+                  if (
+                    event === null ||
+                    event.state === "failed" ||
+                    event.result_thread_id !== destination
+                  )
+                    return { kind: "terminal" as const, reason: "The work event was invalidated." };
+                }
                 yield* bots.requireActive(BotId.make(row.bot_id));
                 const [sourceChat] =
                   yield* sql`SELECT 1 FROM bot_chats WHERE bot_id = ${row.bot_id} AND thread_id = ${source}`;
@@ -3553,6 +3735,7 @@ export const layer = Layer.effect(
                       reason: "The scheduled source dispatch receipt is invalid.",
                     };
                   if (sourceReceipt === "missing") {
+                    if (workMessage) return { kind: "pending" as const };
                     const sent = yield* Effect.result(
                       threadManagement.sendToThread({
                         projectId: sourceShell.projectId,

@@ -137,10 +137,15 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
+  const canSendRun = (
+    startsOwnTurn: boolean,
+    stopBlocksPromotion = false,
+    isBotScheduleOccurrence = false,
+  ) =>
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
       (workflow?.canPromoteToSteer === true &&
+        !isBotScheduleOccurrence &&
         !stopBlocksPromotion &&
         (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
   const queuedImageUrlById = new Map(
@@ -160,10 +165,11 @@ export function QueuedRunsControl({
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
+      isBotScheduleOccurrence: queued[serverIndex]!.isBotScheduleOccurrence,
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
-      editable: context?.guest === undefined,
+      editable: context?.guest === undefined && !queued[serverIndex]!.isBotScheduleOccurrence,
       attachments,
       thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
         const previewUrl = queuedImageUrlById.get(attachment.id);
@@ -182,6 +188,7 @@ export function QueuedRunsControl({
       messageId: null,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
+      isBotScheduleOccurrence: false,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -192,10 +199,13 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const startsOwnTurn = queued.some(
-      (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
-    );
-    if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
+    const entry = queued.find((entry) => entry.run.id === queuedRunId);
+    if (
+      !entry ||
+      !canSendRun(entry.startsOwnTurn, entry.stopBlocksPromotion, entry.isBotScheduleOccurrence) ||
+      steerInFlightRef.current
+    )
+      return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
@@ -232,7 +242,7 @@ export function QueuedRunsControl({
       // so it cannot fall through to submit the composer draft or insert a line break.
       if (
         next.run.id === props.editingRunId ||
-        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
+        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion, next.isBotScheduleOccurrence)
       ) {
         return true;
       }
@@ -244,6 +254,7 @@ export function QueuedRunsControl({
       const latest = queued.at(-1);
       if (
         !latest ||
+        latest.isBotScheduleOccurrence ||
         latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
         props.editBlockedReason !== null ||
@@ -332,7 +343,11 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(
+                  item.startsOwnTurn,
+                  item.stopBlocksPromotion,
+                  item.isBotScheduleOccurrence,
+                ) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}

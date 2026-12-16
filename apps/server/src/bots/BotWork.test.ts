@@ -19,17 +19,28 @@ import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import migration from "../persistence/Migrations/134_BotWork.ts";
 import answerMigration from "../persistence/Migrations/138_BotWorkOwnerAnswers.ts";
 import reservationMigration from "../persistence/Migrations/148_BotWorkerReservations.ts";
 import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
+import profileMigration from "../persistence/Migrations/132_BotProfiles.ts";
+import scheduleMigration from "../persistence/Migrations/OrchestrationV2/ScheduledTasks.ts";
+import threadModeMigration from "../persistence/Migrations/080_ScheduledTaskThreadMode.ts";
+import bindingMigration from "../persistence/Migrations/135_BotSchedules.ts";
+import resultMigration from "../persistence/Migrations/136_BotScheduleResults.ts";
+import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
+import workScheduleMigration from "../persistence/Migrations/153_BotWorkSchedules.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { makeBotWork } from "./BotWork.ts";
+import { enqueueAcceptedWork, invalidateDisabledBotWorkSchedules } from "./BotWorkSchedules.ts";
+
+const isBotError = Schema.is(BotError);
 
 it.effect(
   "requires a project grant, isolates by default, and replays a persisted exact-run result",
@@ -197,7 +208,20 @@ it.effect(
         yield* answerMigration;
         yield* reservationMigration;
         const db = yield* SqlClient.SqlClient;
+        yield* profileMigration;
+        yield* scheduleMigration;
+        yield* threadModeMigration;
+        yield* bindingMigration;
+        yield* resultMigration;
+        yield* archiveMigration;
         yield* operationsMigration;
+        yield* db`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT)`;
+        yield* workScheduleMigration;
+        yield* db`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at)
+          VALUES (${botId}, 'bot-create', 'helper', 'Helper', '', '', '{}', 'full-access', '2026')`;
+        yield* db`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count)
+          VALUES ('event', 'Event', 'prompt', 1, '{"type":"work_accepted"}', 'home', '{}', '{}', 'full-access', 'default', 'user', 'server', '2026', '2026', 'idle', 0)`;
+        yield* db`INSERT INTO bot_schedule_bindings (task_id, bot_id, target_type, target_thread_id, result_thread_id) VALUES ('event', ${botId}, 'thread', 'target', 'result')`;
         const admission = yield* Semaphore.make(1);
         let admissionCalls = 0;
         const withAdmission: typeof admission.withPermit = (effect) => {
@@ -212,6 +236,15 @@ it.effect(
               : Effect.fail(new BotError({ reason: "forbidden", detail: "Paused" })),
           getGrant: () => Effect.sync(() => grant),
           withAdmission,
+          enqueueAcceptedWork: (value: BotWork) =>
+            enqueueAcceptedWork(value).pipe(
+              Effect.provideService(SqlClient.SqlClient, db),
+              Effect.mapError((error) =>
+                isBotError(error)
+                  ? error
+                  : new BotError({ reason: "unavailable", detail: "Storage failed." }),
+              ),
+            ),
           deliverOwnerAnswer: (input: {
             commandId: CommandId;
             answer: string;
@@ -354,8 +387,46 @@ it.effect(
         grant = null;
         expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
         grant = "worktree";
+        yield* db`CREATE TRIGGER reject_bot_schedule_event BEFORE INSERT ON bot_work_schedule_events BEGIN SELECT RAISE(ABORT, 'injected failure'); END`;
+        expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
+        expect((yield* service.get(work.id)).work.status).toBe("open");
+        expect(yield* db`SELECT command_id FROM bot_work_acceptances`).toHaveLength(0);
+        yield* db`DROP TRIGGER reject_bot_schedule_event`;
+        yield* db`WITH RECURSIVE n(x) AS (VALUES (1) UNION ALL SELECT x + 1 FROM n WHERE x < 1000)
+          INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, state)
+          SELECT 'event', ${botId}, 'queued-' || x, ${projectId}, 'run', 'revision', 'target', 'pending' FROM n`;
+        expect(yield* service.accept(acceptInput).pipe(Effect.flip)).toMatchObject({
+          reason: "conflict",
+        });
+        expect((yield* service.get(work.id)).work.status).toBe("open");
+        yield* db`DELETE FROM bot_work_schedule_events WHERE work_id LIKE 'queued-%'`;
+        yield* db`WITH RECURSIVE n(x) AS (VALUES (1) UNION ALL SELECT x + 1 FROM n WHERE x < 32)
+          INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count)
+          SELECT 'extra-' || x, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count FROM scheduled_tasks, n WHERE task_id = 'event'`;
+        yield* db`INSERT INTO bot_schedule_bindings (task_id, bot_id, target_type, target_thread_id)
+          SELECT task_id, ${botId}, 'thread', 'target' FROM scheduled_tasks WHERE task_id LIKE 'extra-%'`;
+        expect(yield* service.accept(acceptInput).pipe(Effect.flip)).toMatchObject({
+          reason: "conflict",
+        });
+        expect((yield* service.get(work.id)).work.status).toBe("open");
+        yield* db`DELETE FROM bot_schedule_bindings WHERE task_id LIKE 'extra-%'`;
+        yield* db`DELETE FROM scheduled_tasks WHERE task_id LIKE 'extra-%'`;
         const accepted = yield* service.accept(acceptInput);
         expect(accepted.accepted).toEqual(acceptInput.proof);
+        expect(
+          yield* db`SELECT bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state FROM bot_work_schedule_events`,
+        ).toEqual([
+          {
+            bot_id: botId,
+            work_id: work.id,
+            project_id: projectId,
+            proof_run_id: acceptInput.proof.runId,
+            proof_revision: acceptInput.proof.revision,
+            thread_id: "target",
+            result_thread_id: "result",
+            state: "pending",
+          },
+        ]);
         expect((yield* service.get(work.id)).review).toBeUndefined();
         expect(
           (yield* withAdmission(
@@ -369,6 +440,91 @@ it.effect(
         ).toBe("Failure");
         expect((yield* service.get(work.id)).work.accepted).toEqual(acceptInput.proof);
         expect(yield* service.accept(acceptInput)).toEqual(accepted);
+        expect(yield* db`SELECT id FROM bot_work_schedule_events`).toHaveLength(1);
+        yield* db`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, state)
+          SELECT e.task_id, e.bot_id, e.work_id, e.project_id, e.proof_run_id, 'trigger-test-' || s.state, e.thread_id, s.state
+          FROM bot_work_schedule_events e, (SELECT 'pending' AS state UNION ALL SELECT 'running' UNION ALL SELECT 'completed' UNION ALL SELECT 'failed') s`;
+        yield* db`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES (${botId}, ${projectId}, 'worktree')`;
+        yield* db`INSERT INTO projection_projects (project_id) VALUES (${projectId})`;
+        const invalidateCases = [
+          () => db`UPDATE scheduled_tasks SET thread_mode = 'continue' WHERE task_id = 'event'`,
+          () =>
+            db`UPDATE bot_schedule_bindings SET target_thread_id = 'changed' WHERE task_id = 'event'`,
+          () => db`DELETE FROM bot_schedule_bindings WHERE task_id = 'event'`,
+          () => db`UPDATE bot_profiles SET paused = 1 WHERE id = ${botId}`,
+          () =>
+            db`UPDATE bot_project_grants SET mode = 'direct' WHERE bot_id = ${botId} AND project_id = ${projectId}`,
+          () =>
+            db`DELETE FROM bot_project_grants WHERE bot_id = ${botId} AND project_id = ${projectId}`,
+          () => db`UPDATE bot_work SET data = data || ' ' WHERE id = ${work.id}`,
+          () =>
+            db`UPDATE projection_projects SET archived_at = '2026' WHERE project_id = ${projectId}`,
+        ];
+        for (const invalidate of invalidateCases) {
+          yield* db`UPDATE bot_work_schedule_events SET state = substr(proof_revision, 14), invalidated = 0 WHERE proof_revision LIKE 'trigger-test-%'`;
+          yield* invalidate();
+          expect(
+            yield* db`SELECT state, invalidated FROM bot_work_schedule_events WHERE proof_revision LIKE 'trigger-test-%' ORDER BY proof_revision`,
+          ).toEqual([
+            { state: "completed", invalidated: 1 },
+            { state: "failed", invalidated: 0 },
+            { state: "failed", invalidated: 1 },
+            { state: "failed", invalidated: 1 },
+          ]);
+        }
+        yield* db`CREATE TEMP TABLE invalidation_writes (event_id INTEGER)`;
+        yield* db`CREATE TEMP TRIGGER count_invalidation_writes AFTER UPDATE ON bot_work_schedule_events
+          BEGIN INSERT INTO invalidation_writes VALUES (NEW.id); END`;
+        yield* db`UPDATE projection_projects SET archived_at = '2026' WHERE project_id = ${projectId}`;
+        expect(yield* db`SELECT * FROM invalidation_writes`).toEqual([]);
+        yield* db`DELETE FROM bot_work_schedule_events WHERE proof_revision LIKE 'trigger-test-%'`;
+        yield* db`UPDATE bot_work_schedule_events SET state = 'pending', invalidated = 0`;
+        yield* db`INSERT INTO bot_schedule_bindings (task_id, bot_id, target_type, target_thread_id, result_thread_id) VALUES ('event', ${botId}, 'thread', 'target', 'result')`;
+        yield* db`UPDATE bot_profiles SET paused = 0 WHERE id = ${botId}`;
+        yield* db`UPDATE projection_projects SET archived_at = NULL WHERE project_id = ${projectId}`;
+        yield* db`UPDATE scheduled_tasks SET last_run_status = 'running', updated_at = 'later' WHERE task_id = 'event'`;
+        yield* db`UPDATE scheduled_tasks SET thread_mode = thread_mode WHERE task_id = 'event'`;
+        yield* db`UPDATE bot_schedule_bindings SET target_thread_id = target_thread_id WHERE task_id = 'event'`;
+        expect(yield* db`SELECT state, invalidated FROM bot_work_schedule_events`).toEqual([
+          { state: "pending", invalidated: 0 },
+        ]);
+        yield* db`UPDATE scheduled_tasks SET prompt = 'changed' WHERE task_id = 'event'`;
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
+        yield* db`UPDATE bot_work_schedule_events SET state = 'pending', invalidated = 0`;
+        yield* db`UPDATE bot_schedule_bindings SET target_thread_id = 'other' WHERE task_id = 'event'`;
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
+        yield* db`UPDATE bot_work_schedule_events SET state = 'running', invalidated = 0`;
+        yield* db`UPDATE bot_profiles SET paused = 1 WHERE id = ${botId}`;
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
+        yield* db`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES (${botId}, ${projectId}, 'worktree')`;
+        yield* db`UPDATE bot_work_schedule_events SET state = 'pending', invalidated = 0`;
+        yield* db`DELETE FROM bot_project_grants WHERE bot_id = ${botId} AND project_id = ${projectId}`;
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
+        yield* db`UPDATE bot_work_schedule_events SET state = 'pending', invalidated = 0`;
+        yield* db`UPDATE projection_projects SET archived_at = '2026' WHERE project_id = ${projectId}`;
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
+        yield* db`UPDATE bot_work_schedule_events SET state = 'running', invalidated = 0`;
+        yield* invalidateDisabledBotWorkSchedules().pipe(
+          Effect.provideService(SqlClient.SqlClient, db),
+        );
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
+        yield* enqueueAcceptedWork(accepted).pipe(Effect.provideService(SqlClient.SqlClient, db));
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
+        yield* db`UPDATE bot_work_schedule_events SET state = 'pending', invalidated = 0`;
         expect(
           (yield* service.accept({ ...acceptInput, comment: "changed" }).pipe(Effect.result))._tag,
         ).toBe("Failure");
@@ -382,6 +538,9 @@ it.effect(
           (yield* service.update({ ...updateInput, commandId: CommandId.make("reopen") }, true))
             .accepted,
         ).toBeUndefined();
+        expect(yield* db`SELECT state FROM bot_work_schedule_events`).toEqual([
+          { state: "failed" },
+        ]);
         yield* service.reconcile();
         yield* service.reconcile();
         detail = yield* service.get(work.id);
@@ -621,6 +780,7 @@ it.effect(
             }),
           getGrant: () => Effect.succeed("direct" as const),
           withAdmission: admission.withPermit,
+          enqueueAcceptedWork: () => Effect.void,
           workerLimit: () => Effect.succeed(limit),
           deliverResult: () => Effect.succeed({ ok: true as const }),
         });

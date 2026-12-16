@@ -52,6 +52,269 @@ const ordinaryTargets = Layer.succeed(BotSchedule.BotsForSchedule, {
   sendResult: () => Effect.void,
 });
 
+it.effect("accepted work events recover once and cannot run after a binding edit", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("bot:work-schedule");
+    const projectId = ProjectId.make("project:work-schedule");
+    const threadId = ThreadId.make("thread:work-schedule");
+    const sent = yield* Ref.make<readonly string[]>([]);
+    const prompts = yield* Ref.make<readonly string[]>([]);
+    const dispatchFailure = yield* Ref.make<Effect.Effect<void> | null>(null);
+    const workers = new Map<string, Effect.Effect<void>>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            sendToThread: (input) =>
+              Effect.gen(function* () {
+                yield* Ref.update(sent, (all) => [...all, input.commandId]);
+                yield* Ref.update(prompts, (all) => [...all, input.text]);
+                const failure = yield* Ref.get(dispatchFailure);
+                if (failure !== null) {
+                  yield* failure;
+                  return yield* Effect.die("Ambiguous send failure");
+                }
+                return {} as never;
+              }),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.succeed(BotSchedule.BotsForSchedule, {
+            requireActive: () => Effect.void,
+            openHome: () => Effect.succeed(threadId),
+            classifyTarget: () => Effect.succeed(true),
+            withAdmission: (effect) => effect,
+            findRun: () => Effect.succeed(null),
+            hasReceipt: () => Effect.succeed(false),
+            sendResult: () => Effect.void,
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, {
+            register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+              Effect.gen(function* () {
+                const context = yield* Effect.context<R>();
+                workers.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+              }),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES (${projectId}, 'Project', '/project', '[]', '2026-01-01', '2026-01-01')`;
+      yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES (${botId}, 'work-bot-create', 'work-bot', 'Bot', '', '', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-01-01')`;
+      yield* sql`INSERT INTO bot_chats (thread_id, command_id, bot_id, kind, created_at) VALUES (${threadId}, 'work-chat', ${botId}, 'home', '2026-01-01')`;
+      yield* sql`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES (${botId}, ${projectId}, 'direct')`;
+      const unboundInput = {
+        id: ScheduledTaskId.make("task:work-schedule"),
+        title: "Work",
+        prompt: "Run",
+        enabled: true,
+        schedule: { type: "work_accepted" as const },
+        projectId,
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+      };
+      const input = {
+        ...unboundInput,
+        botSchedule: {
+          botId,
+          target: { type: "thread" as const, threadId },
+          resultTarget: { type: "thread" as const, threadId },
+        },
+      };
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        assert.equal((yield* service.upsert(unboundInput).pipe(Effect.result))._tag, "Failure");
+        assert.equal(
+          (yield* service
+            .upsert({ ...input, botSchedule: { botId, target: { type: "current_home" } } })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        const { task } = yield* service.upsert(input);
+        assert.isNull(task.nextRunAt);
+        assert.equal((yield* service.upsert(unboundInput).pipe(Effect.result))._tag, "Failure");
+        const timer = { ...input, schedule: { type: "interval" as const, everyMs: 60_000 } };
+        assert.equal((yield* service.upsert(timer).pipe(Effect.result))._tag, "Failure");
+        assert.equal(
+          (yield* service.upsert({ ...timer, expectedBotTrigger: "other" }).pipe(Effect.result))
+            ._tag,
+          "Failure",
+        );
+        yield* service.upsert({ ...timer, expectedBotTrigger: "work_accepted" });
+        assert.equal(
+          (yield* service
+            .upsert({ ...input, expectedBotTrigger: "work_accepted" })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        yield* service.upsert({ ...input, expectedBotTrigger: "other" });
+        assert.equal(
+          (yield* service
+            .upsert({
+              ...input,
+              id: ScheduledTaskId.make("task:missing"),
+              expectedBotTrigger: "other",
+            })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.equal(
+          (yield* service
+            .upsert({ ...unboundInput, schedule: { type: "interval", everyMs: 60_000 } })
+            .pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.equal((yield* service.runNow({ id: task.id }).pipe(Effect.result))._tag, "Failure");
+        yield* sql`INSERT INTO bot_work (id, command_id, bot_id, project_id, data) VALUES ('work:1', 'create-work:1', ${botId}, ${projectId}, '{"status":"done","accepted":{"runId":"run:1","revision":"rev:1"}}')`;
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state) VALUES (${task.id}, ${botId}, 'work:1', ${projectId}, 'run:1', 'rev:1', ${threadId}, ${threadId}, 'pending')`;
+        yield* workers.get("scheduled-tasks")!;
+        yield* workers.get("scheduled-tasks")!;
+        assert.deepEqual(yield* Ref.get(sent), [`scheduled-task:${task.id}:work-accepted:1`]);
+        assert.deepEqual(yield* Ref.get(prompts), ['Run\n{"workId":"work:1","runId":"run:1"}']);
+        const [completed] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 1`;
+        assert.equal(completed?.state, "completed");
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state, started_at) VALUES (${task.id}, ${botId}, 'work:1', ${projectId}, 'run:1', 'rev:2', ${threadId}, ${threadId}, 'running', '2026-01-01T00:00:00.000Z')`;
+        yield* sql`UPDATE bot_work SET data = '{"status":"done","accepted":{"runId":"run:1","revision":"rev:2"}}' WHERE id = 'work:1'`;
+        yield* sql`UPDATE bot_work_schedule_events SET state = 'running' WHERE id = 2`;
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-01-01T00:00:00.000Z' WHERE task_id = ${task.id}`;
+        yield* sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${`scheduled-task:${task.id}:work-accepted:2`}, 'thread', ${threadId}, 'message.dispatch', 'accepted', '2026-01-01', 1)`;
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* workers.get("scheduled-tasks")!;
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        const [recovered] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 2`;
+        assert.equal(recovered?.state, "completed");
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, state) VALUES (${input.id}, ${botId}, 'work:1', ${projectId}, 'run:1', 'rev:3', ${threadId}, 'pending')`;
+        yield* service.setEnabled({ id: input.id, enabled: false });
+        yield* service.setEnabled({ id: input.id, enabled: true });
+        yield* workers.get("scheduled-tasks")!;
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        const [invalidated] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 3`;
+        assert.equal(invalidated?.state, "failed");
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, state) VALUES (${input.id}, ${botId}, 'work:1', ${projectId}, 'run:1', 'rev:4', ${threadId}, 'pending')`;
+        yield* service.upsert({ ...input, prompt: "Edited" });
+        yield* workers.get("scheduled-tasks")!;
+        const [edited] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 4`;
+        assert.equal(edited?.state, "failed");
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        yield* sql`UPDATE bot_work SET data = '{"status":"done","accepted":{"runId":"run:5","revision":"rev:5"}}' WHERE id = 'work:1'`;
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state, started_at) VALUES (${input.id}, ${botId}, 'work:1', ${projectId}, 'run:5', 'rev:5', ${threadId}, ${threadId}, 'running', '2026-01-02T00:00:00.000Z')`;
+        const message5 = `scheduled-task-message:${input.id}:work-accepted:5`;
+        const command5 = `scheduled-task:${input.id}:work-accepted:5`;
+        yield* sql`INSERT INTO bot_schedule_results (message_id, task_id, started_at, bot_id, source_thread_id, destination_thread_id, source_command_id, prompt, fresh_context, created_by, creation_source, state) VALUES (${message5}, ${input.id}, '2026-01-02T00:00:00.000Z', ${botId}, ${threadId}, ${threadId}, ${command5}, 'stale', 0, 'user', 'web', 'pending')`;
+        yield* service.reconcileBotResults();
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        yield* workers.get("scheduled-tasks")!;
+        assert.deepEqual(yield* Ref.get(sent), [
+          `scheduled-task:${input.id}:work-accepted:1`,
+          `scheduled-task:${input.id}:work-accepted:5`,
+        ]);
+        assert.deepEqual(yield* Ref.get(prompts), [
+          'Run\n{"workId":"work:1","runId":"run:1"}',
+          'Edited\n{"workId":"work:1","runId":"run:5"}',
+        ]);
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state) VALUES (${input.id}, ${botId}, 'work:1', ${projectId}, 'run:5', 'rev:6', ${threadId}, ${threadId}, 'pending')`;
+        const message6 = `scheduled-task-message:${input.id}:work-accepted:6`;
+        yield* sql`INSERT INTO bot_schedule_results (message_id, task_id, started_at, bot_id, source_thread_id, destination_thread_id, source_command_id, prompt, fresh_context, created_by, creation_source, state) VALUES (${message6}, ${input.id}, '2026-01-03T00:00:00.000Z', ${botId}, ${threadId}, ${threadId}, ${`scheduled-task:${input.id}:work-accepted:6`}, 'stale', 0, 'user', 'web', 'pending')`;
+        yield* sql`DELETE FROM bot_project_grants WHERE bot_id = ${botId} AND project_id = ${projectId}`;
+        yield* service.reconcileBotResults();
+        const [revokedResult] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_schedule_results WHERE message_id = ${message6}`;
+        assert.equal(revokedResult?.state, "failed");
+        yield* workers.get("scheduled-tasks")!;
+        const [revoked] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 6`;
+        assert.equal(revoked?.state, "failed");
+        assert.lengthOf(yield* Ref.get(sent), 2);
+        const missingMessage = `scheduled-task-message:${input.id}:work-accepted:999`;
+        const deliveredMessage = `scheduled-task-message:${input.id}:work-accepted:1000`;
+        yield* sql`INSERT INTO bot_schedule_results (message_id, task_id, started_at, bot_id, source_thread_id, destination_thread_id, source_command_id, prompt, fresh_context, created_by, creation_source, state) VALUES
+          (${missingMessage}, ${input.id}, '2026-01-04T00:00:00.000Z', ${botId}, ${threadId}, ${threadId}, ${`scheduled-task:${input.id}:work-accepted:999`}, 'stale', 0, 'user', 'web', 'pending'),
+          (${deliveredMessage}, ${input.id}, '2026-01-04T00:00:00.000Z', ${botId}, ${threadId}, ${threadId}, ${`scheduled-task:${input.id}:work-accepted:1000`}, 'stale', 0, 'user', 'web', 'pending')`;
+        yield* sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${`bot-schedule-result:${deliveredMessage}`}, 'thread', ${threadId}, 'message.dispatch', 'accepted', '2026-01-01', 1)`;
+        yield* service.reconcileBotResults();
+        const [missing] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_schedule_results WHERE message_id = ${missingMessage}`;
+        const [delivered] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_schedule_results WHERE message_id = ${deliveredMessage}`;
+        assert.equal(missing?.state, "failed");
+        assert.equal(delivered?.state, "delivered");
+        assert.lengthOf(yield* Ref.get(sent), 2);
+        yield* sql`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES (${botId}, ${projectId}, 'direct')`;
+        yield* sql`UPDATE bot_work SET data = '{"status":"done","accepted":{"runId":"run:7","revision":"rev:7"}}' WHERE id = 'work:1'`;
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state) VALUES (${input.id}, ${botId}, 'work:1', ${projectId}, 'run:7', 'rev:7', ${threadId}, ${threadId}, 'pending')`;
+        const command7 = `scheduled-task:${input.id}:work-accepted:7`;
+        yield* Ref.set(
+          dispatchFailure,
+          sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${command7}, 'thread', ${threadId}, 'message.dispatch', 'accepted', '2026-01-01', 1)`.pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+        );
+        yield* workers.get("scheduled-tasks")!;
+        const [ambiguous] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 7`;
+        assert.equal(ambiguous?.state, "completed");
+        yield* workers.get("scheduled-tasks")!;
+        assert.lengthOf(yield* Ref.get(sent), 3);
+        yield* sql`UPDATE bot_work SET data = '{"status":"done","accepted":{"runId":"run:8","revision":"rev:8"}}' WHERE id = 'work:1'`;
+        yield* sql`INSERT INTO bot_work_schedule_events (task_id, bot_id, work_id, project_id, proof_run_id, proof_revision, thread_id, result_thread_id, state) VALUES (${input.id}, ${botId}, 'work:1', ${projectId}, 'run:8', 'rev:8', ${threadId}, ${threadId}, 'pending')`;
+        const command8 = `scheduled-task:${input.id}:work-accepted:8`;
+        yield* Ref.set(
+          dispatchFailure,
+          sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, command_type, status, accepted_at, result_sequence) VALUES (${command8}, 'thread', ${threadId}, 'message.dispatch', 'accepted', '2026-01-01', 1)`.pipe(
+            Effect.andThen(
+              sql`ALTER TABLE orchestration_command_receipts RENAME TO hidden_command_receipts`,
+            ),
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+        );
+        yield* workers.get("scheduled-tasks")!;
+        const [uncertain] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 8`;
+        assert.equal(uncertain?.state, "running");
+        yield* sql`ALTER TABLE hidden_command_receipts RENAME TO orchestration_command_receipts`;
+        yield* Ref.set(dispatchFailure, null);
+      }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        yield* ScheduledTaskService.ScheduledTaskService;
+        yield* workers.get("scheduled-tasks")!;
+        const [recovered] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM bot_work_schedule_events WHERE id = 8`;
+        assert.equal(recovered?.state, "completed");
+        assert.lengthOf(yield* Ref.get(sent), 4);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+  }),
+);
+
 it.effect("queued Bot webhooks survive another delivery's run timestamp", () =>
   Effect.gen(function* () {
     const botId = BotId.make("bot:webhook");

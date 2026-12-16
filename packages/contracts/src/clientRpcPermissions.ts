@@ -180,6 +180,18 @@ export function clientRpcRequiredScopes(
   )
     return AuthStandardClientScopes;
   if (
+    method === WS_METHODS.scheduledTasksUpsert &&
+    typeof input === "object" &&
+    input !== null &&
+    (("expectedBotTrigger" in input && input.expectedBotTrigger === "work_accepted") ||
+      ("schedule" in input &&
+        typeof input.schedule === "object" &&
+        input.schedule !== null &&
+        "type" in input.schedule &&
+        input.schedule.type === "work_accepted"))
+  )
+    return AuthStandardClientScopes;
+  if (
     method === WS_METHODS.botsDispatchWork &&
     typeof input === "object" &&
     input !== null &&

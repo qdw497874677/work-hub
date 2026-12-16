@@ -18,7 +18,7 @@ import type { MessageResolver } from "../../i18n/messages.ts";
 
 /** apps/mobile's scheduledTaskDraft ScheduleDraft: every mode's fields, so switching modes keeps them. */
 export type ScheduleDraft = {
-  readonly mode: "fixed_time" | "once" | "interval" | "webhook";
+  readonly mode: "fixed_time" | "once" | "interval" | "webhook" | "work_accepted";
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
@@ -51,6 +51,8 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
 
 export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): ScheduleDraft {
   switch (task.schedule.type) {
+    case "work_accepted":
+      return { ...DEFAULT_SCHEDULE, mode: "work_accepted" };
     case "fixed_time":
       return {
         ...DEFAULT_SCHEDULE,
@@ -94,6 +96,7 @@ export function parseIntervalMinutes(value: string): number {
 
 /** The schedule to save, or null when the draft is not a valid schedule. */
 export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSchedule | null {
+  if (draft.mode === "work_accepted") return null;
   if (draft.mode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     if (maxDeliveryAgeMinutes === undefined) return null;
@@ -229,6 +232,8 @@ export function describeSchedule(
   resolve: MessageResolver,
   locale: string,
 ): string {
+  if (task.schedule.type === "work_accepted")
+    return resolve(msg("When the owner accepts a worker result"));
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);

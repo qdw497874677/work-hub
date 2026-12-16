@@ -225,31 +225,33 @@ function AvailableThreadAutomationsPanel(props: {
                 {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
               </p>
             </SharedTooltipTrigger>
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  size="icon-xs"
-                  variant="ghost"
-                  part="icon"
-                  aria-label={gt`Edit ${{ title: task.title }}`}
-                  onClick={() =>
-                    void navigate({
-                      to: "/settings/scheduled-tasks",
-                      search: { environmentId: props.environmentId, taskId: task.id },
-                    })
-                  }
-                >
-                  <PencilIcon className="size-3.5" />
-                </ThreadDetailsControl>
-              }
-              label={
-                <>
-                  <T>Edit automation</T>
-                </>
-              }
-            />
+            {task.schedule.type !== "work_accepted" ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    size="icon-xs"
+                    variant="ghost"
+                    part="icon"
+                    aria-label={gt`Edit ${{ title: task.title }}`}
+                    onClick={() =>
+                      void navigate({
+                        to: "/settings/scheduled-tasks",
+                        search: { environmentId: props.environmentId, taskId: task.id },
+                      })
+                    }
+                  >
+                    <PencilIcon className="size-3.5" />
+                  </ThreadDetailsControl>
+                }
+                label={
+                  <>
+                    <T>Edit automation</T>
+                  </>
+                }
+              />
+            ) : null}
             {/* Webhook tasks need a request from their URL. */}
-            {task.schedule.type === "webhook" ? null : (
+            {task.schedule.type === "webhook" || task.schedule.type === "work_accepted" ? null : (
               <SharedTooltipTrigger
                 render={
                   <ThreadDetailsControl

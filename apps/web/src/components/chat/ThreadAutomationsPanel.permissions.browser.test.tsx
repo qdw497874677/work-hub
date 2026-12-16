@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   query: vi.fn(),
   toggle: vi.fn(),
   run: vi.fn(),
+  event: false,
 }));
 vi.mock(import("./useClusterThreadRoute"), () => ({ useClusterThreadRoute: () => state.cluster }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -34,7 +35,10 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuery: (() => {
     state.query();
-    return { data: { tasks: [task] }, error: null };
+    return {
+      data: { tasks: [state.event ? { ...task, schedule: { type: "work_accepted" } } : task] },
+      error: null,
+    };
   }) as never,
 }));
 
@@ -54,6 +58,7 @@ const task = {
 async function setup() {
   state.allowed = true;
   state.cluster = false;
+  state.event = false;
   state.query.mockReset();
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
@@ -99,4 +104,18 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   await renderPanel();
   await act(async () => byLabel("Run Daily review now").click());
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
+});
+
+it("shows an accepted-result automation without edit or run controls", async () => {
+  await using fixture = await setup();
+  state.event = true;
+  await fixture.renderPanel();
+  expect(fixture.container.textContent).toContain("When the owner accepts a worker result");
+  expect(fixture.container.querySelector('[aria-label="Run Daily review now"]')).toBeNull();
+  expect(fixture.container.querySelector('[aria-label="Edit Daily review"]')).toBeNull();
+  await act(async () => fixture.byLabel("Pause Daily review").click());
+  expect(state.toggle).toHaveBeenCalledWith({
+    environmentId,
+    input: { id: task.id, enabled: false },
+  });
 });

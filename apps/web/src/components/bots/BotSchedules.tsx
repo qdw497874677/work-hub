@@ -71,12 +71,15 @@ export function BotSchedules({
                 key={task.id}
                 environmentId={environmentId}
                 task={task}
+                allowEventEdit
                 timeZone={tasks.data?.timeZone}
                 onEdit={() => setEditor({ task })}
                 extraActions={
-                  <Button size="sm" variant="outline" onClick={() => settings(task.id)}>
-                    <T>Edit in Settings</T>
-                  </Button>
+                  task.schedule.type === "work_accepted" ? null : (
+                    <Button size="sm" variant="outline" onClick={() => settings(task.id)}>
+                      <T>Edit in Settings</T>
+                    </Button>
+                  )
                 }
                 extraStatus={
                   <>

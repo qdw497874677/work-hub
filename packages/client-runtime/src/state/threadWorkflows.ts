@@ -1,5 +1,6 @@
 import {
   type ChatAttachment,
+  isBotScheduleOccurrenceMessage,
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
@@ -35,6 +36,7 @@ export interface QueuedThreadRun {
   readonly stopBlocksPromotion: boolean;
   /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
   readonly startsOwnTurn: boolean;
+  readonly isBotScheduleOccurrence: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -221,6 +223,7 @@ export function deriveThreadQueueWorkflowState(
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      isBotScheduleOccurrence: isBotScheduleOccurrenceMessage(run.userMessageId),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

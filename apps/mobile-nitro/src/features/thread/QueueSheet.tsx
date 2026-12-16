@@ -93,7 +93,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const entry = queuedRuns.find(({ run }) => run.id === runId);
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || entry.isBotScheduleOccurrence) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -119,7 +119,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       uikit().dismissSheet();
       return;
     }
-    if (action === "steer" && workspaceMissing) return;
+    if (
+      action === "steer" &&
+      (workspaceMissing || (entry.isBotScheduleOccurrence && !workflow?.canSendNow))
+    )
+      return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -180,17 +184,24 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, startsOwnTurn, isBotScheduleOccurrence } =
+          entry;
         const isEditing = editing?.runId === run.id;
         const busy = busyRunId !== null;
         const canSteer =
           !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&
+          !isBotScheduleOccurrence &&
           (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
-          !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
+          !busy &&
+          !isEditing &&
+          !isBotScheduleOccurrence &&
+          context?.guest === undefined &&
+          editBlockedReason === null;
         const displayText = queuedDisplayText(text);
         const title =
           displayText ||
@@ -229,7 +240,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
                     {m(
-                      msg({ context: "status badge on the queued message being edited" })`Editing`,
+                      msg({
+                        context: "status badge on the queued message being edited",
+                      })`Editing`,
                     ).toLocaleUpperCase()}
                   </Text>
                 ) : null}

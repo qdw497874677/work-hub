@@ -129,6 +129,14 @@ describe("fixed-time scheduled tasks", () => {
   });
 });
 
+describe("accepted worker result scheduled tasks", () => {
+  it("preserves the event trigger when editing", () => {
+    const draft = taskToDraft({ ...legacyTask, schedule: { type: "work_accepted" } });
+    expect(draft.scheduleMode).toBe("work_accepted");
+    expect(scheduleFromDraft(draft)).toEqual({ type: "work_accepted" });
+  });
+});
+
 describe("one-time scheduled tasks", () => {
   afterEach(() => vi.unstubAllEnvs());
 

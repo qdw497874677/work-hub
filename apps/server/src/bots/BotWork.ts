@@ -46,6 +46,7 @@ type Dependencies = {
   ) => Effect.Effect<BotGrantMode | null, BotError>;
   readonly withAdmission: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly workerLimit?: (botId: BotId) => Effect.Effect<number, BotError>;
+  readonly enqueueAcceptedWork: (work: BotWork) => Effect.Effect<void, BotError>;
   readonly deliverOwnerAnswer?: (input: {
     readonly work: BotWork;
     readonly question: string | null;
@@ -410,6 +411,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
           yield* sql`UPDATE bot_work SET data = ${data} WHERE id = ${work.id}`;
           yield* sql`INSERT INTO bot_work_events (command_id, work_id, data) VALUES (${input.commandId}, ${work.id}, ${eventData})`;
           yield* sql`INSERT INTO bot_work_acceptances (command_id, work_id, request, result) VALUES (${input.commandId}, ${work.id}, ${request}, ${data})`;
+          yield* deps.enqueueAcceptedWork(value);
           return value;
         }),
       ),

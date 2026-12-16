@@ -25,6 +25,15 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 
+// A forwarded result has its own turn, but shares the source occurrence's admission checks.
+export function isBotScheduleOccurrenceMessage(messageId: string): boolean {
+  return (
+    (messageId.startsWith("scheduled-task-message:") ||
+      messageId.startsWith("bot-schedule-result:scheduled-task-message:")) &&
+    /:work-accepted:[1-9]\d*$/.test(messageId)
+  );
+}
+
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
 const ScheduledTaskIntervalSchedule = Schema.Struct({
@@ -204,12 +213,17 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
     "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
 });
 
+const ScheduledTaskWorkAcceptedSchedule = Schema.Struct({
+  type: Schema.Literal("work_accepted"),
+});
+
 /** Accept legacy sub-minute schedules so users can still manage them. */
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
+  ScheduledTaskWorkAcceptedSchedule,
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
 
@@ -305,6 +319,7 @@ export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
 export const ScheduledTaskUpsertInput = Schema.Struct({
   id: Schema.optional(ScheduledTaskId),
+  expectedBotTrigger: Schema.optionalKey(Schema.Literals(["work_accepted", "other"])),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
     description:
       "Reject the save if the task no longer exists, for edits based on an earlier read.",
@@ -313,7 +328,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   title: TrimmedNonEmptyString,
   prompt: TrimmedNonEmptyString,
   enabled: Schema.Boolean,
-  schedule: ScheduledTaskUpsertSchedule,
+  // Only the native editor can bind an acceptance event; MCP and proposal drafts stay generic.
+  schedule: Schema.Union([ScheduledTaskUpsertSchedule, ScheduledTaskWorkAcceptedSchedule]),
   source: Schema.optionalKey(Schema.Literal("template_import")),
   projectId: ProjectId,
   /** Omitted or null: keep the stored thread, which a first run may have bound since the form opened. */

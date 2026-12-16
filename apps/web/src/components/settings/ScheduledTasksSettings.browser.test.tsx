@@ -21,7 +21,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { act, render } from "../../../test/render";
-import { ScheduledTaskEditorDialog, ScheduledTasksSettings } from "./ScheduledTasksSettings";
+import {
+  ScheduledTaskEditorDialog,
+  ScheduledTaskRow,
+  ScheduledTasksSettings,
+} from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -67,6 +71,8 @@ const state = vi.hoisted(() => ({
   remove: vi.fn(),
   tasks: [] as ScheduledTask[],
   secondary: false,
+  workSchedules: false,
+  eventPermission: null as unknown as Atom.Writable<boolean>,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
@@ -90,6 +96,8 @@ function setup() {
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
   state.secondary = false;
+  state.workSchedules = false;
+  state.eventPermission = Atom.make(true);
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
@@ -116,7 +124,12 @@ function environment() {
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: {
+            platform: "linux",
+            capabilities: { oneTimeSchedules: true, botWorkSchedules: state.workSchedules },
+          },
+        }
       : null,
   };
 }
@@ -159,7 +172,16 @@ vi.mock(import("../../state/server"), async (original) => {
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,
         run: state.upsert,
-        permissionAtom: (id: string | null) => permissions.get(id ?? "")!,
+        permissionAtom: (id: string | null, input?: unknown) =>
+          typeof input === "object" &&
+          input !== null &&
+          "schedule" in input &&
+          typeof input.schedule === "object" &&
+          input.schedule !== null &&
+          "type" in input.schedule &&
+          input.schedule.type === "work_accepted"
+            ? state.eventPermission
+            : permissions.get(id ?? "")!,
       },
     },
   };
@@ -272,6 +294,118 @@ function botDetail(): BotDetail {
 }
 
 describe("ScheduledTasksSettings", () => {
+  it("requires an explicit Bot conversation for an accepted-result trigger", async () => {
+    setupEffortTask();
+    state.workSchedules = true;
+    const chat = {
+      threadId: ThreadId.make("chat"),
+      kind: "chat" as const,
+      createdAt: task.createdAt,
+    };
+    const bot = { ...botDetail(), chats: [chat] };
+    await using _screen = await render(
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        task={null}
+        bot={bot}
+        onClose={() => {}}
+      />,
+    );
+    await fillTitleAndPrompt();
+    await page.getByRole("button", { name: "When the owner accepts a worker result" }).click();
+    await expect.element(page.getByRole("button", { name: "Create task" })).toBeDisabled();
+    await expect
+      .element(page.getByText("Choose an existing conversation for this trigger."))
+      .toBeVisible();
+    await page.getByRole("combobox", { name: "Send to" }).click();
+    await page.getByRole("option", { name: /^Chat ·/ }).click();
+    await page.getByRole("button", { name: "Create task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          schedule: { type: "work_accepted" },
+          botSchedule: {
+            botId: bot.bot.id,
+            target: { type: "thread", threadId: chat.threadId },
+            resultTarget: null,
+          },
+        }),
+      }),
+    );
+  });
+
+  it.each(["capability", "permission"])(
+    "does not offer accepted-result triggers without %s",
+    async (missing) => {
+      setupEffortTask();
+      state.workSchedules = missing !== "capability";
+      if (missing === "permission") state.eventPermission = Atom.make(false);
+      await using _screen = await render(
+        <ScheduledTaskEditorDialog
+          initialEnvironmentId={environmentId}
+          task={null}
+          bot={botDetail()}
+          onClose={() => {}}
+        />,
+      );
+      expect(
+        page.getByRole("button", { name: "When the owner accepts a worker result" }).query(),
+      ).toBeNull();
+    },
+  );
+
+  it("does not open an accepted-result task from a Settings deep link", async () => {
+    setup();
+    state.tasks = [{ ...task, schedule: { type: "work_accepted" } }];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    expect(page.getByRole("dialog").query()).toBeNull();
+  });
+
+  it("blocks a stale Bot draft when another client switched to owner acceptance", async () => {
+    setupEffortTask();
+    state.workSchedules = true;
+    const bot = botDetail();
+    const chat = {
+      threadId: ThreadId.make("bot-chat"),
+      kind: "chat" as const,
+      createdAt: task.createdAt,
+    };
+    const original: ScheduledTask = {
+      ...task,
+      threadId: null,
+      projectId: bot.homeProjectId,
+      botSchedule: { botId: bot.bot.id, target: { type: "thread", threadId: chat.threadId } },
+    };
+    state.tasks = [{ ...original, schedule: { type: "work_accepted" } }];
+    await using _screen = await render(
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        task={original}
+        bot={{ ...bot, chats: [chat] }}
+        onClose={() => {}}
+      />,
+    );
+    await expect.element(page.getByText(/Settings changed elsewhere/)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Save task" })).toBeDisabled();
+  });
+
+  it("offers deletion but not edit or run in the generic event task menu", async () => {
+    setup();
+    const eventTask: ScheduledTask = { ...task, schedule: { type: "work_accepted" } };
+    await using screen = await render(
+      <ScheduledTaskRow
+        environmentId={environmentId}
+        task={eventTask}
+        timeZone={undefined}
+        onEdit={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
+    await expect.element(page.getByRole("menuitem", { name: "Delete" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Edit" }).query()).toBeNull();
+    expect(page.getByRole("menuitem", { name: "Run now" }).query()).toBeNull();
+  });
   it("creates a Bot schedule before its home project or first chat exists", async () => {
     setupEffortTask();
     const bot = botDetail();
@@ -352,6 +486,7 @@ describe("ScheduledTasksSettings", () => {
         input: expect.objectContaining({
           id: task.id,
           requireExisting: true,
+          expectedBotTrigger: "other",
           botSchedule: { botId: bot.bot.id, target: { type: "current_home" }, resultTarget: null },
           schedule: expect.objectContaining({
             signature: { header: "x-signature", encoding: "hex", prefix: "sha256=" },
