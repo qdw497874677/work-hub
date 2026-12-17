@@ -66,8 +66,10 @@ describe("runMigrations", () => {
       yield* sql`INSERT INTO shared_resource_unrelated VALUES ('keep')`;
       yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json, application_event_version) VALUES ('keep-event', 'thread', 'thread', 0, 'message', '2026-01-01', NULL, NULL, NULL, 'user', '{"text":"$shared:old:v1"}', '{}', 2)`;
       yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role, streaming, created_at, updated_at, payload_json) VALUES ('keep-message', 'thread', 'user', 0, '2026-01-01', '2026-01-01', '{"text":"$shared:old:v1"}')`;
-      assert.deepStrictEqual(yield* runMigrations(), [[146, "DropSharedResources"]]);
-      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 146 }), [
+        [146, "DropSharedResources"],
+      ]);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 146 }), []);
       assert.deepStrictEqual(
         yield* sql`SELECT name FROM sqlite_master WHERE name IN ('shared_resource_assets', 'shared_resource_versions', 'shared_resource_lists', 'shared_resource_projects', 'shared_resource_project_grants', 'shared_resource_list_grants', 'shared_resource_authority_revision')`,
         [],
@@ -143,7 +145,23 @@ describe("runMigrations", () => {
           [144, "SharedResources"],
           [145, "SharedResourceAuthorityRevision"],
           [146, "DropSharedResources"],
+          [147, "BotOffers"],
+          [148, "BotWorkerReservations"],
+          [149, "BotArchive"],
+          [150, "BotCoordination"],
+          [151, "BotMemory"],
+          [152, "BotOperations"],
+          [153, "BotWorkSchedules"],
+          [154, "BotScheduleReviews"],
+          [155, "BotRemote"],
+          [156, "BotRemoteFiles"],
+          [157, "BotRemoteLinks"],
+          [158, "BotWorkerQueue"],
+          [159, "BotMemoryTidy"],
+          ...migrationManifest.filter(([id]) => id > 159),
         ]);
+        assert.deepStrictEqual(yield* sql`SELECT bot_id FROM bot_tidy_plans`, []);
+        assert.deepStrictEqual(yield* sql`SELECT message_id FROM bot_tidy_sources`, []);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 140 ORDER BY migration_id`,
           installed,

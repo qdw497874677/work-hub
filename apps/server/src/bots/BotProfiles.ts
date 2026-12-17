@@ -35,13 +35,18 @@ import { makeBotHome, type BotHomeError } from "./BotHome.ts";
 import * as BotMemory from "./BotMemory.ts";
 import type { BotThreadOwnershipShape } from "./BotThreadOwnership.ts";
 import { makeBotThreads } from "./BotThreads.ts";
+import { recordTidyHomeEdit } from "./BotTidyChanges.ts";
 
 const fail = (reason: BotError["reason"], detail: string) => new BotError({ reason, detail });
 const unavailable = fail("unavailable", "Bot storage is unavailable.");
 const missing = fail("not-found", "Bot not found.");
+const changedHome = fail(
+  "conflict",
+  "This Home file changed on disk. Read the latest version before saving.",
+);
 const mapHomeError = (error: BotHomeError) =>
   error.reason === "conflict"
-    ? fail("conflict", "This Home file changed on disk. Read the latest version before saving.")
+    ? changedHome
     : fail(error.reason === "invalid" ? "invalid" : "unavailable", error.message);
 
 const botHomeProjectPrefix = "bot-home:";
@@ -413,11 +418,34 @@ const make = Effect.gen(function* () {
             input.revision,
           ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         }
+        if (input.file === "MEMORY.md") {
+          const current = yield* home
+            .read(input.botId, input.file)
+            .pipe(Effect.mapError(mapHomeError));
+          if (current.revision !== input.revision) return yield* changedHome;
+          // Record the edit before replacing the file: a crash may block undo, never erase a later edit.
+          if (current.content !== input.content) {
+            yield* database(
+              recordTidyHomeEdit(input.botId, current.content, input.content).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
+              ),
+            );
+          }
+        }
         return yield* home
           .save(input.botId, input.file, input.content, input.revision)
           .pipe(Effect.mapError(mapHomeError));
       }),
     );
+  });
+  const saveMemoryLocked = Effect.fn("BotProfiles.saveMemoryLocked")(function* (
+    botId: BotId,
+    content: string,
+    revision: string,
+  ) {
+    return yield* home
+      .save(botId, "MEMORY.md", content, revision)
+      .pipe(Effect.mapError(mapHomeError));
   });
   const rememberLocked = Effect.fn("BotProfiles.rememberLocked")(function* (
     botId: BotId,
@@ -483,12 +511,17 @@ const make = Effect.gen(function* () {
     admitOwnerMessage: Effect.fn("BotProfiles.admitOwnerMessage")(function* <A, E, R>(
       threadId: ThreadId,
       effect: Effect.Effect<A, E, R>,
+      accepted?: (result: A) => Effect.Effect<void>,
     ) {
       const binding = yield* lookup(threadId);
       if (binding === null) return yield* effect;
       if (binding.kind !== "chat")
         return yield* fail("forbidden", "Use the Bot room or item to send another message.");
-      return yield* withAdmission(requireActive(binding.botId).pipe(Effect.andThen(effect)));
+      return yield* withAdmission(
+        requireActive(binding.botId).pipe(
+          Effect.andThen(accepted === undefined ? effect : Effect.tap(effect, accepted)),
+        ),
+      );
     }),
   } satisfies BotThreadOwnershipShape;
 
@@ -514,6 +547,7 @@ const make = Effect.gen(function* () {
     softDeleteLocked,
     readHome,
     saveHome,
+    saveMemoryLocked,
     rememberLocked,
     hasRemembered,
     getChatOwner,

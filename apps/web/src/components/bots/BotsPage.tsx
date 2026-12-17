@@ -83,6 +83,7 @@ import { BotAvatarBadge, BotProfileForm, NewBotDialog } from "./BotProfileForm";
 import { BotRooms } from "./BotRooms";
 import { BotRemoteApprovals, BotRemotePanel } from "./BotRemotePanel";
 import { BotSchedules } from "./BotSchedules";
+import { BotTidyButton } from "./BotTidy";
 import { BotTemplateActions, BotTemplates } from "./BotTemplates";
 import type { BotTemplate } from "./botTemplateCodec";
 import { useBotAttention, useBotCommands } from "./botCommands";
@@ -962,12 +963,17 @@ function BotsWorkspace({
                     commands.canReadHome &&
                     (!homeLayer.startsWith("project:") ||
                       detail.grants.some((grant) => `project:${grant.projectId}` === homeLayer)) ? (
-                      <BotHomeLayerEditor
-                        key={`${bot.id}:${homeLayer}`}
-                        bot={bot}
-                        layer={homeLayer}
-                        commands={commands}
-                      />
+                      <>
+                        {homeLayer === "bot" ? (
+                          <BotTidyButton environmentId={environmentId} botId={bot.id} />
+                        ) : null}
+                        <BotHomeLayerEditor
+                          key={`${bot.id}:${homeLayer}`}
+                          bot={bot}
+                          layer={homeLayer}
+                          commands={commands}
+                        />
+                      </>
                     ) : (
                       <SettingsGroup
                         className="px-4 py-3.5 text-sm text-muted-foreground"

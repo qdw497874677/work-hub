@@ -159,6 +159,16 @@ export const BotDismissInspectionInput = Schema.Struct({
 });
 export type BotDismissInspectionInput = typeof BotDismissInspectionInput.Type;
 export const BotAttentionSnapshot = Schema.Struct({
+  tidy: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        botId: BotId,
+        batchId: Schema.String,
+        count: Schema.Int,
+        conflicts: Schema.Int,
+      }),
+    ),
+  ),
   scheduleReviews: Schema.optionalKey(Schema.Array(BotScheduleReview)),
   inspections: Schema.optionalKey(Schema.Array(BotInspection)),
   reviews: Schema.optionalKey(

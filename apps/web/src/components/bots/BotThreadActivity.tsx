@@ -34,6 +34,7 @@ import { useBotEnvironmentIds } from "./useBotEnvironmentIds";
 import { classifyBotThread } from "./botSidebar";
 import { BotCoordinator } from "./BotCoordinator";
 import { BotItems } from "./BotItems";
+import { BotTidyButton } from "./BotTidy";
 
 type Activity = {
   bots: readonly BotDetail[];
@@ -421,6 +422,14 @@ function BotThreadActivityContent({
                 </span>
                 <ChevronRightIcon />
               </ThreadDetailsControl>
+              {!ordinary &&
+              activity.bots
+                .find((detail) => detail.bot.id === bot.id)
+                ?.chats.some((chat) => chat.threadId === threadId) ? (
+                <div className="px-2.5 py-1">
+                  <BotTidyButton environmentId={environmentId} botId={bot.id} initialTab="run" />
+                </div>
+              ) : null}
               <ThreadDetailsControl
                 part="row"
                 onClick={() =>

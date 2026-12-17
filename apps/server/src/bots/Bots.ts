@@ -47,6 +47,7 @@ import { makeBotRooms } from "./BotRooms.ts";
 import { decideMissedRun, readMissedRuns } from "./BotScheduleReviews.ts";
 import { readBotThreadBindings } from "./BotThreadBindings.ts";
 import { makeBotThreads } from "./BotThreads.ts";
+import { makeBotTidy } from "./BotTidy.ts";
 import { makeBotWork } from "./BotWork.ts";
 import { enqueueAcceptedWork, invalidateDisabledBotWorkSchedules } from "./BotWorkSchedules.ts";
 
@@ -71,6 +72,7 @@ const make = Effect.gen(function* () {
   const native = yield* makeBotThreads;
   const revision = yield* SubscriptionRef.make(0);
   const notify = SubscriptionRef.update(revision, (value) => value + 1);
+  const tidy = yield* makeBotTidy(profiles, notify);
   const changed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.tap(() => notify));
 
@@ -258,6 +260,7 @@ const make = Effect.gen(function* () {
     invalidateDisabledBotWorkSchedules().pipe(
       Effect.andThen(cancelQueuedBotActions(sql)),
       Effect.andThen(invalidateMemoryDrafts()),
+      Effect.andThen(tidy.invalidate),
       Effect.andThen(remote.invalidateLocked),
       Effect.provideService(SqlClient.SqlClient, sql),
     ),
@@ -432,26 +435,31 @@ const make = Effect.gen(function* () {
     archive: (input: BotArchiveInput) => changed(safe(archive(input))),
     coordination: coordination.read,
     coordinate: (input: BotCoordinateInput) => changedLinked(coordination.assign(input)),
-    attentionFailures: safe(
-      profiles.requireEnabled.pipe(
-        Effect.andThen(readBotAttentionFailures()),
-        Effect.flatMap((snapshot) =>
-          Effect.all([
-            actions.offers,
-            readBotInspections(),
-            profiles.withAdmission(Effect.all([readMissedRuns(), drafts.read()])),
-          ]).pipe(
-            Effect.map(([offers, inspections, [missed, memory]]) => ({
-              ...snapshot,
-              offers,
-              ...inspections,
-              scheduleReviews: [...missed, ...memory],
-            })),
+    tidy: tidy.command,
+    recordTidySource: tidy.record,
+    attentionFailures: (session: string | null) =>
+      safe(
+        profiles.requireEnabled.pipe(
+          Effect.andThen(readBotAttentionFailures()),
+          Effect.flatMap((snapshot) =>
+            Effect.all([
+              actions.offers,
+              readBotInspections(),
+              profiles.withAdmission(Effect.all([readMissedRuns(), drafts.read()])),
+              tidy.attention(session),
+            ]).pipe(
+              Effect.map(([offers, inspections, [missed, memory], summaries]) => ({
+                ...snapshot,
+                ...(summaries.length === 0 ? {} : { tidy: summaries }),
+                offers,
+                ...inspections,
+                scheduleReviews: [...missed, ...memory],
+              })),
+            ),
           ),
+          Effect.provideService(SqlClient.SqlClient, sql),
         ),
-        Effect.provideService(SqlClient.SqlClient, sql),
       ),
-    ),
     decideOffer: (input: BotOfferDecision) => changed(safe(decideOffer(input))),
     dismissInspection: (input: BotDismissInspectionInput) =>
       changed(

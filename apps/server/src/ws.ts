@@ -169,6 +169,7 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as BotThreadOwnership from "./bots/BotThreadOwnership.ts";
+import { tidyOwner } from "./bots/BotTidySources.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -2081,6 +2082,7 @@ export const layerWsRpc = (
         maybeBots,
         () => new BotError({ reason: "unavailable", detail: "Bots service unavailable" }),
       );
+      const tidyClient = tidyOwner(currentSession);
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2646,7 +2648,7 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
-      const admitCommand = <A, E, R>(
+      const admitCommand = <A extends { readonly replayed?: true }, E, R>(
         command: OrchestrationV2Command,
         effect: Effect.Effect<A, E, R>,
       ) => {
@@ -2707,7 +2709,27 @@ export const layerWsRpc = (
           command.type === "prepared-run.retry" ||
           (command.type === "thread.metadata.update" && command.continuation !== undefined)
         ) {
-          return botThreadOwnership.admitOwnerMessage(command.threadId, effect);
+          return botThreadOwnership.admitOwnerMessage(command.threadId, effect, (result) =>
+            !result.replayed &&
+            tidyClient &&
+            Option.isSome(maybeBots) &&
+            command.type === "message.dispatch" &&
+            command.guestMessageId === undefined &&
+            command.attachments.length === 0 &&
+            command.sourcePlanRef === undefined &&
+            command.restartContinuationOfRunId === undefined &&
+            command.manualContinuationOfRunId === undefined &&
+            command.usageLimitContinuationOfRunId === undefined &&
+            command.steerFollowUpOfRunId === undefined
+              ? maybeBots.value.recordTidySource(
+                  currentSessionId,
+                  command.threadId,
+                  command.messageId,
+                  command.commandId,
+                  command.text,
+                )
+              : Effect.void,
+          );
         }
         return effect;
       };
@@ -3161,6 +3183,23 @@ export const layerWsRpc = (
                 .pipe(
                   // A resumed launch is a retry of one already counted.
                   Effect.tap((result) =>
+                    !result.resumed &&
+                    input.reuseExistingThread === true &&
+                    tidyClient &&
+                    Option.isSome(maybeBots) &&
+                    input.threadId === result.threadId &&
+                    input.initialMessage?.messageId !== undefined &&
+                    input.initialMessage.attachments.length === 0
+                      ? maybeBots.value.recordTidySource(
+                          currentSessionId,
+                          result.threadId,
+                          input.initialMessage.messageId,
+                          `${input.commandId}:initial-message`,
+                          input.initialMessage.text,
+                        )
+                      : Effect.void,
+                  ),
+                  Effect.tap((result) =>
                     result.resumed
                       ? Effect.void
                       : analytics
@@ -3305,6 +3344,15 @@ export const layerWsRpc = (
           Effect.flatMap(bots, (service) => service.emergencyStop(input)),
         [WS_METHODS.botsRemote]: (input) =>
           Effect.flatMap(bots, (service) => service.remote(input)),
+        [WS_METHODS.botsTidy]: (input) =>
+          tidyClient
+            ? Effect.flatMap(bots, (service) => service.tidy(input, currentSessionId))
+            : Effect.fail(
+                new BotError({
+                  reason: "forbidden",
+                  detail: "Use a paired owner client to manage Bot memory.",
+                }),
+              ),
         [WS_METHODS.botsDismissInspection]: (input) =>
           Effect.flatMap(bots, (service) => service.dismissInspection(input)),
         [WS_METHODS.botsAcceptWork]: (input) =>
@@ -3337,7 +3385,9 @@ export const layerWsRpc = (
         [WS_METHODS.botsThreadBindings]: (input) =>
           Effect.flatMap(bots, (service) => service.threadBindings(input)),
         [WS_METHODS.botsAttentionFailures]: () =>
-          Effect.flatMap(bots, (service) => service.attentionFailures),
+          Effect.flatMap(bots, (service) =>
+            service.attentionFailures(tidyClient ? currentSessionId : null),
+          ),
         [WS_METHODS.botsDecideOffer]: (input) =>
           Effect.flatMap(bots, (service) => service.decideOffer(input)),
         [WS_METHODS.botsGetWork]: (input) =>

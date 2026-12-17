@@ -1,0 +1,948 @@
+import {
+  CommandId,
+  type BotId,
+  type BotTidyInput,
+  type BotTidyItem,
+  type BotTidyPlan,
+  type BotTidySnapshot,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
+import { useBlocker } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { randomUUID } from "~/lib/utils";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
+import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { useBotCommands } from "./botCommands";
+
+type Tab = "pending" | "memory" | "history" | "settings" | "run";
+const automaticForms = [
+  "长期记住：<单行事实>",
+  "将长期记忆「<原条目>」改为「<新条目>」",
+  "不再适用：<原条目>",
+  "Remember long-term: <fact>",
+  'Change long-term memory "<old>" to "<new>"',
+  "No longer applies: <old>",
+];
+type Draft = {
+  revision: number;
+  endpoints: BotTidySnapshot["endpoints"];
+  mode: BotTidyPlan["mode"];
+  endpoint: string;
+  model: string;
+  time: string;
+  weekday: string;
+};
+
+function draftFor(snapshot: BotTidySnapshot): Draft {
+  const plan = snapshot.plan;
+  return {
+    revision: snapshot.revision,
+    endpoints: snapshot.endpoints,
+    mode: plan?.mode ?? "review",
+    endpoint: plan?.instanceId ?? "",
+    model: plan?.model ?? "",
+    time: plan?.time ?? "09:00",
+    weekday: plan?.weekday == null ? "daily" : String(plan.weekday),
+  };
+}
+
+export function BotTidyButton(props: {
+  environmentId: EnvironmentId;
+  botId: BotId;
+  initialTab?: Tab;
+  request?: string;
+  hideButton?: boolean;
+  onClose?: () => void;
+}) {
+  return <BotTidyPanel key={JSON.stringify([props.environmentId, props.botId])} {...props} />;
+}
+
+function BotTidyPanel({
+  environmentId,
+  botId,
+  initialTab = "pending",
+  request,
+  hideButton = false,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  botId: BotId;
+  initialTab?: Tab;
+  request?: string;
+  hideButton?: boolean;
+  onClose?: () => void;
+}) {
+  const commands = useBotCommands(environmentId);
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const [snapshot, setSnapshot] = useState<BotTidySnapshot | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [sourceFor, setSourceFor] = useState<string | null>(null);
+  const [history, setHistory] = useState<readonly BotTidyItem[]>([]);
+  const [nextBefore, setNextBefore] = useState<number | null>(null);
+  const [reload, setReload] = useState(0);
+  const settings = useEnvironmentSettings(environmentId);
+  const sequence = useRef(0);
+  const busyRef = useRef(false);
+  const refreshAfterBusy = useRef(false);
+  const dirtyRef = useRef(false);
+  const [handledRequest, setHandledRequest] = useState<string | undefined>(undefined);
+  const runCommand = useRef<{ revision: number; id: ReturnType<typeof CommandId.make> } | null>(
+    null,
+  );
+  const readTidy = useStableCallback(commands.tidy);
+  const watch = useStableCallback(commands.watch);
+  const hasDraft = dirty || Object.keys(edits).length > 0;
+  useBlocker({
+    shouldBlockFn: () => hasDraft && !window.confirm(gt`Discard unsaved memory tidy changes?`),
+    enableBeforeUnload: () => hasDraft,
+  });
+
+  if (request && handledRequest !== request) {
+    setHandledRequest(request);
+    if (!open && !hasDraft && !busy && commands.canTidy) {
+      setTab("run");
+      setOpen(true);
+    }
+  }
+  if (!commands.canTidy && snapshot !== null) {
+    setSnapshot(null);
+    setHistory([]);
+    setSourceFor(null);
+  }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load the server snapshot when the panel opens
+  useEffect(() => {
+    if (!open || !commands.canTidy) return;
+    let active = true;
+    let lastSequence = reload;
+    const load = () => {
+      if (busyRef.current) {
+        refreshAfterBusy.current = true;
+        return;
+      }
+      const current = ++sequence.current;
+      lastSequence = current;
+      void readTidy({ action: "read", botId }).then(
+        (next) => {
+          if (!active || current !== sequence.current || current !== lastSequence) return;
+          setSnapshot(next);
+          if (!dirtyRef.current) setDraft(draftFor(next));
+          const pendingIds = new Set(next.pending.map((item) => item.id));
+          setSelected((current) => current.filter((id) => pendingIds.has(id)));
+          setEdits((current) =>
+            Object.fromEntries(Object.entries(current).filter(([id]) => pendingIds.has(id))),
+          );
+          setHistory(next.history);
+          setNextBefore(next.nextBefore);
+          setError(null);
+        },
+        () => {
+          if (active && current === sequence.current) {
+            setSnapshot(null);
+            setHistory([]);
+            setSourceFor(null);
+            setError(gt`Could not load memory tidy.`);
+          }
+        },
+      );
+    };
+    const unsubscribe = watch(load);
+    return () => {
+      active = false;
+      sequence.current++;
+      unsubscribe();
+    };
+  }, [open, botId, commands.canTidy, readTidy, watch, gt, reload]);
+
+  async function send(input: BotTidyInput, options?: { append?: boolean; sourceId?: string }) {
+    if (busyRef.current || !commands.canTidy) return;
+    busyRef.current = true;
+    const current = ++sequence.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await commands.tidy(input);
+      if (current !== sequence.current) return;
+      if (input.action === "run") {
+        runCommand.current = null;
+        setTab(next.plan?.mode === "auto" ? "history" : "pending");
+      }
+      setSnapshot(next);
+      if (!dirtyRef.current) setDraft(draftFor(next));
+      const pendingIds = new Set(next.pending.map((item) => item.id));
+      setSelected((current) => current.filter((id) => pendingIds.has(id)));
+      setEdits((current) =>
+        Object.fromEntries(Object.entries(current).filter(([id]) => pendingIds.has(id))),
+      );
+      if (options?.append)
+        setHistory((current) => [
+          ...current,
+          ...next.history.filter((item) => !current.some((old) => old.id === item.id)),
+        ]);
+      else if (!options?.sourceId) setHistory(next.history);
+      if (!options?.sourceId) setNextBefore(next.nextBefore);
+      setSourceFor(options?.sourceId ?? null);
+      if (input.action === "configure") {
+        setDraft(draftFor(next));
+        setDirty(false);
+        dirtyRef.current = false;
+      }
+      if (input.action === "decide") {
+        const ids = new Set(input.decisions.map((item) => item.id));
+        setSelected((current) => current.filter((id) => !ids.has(id)));
+        setEdits((current) =>
+          Object.fromEntries(Object.entries(current).filter(([id]) => !ids.has(id))),
+        );
+      }
+    } catch (cause) {
+      if (current === sequence.current) {
+        setSnapshot(null);
+        setHistory([]);
+        setSourceFor(null);
+        setError(cause instanceof Error ? cause.message : gt`Memory tidy failed.`);
+      }
+    }
+    if (current === sequence.current) {
+      busyRef.current = false;
+      setBusy(false);
+      if (refreshAfterBusy.current) {
+        refreshAfterBusy.current = false;
+        setReload((value) => value + 1);
+      }
+    }
+  }
+  function close(next: boolean) {
+    if (!next && hasDraft && !window.confirm(gt`Discard unsaved memory tidy changes?`)) return;
+    if (!next) {
+      sequence.current++;
+      busyRef.current = false;
+      refreshAfterBusy.current = false;
+      dirtyRef.current = false;
+      setBusy(false);
+      setSnapshot(null);
+      setHistory([]);
+      setSourceFor(null);
+      setError(null);
+      setDirty(false);
+      setDraft(null);
+      setEdits({});
+      setSelected([]);
+    }
+    setOpen(next);
+    if (!next) onClose?.();
+  }
+  function changeDraft(update: Partial<Draft>) {
+    if (busy) return;
+    setDraft((current) => (current ? { ...current, ...update } : current));
+    dirtyRef.current = true;
+    setDirty(true);
+  }
+  const endpoint = draft?.endpoints.find((item) => item.instanceId === draft.endpoint);
+  const valid = Boolean(
+    endpoint && draft?.model.trim() && /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time),
+  );
+  function save() {
+    if (!snapshot || !draft || !endpoint || !valid) return;
+    void send({
+      action: "configure",
+      botId,
+      expectedRevision: draft.revision,
+      plan: {
+        instanceId: endpoint.instanceId,
+        kind: endpoint.kind,
+        baseUrl: endpoint.baseUrl,
+        model: draft.model.trim(),
+        mode: draft.mode,
+        time: draft.time,
+        weekday: draft.weekday === "daily" ? null : Number(draft.weekday),
+      },
+    });
+  }
+  const buttons: { id: Tab; label: string }[] = [
+    { id: "pending", label: gt`To review` },
+    { id: "memory", label: gt`Current memory` },
+    { id: "history", label: gt`History` },
+    { id: "settings", label: gt`Settings` },
+    { id: "run", label: gt`Run now` },
+  ];
+  const modes = {
+    manual: gt`Manual`,
+    review: gt`Automatic, then review`,
+    auto: gt`Fully automatic`,
+  };
+  const kinds = {
+    add: gt`Add`,
+    update: gt`Update`,
+    merge: gt`Merge`,
+    archive: gt`Archive`,
+    forget: gt`Forget`,
+    undo: gt`Undo`,
+  };
+  const statuses = {
+    pending: gt`Pending`,
+    applied: gt`Applied`,
+    ignored: gt`Ignored`,
+    kept: gt`Original kept`,
+    stale: gt`Changed elsewhere`,
+    skipped: gt`Skipped`,
+    undone: gt`Undone`,
+    uncertain: gt`Checking`,
+    running: gt`Running`,
+    complete: gt`Complete`,
+    unchanged: gt`No changes`,
+    failed: gt`Failed`,
+    cancelled: gt`Cancelled`,
+  };
+  const weekdays = [
+    gt`Sunday`,
+    gt`Monday`,
+    gt`Tuesday`,
+    gt`Wednesday`,
+    gt`Thursday`,
+    gt`Friday`,
+    gt`Saturday`,
+  ];
+  const formatTime = (time: string) => formatDateTimeTimestamp(time, settings.timestampFormat);
+  const invalidEdits = selected.some((id) => id in edits && !edits[id]?.trim());
+  return (
+    <>
+      {!hideButton ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!commands.canTidy}
+          onClick={() => {
+            setTab(initialTab);
+            setOpen(true);
+          }}
+        >
+          <T>Memory tidy</T>
+        </Button>
+      ) : null}
+      <Dialog open={open} onOpenChange={close}>
+        <DialogPopup className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              <T>Memory tidy</T>
+            </DialogTitle>
+            <DialogDescription>
+              <T>Review suggestions and manage this bot's memory.</T>
+            </DialogDescription>
+          </DialogHeader>
+          {commands.canTidy ? (
+            <>
+              <div className="flex flex-wrap gap-1 border-b px-4 pb-2 sm:px-6">
+                {buttons.map((button) => (
+                  <Button
+                    key={button.id}
+                    size="sm"
+                    variant={tab === button.id ? "secondary" : "ghost"}
+                    onClick={() => setTab(button.id)}
+                  >
+                    {button.label}
+                  </Button>
+                ))}
+              </div>
+              <div className="max-h-[60dvh] min-w-0 space-y-4 overflow-y-auto px-4 pt-3 pb-5 text-sm break-words sm:px-6 sm:pb-6">
+                {error ? (
+                  <p role="alert" className="text-destructive">
+                    {error}
+                  </p>
+                ) : null}
+                {!snapshot || !draft ? (
+                  error ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setReload((current) => current + 1)}
+                    >
+                      <T>Try again</T>
+                    </Button>
+                  ) : (
+                    <p role="status">
+                      <T>Loading…</T>
+                    </p>
+                  )
+                ) : (
+                  <>
+                    {snapshot.latest ? (
+                      <p className="text-xs text-muted-foreground">
+                        {gt`Latest run: ${{ status: statuses[snapshot.latest.status] }}`} ·{" "}
+                        {formatTime(snapshot.latest.at)}{" "}
+                        {snapshot.latest.more ? <T>More content remains to be processed.</T> : null}
+                      </p>
+                    ) : null}
+                    {snapshot.plan &&
+                    snapshot.plan.mode !== "manual" &&
+                    snapshot.authorized &&
+                    snapshot.nextAt === null ? (
+                      <p role="status" className="text-muted-foreground">
+                        <T>Schedule paused. Check the last run and save settings to resume.</T>
+                      </p>
+                    ) : null}
+                    {snapshot.memory.editable === null ? (
+                      <p role="status" className="text-muted-foreground">
+                        <T>
+                          Use headings and simple bullets in MEMORY.md (up to 64 KiB) to enable
+                          tidying.
+                        </T>
+                      </p>
+                    ) : null}
+                    {tab === "settings" ? (
+                      <div className="space-y-4">
+                        {!snapshot.authorized && snapshot.plan ? (
+                          <p role="alert" className="text-destructive">
+                            <T>
+                              Permission is no longer valid. Review and save the settings again.
+                            </T>
+                          </p>
+                        ) : null}
+                        <label className="block space-y-1">
+                          <span>
+                            <T>Mode</T>
+                          </span>
+                          <Select
+                            value={draft.mode}
+                            disabled={busy}
+                            onValueChange={(value) => {
+                              if (value === "manual" || value === "review" || value === "auto")
+                                changeDraft({ mode: value });
+                            }}
+                          >
+                            <SelectTrigger>
+                              <SelectValue>{modes[draft.mode]}</SelectValue>
+                            </SelectTrigger>
+                            <SelectPopup>
+                              <SelectItem value="manual">
+                                <T>Manual</T>
+                              </SelectItem>
+                              <SelectItem value="review">
+                                <T>Automatic, then review</T>
+                              </SelectItem>
+                              <SelectItem value="auto">
+                                <T>Fully automatic</T>
+                              </SelectItem>
+                            </SelectPopup>
+                          </Select>
+                        </label>
+                        {draft.mode !== "manual" ? (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="space-y-1">
+                              <span>
+                                <T>Frequency</T>
+                              </span>
+                              <Select
+                                value={draft.weekday}
+                                disabled={busy}
+                                onValueChange={(value) => {
+                                  if (value) changeDraft({ weekday: value });
+                                }}
+                              >
+                                <SelectTrigger>
+                                  <SelectValue>
+                                    {draft.weekday === "daily"
+                                      ? gt`Daily`
+                                      : weekdays[Number(draft.weekday)]}
+                                  </SelectValue>
+                                </SelectTrigger>
+                                <SelectPopup>
+                                  <SelectItem value="daily">
+                                    <T>Daily</T>
+                                  </SelectItem>
+                                  {weekdays.map((day, index) => (
+                                    <SelectItem key={day} value={String(index)}>
+                                      {day}
+                                    </SelectItem>
+                                  ))}
+                                </SelectPopup>
+                              </Select>
+                            </label>
+                            <label className="space-y-1">
+                              <span>
+                                <T>Time</T> · {snapshot.zone}
+                              </span>
+                              <Input
+                                type="time"
+                                disabled={busy}
+                                value={draft.time}
+                                onChange={(event) => changeDraft({ time: event.target.value })}
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+                        {draft.mode === "auto" ? (
+                          <div className="space-y-2 text-muted-foreground">
+                            <p>
+                              <T>
+                                New changes may be applied automatically. You can review and undo
+                                individual changes in history. Existing suggestions are not approved
+                                by this setting.
+                              </T>
+                            </p>
+                            <details className="rounded-md border p-3">
+                              <summary className="cursor-pointer font-medium">
+                                <T>Automatic message formats</T>
+                              </summary>
+                              <p className="mt-2">
+                                <T>
+                                  Automatic changes require the entire message to match one of these
+                                  exact forms. Only exact duplicates are merged.
+                                </T>
+                              </p>
+                              <ul className="mt-2 space-y-1 text-xs">
+                                {automaticForms.map((form) => (
+                                  <li key={form}>
+                                    <code className="break-all">{form}</code>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          </div>
+                        ) : null}
+                        <label className="block space-y-1">
+                          <span>
+                            <T>Direct model provider</T>
+                          </span>
+                          <Select
+                            value={draft.endpoint}
+                            disabled={busy}
+                            onValueChange={(value) => changeDraft({ endpoint: value ?? "" })}
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder={gt`Choose a provider`}>
+                                {endpoint
+                                  ? `${endpoint.label} · ${endpoint.instanceId}`
+                                  : undefined}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectPopup>
+                              {draft.endpoints.map((item) => (
+                                <SelectItem key={item.instanceId} value={item.instanceId}>
+                                  <span className="block max-w-[min(70vw,30rem)] break-all">
+                                    {item.label} · {item.instanceId} · {item.baseUrl}
+                                  </span>
+                                </SelectItem>
+                              ))}
+                            </SelectPopup>
+                          </Select>
+                        </label>
+                        {draft.endpoints.length === 0 ? (
+                          <p role="status" className="text-muted-foreground">
+                            <T>
+                              No direct model provider is available. Configure one in Settings
+                              first.
+                            </T>
+                          </p>
+                        ) : null}
+                        <label className="block space-y-1">
+                          <span>
+                            <T>Model name</T>
+                          </span>
+                          <Input
+                            value={draft.model}
+                            disabled={busy}
+                            onChange={(event) => changeDraft({ model: event.target.value })}
+                          />
+                        </label>
+                        {endpoint ? (
+                          <p className="text-xs text-muted-foreground break-all">
+                            {endpoint.label} · {endpoint.instanceId} · {endpoint.baseUrl}
+                          </p>
+                        ) : null}
+                        <div className="space-y-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+                          {" "}
+                          <p className="text-muted-foreground">
+                            <T>
+                              Nothing runs until you explicitly save these settings. The first read
+                              after upgrade includes only verified messages you sent directly to
+                              this bot in the previous 24 hours. Later runs continue from the last
+                              successful position.
+                            </T>
+                          </p>
+                          <p className="text-muted-foreground">
+                            <T>
+                              Each batch includes at most 20 private chats and 40,000 characters.
+                              Longer messages and messages without verified provenance are excluded.
+                              Manual and review modes accept natural language.
+                            </T>
+                          </p>
+                          <p className="text-muted-foreground">
+                            <T>
+                              Only this bot's memory and your verified private text are used. Other
+                              bots, shared memory, project notes, attachments and tool output are
+                              excluded. The selected provider receives this material; model charges
+                              may apply.
+                            </T>
+                          </p>
+                        </div>
+                        {snapshot.nextAt ? (
+                          <p className="text-muted-foreground">{gt`Next run: ${{ time: formatTime(snapshot.nextAt) }}`}</p>
+                        ) : null}
+                        <div className="flex flex-wrap gap-2">
+                          <Button disabled={busy || !valid} onClick={save}>
+                            {draft.mode === "auto" ? (
+                              <T>Enable fully automatic</T>
+                            ) : (
+                              <T>Save settings</T>
+                            )}
+                          </Button>
+                          {snapshot.plan ? (
+                            <Button
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => {
+                                if (window.confirm(gt`Disable memory tidy?`))
+                                  void send({
+                                    action: "configure",
+                                    botId,
+                                    expectedRevision: draft.revision,
+                                    plan: null,
+                                  });
+                              }}
+                            >
+                              <T>Disable</T>
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                    {tab === "run" ? (
+                      <div className="space-y-3">
+                        <p>
+                          <T>
+                            Run with the saved settings below? This may incur model charges and does
+                            not change the saved mode.
+                          </T>
+                        </p>
+                        {snapshot.plan ? (
+                          <>
+                            <p className="break-all text-muted-foreground">
+                              {modes[snapshot.plan.mode]} ·{" "}
+                              {snapshot.endpoints.find(
+                                (item) => item.instanceId === snapshot.plan?.instanceId,
+                              )?.label ?? snapshot.plan.kind}{" "}
+                              · {snapshot.plan.instanceId} · {snapshot.plan.baseUrl} ·{" "}
+                              {snapshot.plan.model}
+                            </p>
+                            <p className="text-muted-foreground">
+                              <T>
+                                The first read after upgrade includes only verified messages you
+                                sent directly to this bot in the previous 24 hours, and this bot's
+                                saved memory. Other sources are excluded.
+                              </T>
+                            </p>
+                            {!snapshot.authorized ? (
+                              <p role="alert" className="text-destructive">
+                                <T>
+                                  Permission is no longer valid. Save the settings again before
+                                  running.
+                                </T>
+                              </p>
+                            ) : null}
+                            <Button
+                              disabled={
+                                busy ||
+                                !snapshot.authorized ||
+                                snapshot.latest?.status === "running" ||
+                                snapshot.memory.editable === null
+                              }
+                              onClick={() => {
+                                if (
+                                  !runCommand.current ||
+                                  runCommand.current.revision !== snapshot.revision
+                                )
+                                  runCommand.current = {
+                                    revision: snapshot.revision,
+                                    id: CommandId.make(randomUUID()),
+                                  };
+                                void send({
+                                  action: "run",
+                                  botId,
+                                  expectedRevision: snapshot.revision,
+                                  commandId: runCommand.current.id,
+                                });
+                              }}
+                            >
+                              <T>Confirm and run</T>
+                            </Button>
+                          </>
+                        ) : (
+                          <div className="space-y-2">
+                            <p>
+                              <T>Save settings before running.</T>
+                            </p>
+                            <Button size="sm" variant="outline" onClick={() => setTab("settings")}>
+                              <T>Open settings</T>
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+                    {tab === "memory" ? (
+                      <div className="space-y-3">
+                        <p className="text-muted-foreground">
+                          <T>
+                            Only the first 20,000 characters are included in private chats. Content
+                            beyond that is saved but not included.
+                          </T>
+                        </p>
+                        <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 font-sans text-xs whitespace-pre-wrap break-words">
+                          {snapshot.memory.content || gt`Empty`}
+                        </pre>
+                        <p className="text-muted-foreground">
+                          <T>
+                            Simple memory entries can be locked or forgotten below. Forgetting does
+                            not erase history.
+                          </T>
+                        </p>
+                        {(snapshot.memory.editable ?? []).map((text) => {
+                          const locked = snapshot.locked.includes(text);
+                          return (
+                            <div
+                              key={text}
+                              className="flex flex-wrap items-center justify-between gap-2 border-t pt-2"
+                            >
+                              <span className="min-w-0 flex-1 break-words">{text}</span>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void send({
+                                    action: locked ? "unlock" : "lock",
+                                    botId,
+                                    text,
+                                    revision: snapshot.memory.revision,
+                                  })
+                                }
+                              >
+                                {locked ? <T>Unlock</T> : <T>Lock</T>}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={busy || locked}
+                                onClick={() => {
+                                  if (window.confirm(gt`Forget this entry? History is not erased.`))
+                                    void send({
+                                      action: "forget",
+                                      botId,
+                                      text,
+                                      revision: snapshot.memory.revision,
+                                    });
+                                }}
+                              >
+                                <T>Forget</T>
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    {tab === "pending" || tab === "history" ? (
+                      <div className="space-y-3">
+                        {tab === "pending" && selected.length > 0 ? (
+                          <Button
+                            size="sm"
+                            disabled={busy || invalidEdits}
+                            onClick={() =>
+                              void send({
+                                action: "decide",
+                                botId,
+                                decisions: selected.slice(0, 25).map((id) => ({
+                                  id,
+                                  decision: "apply" as const,
+                                  ...(id in edits ? { text: (edits[id] ?? "").trim() } : {}),
+                                })),
+                              })
+                            }
+                          >{gt`Apply selected: ${{ count: Math.min(selected.length, 25) }}`}</Button>
+                        ) : null}
+                        {invalidEdits ? (
+                          <p role="alert" className="text-destructive">
+                            <T>Edited suggestions cannot be empty.</T>
+                          </p>
+                        ) : null}
+                        {(tab === "pending" ? snapshot.pending : history).length === 0 ? (
+                          <div className="space-y-2">
+                            <p className="text-muted-foreground">
+                              <T>Nothing here yet.</T>
+                            </p>
+                            {tab === "pending" && !snapshot.plan ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setTab("settings")}
+                              >
+                                <T>Set up memory tidy</T>
+                              </Button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {(tab === "pending" ? snapshot.pending : history).map((item) => (
+                          <div key={item.id} className="space-y-2 rounded-lg border p-3">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium">{kinds[item.kind]}</span>
+                              <span className="text-xs text-muted-foreground">
+                                {statuses[item.status]} · {formatTime(item.createdAt)}
+                              </span>
+                            </div>
+                            {tab === "history" && item.status === "skipped" ? (
+                              <p className="text-xs text-muted-foreground">
+                                <T>Locked entry or no explicit instruction.</T>
+                              </p>
+                            ) : null}
+                            {item.before ? (
+                              <p className="break-words text-muted-foreground">{gt`Before: ${{ text: item.before }}`}</p>
+                            ) : null}
+                            {item.after ? (
+                              <p className="break-words">{gt`After: ${{ text: item.after }}`}</p>
+                            ) : null}
+                            {tab === "pending" &&
+                            (item.kind === "add" || item.kind === "update") ? (
+                              <label className="block space-y-1">
+                                <span className="text-xs">
+                                  <T>Edit suggestion (optional)</T>
+                                </span>
+                                <Input
+                                  disabled={busy}
+                                  value={edits[item.id] ?? item.after ?? ""}
+                                  onChange={(event) =>
+                                    setEdits((current) => ({
+                                      ...current,
+                                      [item.id]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </label>
+                            ) : null}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {tab === "pending" ? (
+                                <>
+                                  <label className="flex items-center gap-2">
+                                    <Checkbox
+                                      disabled={busy}
+                                      checked={selected.includes(item.id)}
+                                      onCheckedChange={(checked) =>
+                                        setSelected((current) =>
+                                          checked
+                                            ? [...current, item.id]
+                                            : current.filter((id) => id !== item.id),
+                                        )
+                                      }
+                                    />
+                                    <T>Select</T>
+                                  </label>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void send({
+                                        action: "decide",
+                                        botId,
+                                        decisions: [{ id: item.id, decision: "ignore" }],
+                                      })
+                                    }
+                                  >
+                                    <T>Ignore</T>
+                                  </Button>
+                                  {item.before ? (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void send({
+                                          action: "decide",
+                                          botId,
+                                          decisions: [{ id: item.id, decision: "keep" }],
+                                        })
+                                      }
+                                    >
+                                      <T>Keep original</T>
+                                    </Button>
+                                  ) : null}
+                                </>
+                              ) : item.status === "applied" &&
+                                item.kind !== "forget" &&
+                                item.kind !== "undo" ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void send({
+                                      action: "decide",
+                                      botId,
+                                      decisions: [{ id: item.id, decision: "undo" }],
+                                    })
+                                  }
+                                >
+                                  <T>Undo</T>
+                                </Button>
+                              ) : null}
+                              {item.hasSource ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void send(
+                                      { action: "read", botId, sourceId: item.id },
+                                      { sourceId: item.id },
+                                    )
+                                  }
+                                >
+                                  <T>View source</T>
+                                </Button>
+                              ) : null}
+                            </div>
+                            {sourceFor === item.id ? (
+                              <div className="rounded-md bg-muted p-2 text-xs whitespace-pre-wrap break-words">
+                                {snapshot.source?.text ?? gt`Source is unavailable.`}
+                              </div>
+                            ) : null}
+                          </div>
+                        ))}
+                        {tab === "history" && nextBefore !== null ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() =>
+                              void send(
+                                { action: "read", botId, before: nextBefore },
+                                { append: true },
+                              )
+                            }
+                          >
+                            <T>Load more</T>
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            </>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
+    </>
+  );
+}

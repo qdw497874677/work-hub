@@ -76,6 +76,7 @@ export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./bot.ts";
 export * from "./botRemote.ts";
+export * from "./botTidy.ts";
 export * from "./botAttention.ts";
 export * from "./botWork.ts";
 export * from "./worktreeMcp.ts";

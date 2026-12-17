@@ -1,6 +1,7 @@
 import {
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
+  type BotTidyEndpoint,
   type ProviderInstanceId,
   TextGenerationError,
   type TextGeneratorConfig,
@@ -38,6 +39,12 @@ export class TextGenerators extends Context.Service<
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
+    readonly generateDirect: (
+      endpoint: BotTidyEndpoint,
+      model: string,
+      prompt: string,
+      beforeSend: Effect.Effect<boolean>,
+    ) => Effect.Effect<string, TextGeneratorError>;
   }
 >()("work-hub/textGeneration/TextGenerators") {}
 
@@ -186,7 +193,40 @@ export const make = Effect.gen(function* () {
     Effect.mapError((error) => new TextGeneratorError({ detail: error.detail })),
   );
 
-  return TextGenerators.of({ runner, listModels });
+  const generateDirect = Effect.fn("TextGenerators.generateDirect")(function* (
+    endpoint: BotTidyEndpoint,
+    model: string,
+    prompt: string,
+    beforeSend: Effect.Effect<boolean>,
+  ) {
+    if (allowListed) {
+      return yield* new TextGeneratorError({ detail: "Text generators are unavailable." });
+    }
+    const config = yield* readConfig(endpoint.instanceId).pipe(
+      Effect.mapError(() => new TextGeneratorError({ detail: "Text generator unavailable." })),
+    );
+    if (
+      !config ||
+      !config.enabled ||
+      config.kind !== endpoint.kind ||
+      config.baseUrl !== endpoint.baseUrl
+    ) {
+      return yield* new TextGeneratorError({ detail: "Text generator configuration changed." });
+    }
+    const connection = yield* connect(config).pipe(
+      Effect.mapError(() => new TextGeneratorError({ detail: "Text generator unavailable." })),
+    );
+    const allowed = yield* beforeSend.pipe(Effect.catchDefect(() => Effect.succeed(false)));
+    if (!allowed) {
+      return yield* new TextGeneratorError({ detail: "Text generation is no longer authorized." });
+    }
+    return yield* TEXT_GENERATOR_DRIVERS[config.kind].generate(connection, model, prompt).pipe(
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.mapError(() => new TextGeneratorError({ detail: "Text generation failed." })),
+    );
+  });
+
+  return TextGenerators.of({ runner, listModels, generateDirect });
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(

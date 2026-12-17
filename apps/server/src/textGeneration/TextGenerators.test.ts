@@ -3,6 +3,7 @@ import {
   type ManagedPolicySummary,
   ProviderDriverKind,
   ProviderInstanceId,
+  SecretProviderId,
   TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -18,7 +19,11 @@ import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
 
-const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
+const layer = (
+  generator: Partial<TextGeneratorConfig>,
+  policy?: ManagedPolicySummary,
+  resolver = Layer.mock(SecretResolver.SecretResolver)({}),
+) =>
   Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
     Layer.provideMerge(
       ServerSettings.layerTest(
@@ -31,7 +36,7 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
       ),
     ),
     Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+    Layer.provide(resolver),
   );
 
 const request = {
@@ -99,6 +104,109 @@ it.effect("a turned-off text generator fails instead of calling its API", () =>
     );
     expect(failure.detail).toBe("OpenRouter is off. Turn it on in Settings → Providers.");
     expect(upstream).not.toHaveBeenCalled();
+  }),
+);
+
+it.effect(
+  "direct generation refuses changed or disabled endpoints without sending credentials",
+  () =>
+    Effect.gen(function* () {
+      const upstream = vi.fn<typeof fetch>(async () =>
+        Response.json({ choices: [{ message: { content: "ok" } }] }),
+      );
+      const endpoint = {
+        instanceId: ID,
+        kind: "openaiCompatible",
+        baseUrl: "https://api.test/v1",
+      } as const;
+      const generators = yield* TextGenerators.TextGenerators.pipe(
+        Effect.provide(layer({ apiKey: "secret" })),
+      );
+      for (const changed of [
+        { ...endpoint, baseUrl: "https://other.test/v1" },
+        { ...endpoint, kind: "anthropic" as const },
+      ]) {
+        yield* generators
+          .generateDirect(changed, "model", "prompt", Effect.succeed(true))
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip);
+      }
+      const disabled = yield* TextGenerators.TextGenerators.pipe(
+        Effect.provide(layer({ enabled: false, apiKey: "secret" })),
+      );
+      yield* disabled
+        .generateDirect(endpoint, "model", "prompt", Effect.succeed(true))
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip);
+      expect(upstream).not.toHaveBeenCalled();
+      expect(
+        yield* generators
+          .generateDirect(endpoint, "model", "prompt", Effect.succeed(true))
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toBe("ok");
+      expect(upstream).toHaveBeenCalledOnce();
+    }),
+);
+
+it.effect("direct generation checks authorization after resolving the secret and before HTTP", () =>
+  Effect.gen(function* () {
+    const events: string[] = [];
+    const upstream = vi.fn<typeof fetch>(async () => {
+      events.push("http");
+      return Response.json({ choices: [{ message: { content: "ok" } }] });
+    });
+    const resolver = Layer.mock(SecretResolver.SecretResolver)({
+      read: () =>
+        Effect.sync(() => {
+          events.push("secret");
+          return ["secret"];
+        }),
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(
+        layer(
+          {
+            apiKey: { provider: SecretProviderId.make("personal"), reference: "key" },
+          },
+          undefined,
+          resolver,
+        ),
+      ),
+    );
+    const endpoint = {
+      instanceId: ID,
+      kind: "openaiCompatible",
+      baseUrl: "https://api.test/v1",
+    } as const;
+    for (const check of [
+      Effect.sync(() => {
+        events.push("check");
+        return false;
+      }),
+      Effect.sync(() => {
+        events.push("check");
+        throw new Error("private");
+      }),
+    ]) {
+      const failure = yield* generators
+        .generateDirect(endpoint, "model", "private prompt", check)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip);
+      expect(failure.detail).toBe("Text generation is no longer authorized.");
+      expect(JSON.stringify(failure)).not.toContain("private");
+    }
+    expect(events).toEqual(["secret", "check", "secret", "check"]);
+    expect(upstream).not.toHaveBeenCalled();
+    yield* generators
+      .generateDirect(
+        endpoint,
+        "model",
+        "prompt",
+        Effect.sync(() => {
+          events.push("check");
+          return true;
+        }),
+      )
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(events.slice(-3)).toEqual(["secret", "check", "http"]);
+    expect(upstream).toHaveBeenCalledOnce();
   }),
 );
 

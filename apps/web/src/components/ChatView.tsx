@@ -3,6 +3,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { ThreadBotOffers } from "./bots/BotOfferReview";
+import { BotTidyComposer } from "./bots/BotTidyComposer";
+import { classifyBotThread } from "./bots/botSidebar";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -602,6 +604,7 @@ export default function ChatView(props: ChatViewProps) {
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
+  const botTidyIntercept = useRef<((isCurrent: () => boolean) => Promise<boolean>) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
@@ -3452,6 +3455,14 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
   });
   const { onSend, captureDetachedSend } = useComposerSend({
+    ...(activeThread &&
+    isServerThread &&
+    ["home", "chat"].includes(classifyBotThread(activeThread) ?? "")
+      ? {
+          interceptBotTidy: async (isCurrent: () => boolean) =>
+            botTidyIntercept.current ? botTidyIntercept.current(isCurrent) : true,
+        }
+      : {}),
     environmentId,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
@@ -4794,6 +4805,16 @@ export default function ChatView(props: ChatViewProps) {
       checkpointScopes={serverProjection?.checkpointScopes}
     >
       {content}
+      {activeThread &&
+      isServerThread &&
+      ["home", "chat"].includes(classifyBotThread(activeThread) ?? "") ? (
+        <BotTidyComposer
+          key={routeThreadKey}
+          environmentId={environmentId}
+          threadId={threadId}
+          interceptRef={botTidyIntercept}
+        />
+      ) : null}
     </FileMetadataThreadProvider>
   );
 }

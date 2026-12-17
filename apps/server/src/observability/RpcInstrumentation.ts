@@ -48,6 +48,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsSetPolicy]: "bots",
   [WS_METHODS.botsEmergencyStop]: "bots",
   [WS_METHODS.botsRemote]: "bots",
+  [WS_METHODS.botsTidy]: "bots",
   [WS_METHODS.botsDismissInspection]: "bots",
   [WS_METHODS.botsAcceptWork]: "bots",
   [WS_METHODS.botsDetail]: "bots",

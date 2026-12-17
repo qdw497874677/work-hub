@@ -10,6 +10,7 @@ import { ScheduledTaskEditorDialog, ScheduledTaskRow } from "../settings/Schedul
 import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
+import { BotTidyButton } from "./BotTidy";
 
 export function BotSchedules({
   environmentId,
@@ -50,6 +51,17 @@ export function BotSchedules({
         <Button disabled={!canWrite} onClick={() => setEditor({ task: null })}>
           <T>New schedule</T>
         </Button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+        <div>
+          <p className="text-sm font-medium">
+            <T>Memory tidy</T>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            <T>Manage this bot's memory tidy schedule and model.</T>
+          </p>
+        </div>
+        <BotTidyButton environmentId={environmentId} botId={detail.bot.id} initialTab="settings" />
       </div>
       <SettingsSection title={gt`Schedules`} hideTitle>
         {tasks.error ? (

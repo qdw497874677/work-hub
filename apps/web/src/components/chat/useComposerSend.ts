@@ -219,6 +219,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly interceptBotTidy?: (isCurrent: () => boolean) => Promise<boolean>;
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -461,6 +462,45 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    if (
+      input.interceptBotTidy &&
+      detachedOverride &&
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !activePendingUserInput &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      detachedOverride.sendContext.images.length === 0 &&
+      detachedOverride.sendContext.files.length === 0 &&
+      detachedOverride.sendContext.terminalContexts.length === 0 &&
+      detachedOverride.sendContext.previewAnnotations.length === 0 &&
+      detachedOverride.sendContext.reviewComments.length === 0 &&
+      detachedOverride.sendContext.threadContexts.length === 0 &&
+      detachedOverride.sendContext.environmentContexts.length === 0 &&
+      /^(?:整理一下你的记忆|整理你的记忆|tidy (?:up )?your memory)[。.!！]?$/i.test(
+        promptAtSend.trim(),
+      )
+    )
+      return;
+    if (
+      input.interceptBotTidy &&
+      !detachedOverride &&
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !activePendingUserInput &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
+      /^(?:整理一下你的记忆|整理你的记忆|tidy (?:up )?your memory)[。.!！]?$/i.test(
+        promptAtSend.trim(),
+      ) &&
+      (await input.interceptBotTidy(
+        () =>
+          currentRouteThreadKeyRef.current === routeThreadKey &&
+          promptRef.current === promptAtSend &&
+          !draftHasNonPromptContent(composerDraftTarget) &&
+          countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0,
+      ))
+    )
+      return;
     if (
       usageLimitsOffered &&
       usageLimitsKey !== null &&

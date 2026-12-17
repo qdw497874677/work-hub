@@ -14,6 +14,7 @@ export interface BotThreadOwnershipShape {
   readonly admitOwnerMessage: <A, E, R>(
     threadId: ThreadId,
     effect: Effect.Effect<A, E, R>,
+    accepted?: (result: A) => Effect.Effect<void>,
   ) => Effect.Effect<A, E | BotError, R>;
 }
 

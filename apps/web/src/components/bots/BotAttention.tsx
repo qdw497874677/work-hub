@@ -23,6 +23,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { useBotCommands } from "./botCommands";
 import { BotRequestCard } from "./BotRequestCard";
 import { BotOfferReview, BotScheduleReviews } from "./BotOfferReview";
+import { BotTidyButton } from "./BotTidy";
 import { groupAttentionRequests } from "./botAttentionRequests";
 import { loadBotRequestBindings } from "./botRequestBindings";
 
@@ -125,6 +126,9 @@ export function BotAttention({
   const scheduleReviews = (attention?.scheduleReviews ?? []).filter(
     (review) => filter === "all" || review.botId === filter,
   );
+  const tidy = (attention?.tidy ?? []).filter(
+    (batch) => filter === "all" || batch.botId === filter,
+  );
   const inspections = (attention?.inspections ?? []).filter(
     (inspection) =>
       (filter === "all" || inspection.botId === filter) &&
@@ -150,6 +154,7 @@ export function BotAttention({
     offers.length === 0 &&
     reviews.length === 0 &&
     scheduleReviews.length === 0 &&
+    tidy.length === 0 &&
     inspections.length === 0 &&
     !hiddenInspection &&
     !bindingError &&
@@ -231,6 +236,25 @@ export function BotAttention({
         </SettingsGroup>
       ) : (
         <div className="space-y-6">
+          {tidy.length > 0 ? (
+            <SettingsSection title={gt`Memory tidy`}>
+              {tidy.map((batch) => (
+                <div
+                  key={batch.batchId}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+                >
+                  <div>
+                    <p className="text-sm font-medium">{name(batch.botId)}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {gt`Suggestions: ${{ count: batch.count }}`} ·{" "}
+                      {gt`Conflicts: ${{ count: batch.conflicts }}`}
+                    </p>
+                  </div>
+                  <BotTidyButton environmentId={environmentId} botId={batch.botId} />
+                </div>
+              ))}
+            </SettingsSection>
+          ) : null}
           {inspectionError ? (
             <p role="alert" className="text-sm text-destructive">
               {inspectionError}

@@ -70,6 +70,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as Bots from "../bots/Bots.ts";
 import * as BotProfiles from "../bots/BotProfiles.ts";
 import { BotsForSchedule } from "../bots/BotSchedule.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { makeBotMemoryDrafts } from "../bots/BotMemoryDrafts.ts";
 import { BotThreadOwnership } from "../bots/BotThreadOwnership.ts";
 import { makeBotThreads } from "../bots/BotThreads.ts";
@@ -423,6 +424,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
 const layerBotsProvided = Bots.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      TextGenerators.layer,
       layerBotProfilesProvided,
       layerScheduledTaskProvided,
       layerThreadLaunchProvided,

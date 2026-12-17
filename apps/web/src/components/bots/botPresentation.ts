@@ -109,6 +109,7 @@ export function botDirectoryAttentionCounts(
     for (const review of attention.reviews ?? []) bump(review.botId);
     for (const inspection of attention.inspections ?? []) bump(inspection.botId);
     for (const review of attention.scheduleReviews ?? []) bump(review.botId);
+    for (const batch of attention.tidy ?? []) bump(batch.botId);
     for (const offer of attention.offers ?? []) if ("botId" in offer) bump(offer.botId);
   }
   return counts;
