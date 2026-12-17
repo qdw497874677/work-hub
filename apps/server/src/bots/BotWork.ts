@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   BotError,
   CommandId,
+  DEFAULT_BOT_WORKER_LIMIT,
   MessageId,
   RunId,
   ThreadId,
@@ -122,7 +123,6 @@ const modelSelectionJson = Schema.fromJsonString(ModelSelection);
 const invalid = (detail: string) => new BotError({ reason: "invalid", detail });
 const unavailable = (operation: string) => (_cause: unknown) =>
   new BotError({ reason: "unavailable", detail: `${operation} failed.` });
-const DEFAULT_BOT_WORKER_LIMIT = 4;
 const isProjectionError = Schema.is(Orchestrator.OrchestratorProjectionError);
 const isProjectionThreadNotFound = Schema.is(ProjectionStore.ProjectionStoreThreadNotFoundError);
 

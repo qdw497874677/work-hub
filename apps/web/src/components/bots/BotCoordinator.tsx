@@ -64,7 +64,8 @@ export function BotCoordinator({
     let active = true;
     let sequence = reload;
     const load = () => {
-      const request = ++sequence;
+      sequence = sequence + 1;
+      const request = sequence;
       void Promise.all([
         commands.coordination({ threadId }),
         commands.list(),

@@ -53,7 +53,7 @@ export function BotTidyComposer({
     });
     invalidated = false;
     try {
-      const botId = await lookup();
+      const botId = await lookup().finally(unsubscribe);
       resolving.current = false;
       if (current !== generation.current || !isCurrent()) return true;
       if (invalidated) {
@@ -67,8 +67,6 @@ export function BotTidyComposer({
       resolving.current = false;
       if (current === generation.current && isCurrent()) setError(true);
       return true;
-    } finally {
-      unsubscribe();
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the composer interceptor and invalidate it on route changes
@@ -85,7 +83,8 @@ export function BotTidyComposer({
     let active = true;
     let version = 0;
     const unsubscribe = watch(() => {
-      const current = ++version;
+      version = version + 1;
+      const current = version;
       void lookup().then(
         (botId) => {
           if (active && current === version && botId !== dialog.botId) setDialog(null);

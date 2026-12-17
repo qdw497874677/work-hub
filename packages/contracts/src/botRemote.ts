@@ -13,7 +13,7 @@ import { ChatFileAttachment } from "./chatAttachment.ts";
 
 export const BOT_REMOTE_FILE_BYTES = 256 * 1024;
 export const BOT_REMOTE_CHUNK_BYTES = 3072;
-export const BOT_REMOTE_FILE_EXTENSIONS = ["txt", "md", "json", "csv", "pdf"] as const;
+const BOT_REMOTE_FILE_EXTENSIONS = ["txt", "md", "json", "csv", "pdf"] as const;
 const remoteFileMimeTypes = {
   txt: "text/plain",
   md: "text/markdown",

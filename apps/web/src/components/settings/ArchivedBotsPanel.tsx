@@ -25,7 +25,8 @@ function ArchivedBotsEnvironment({
     let active = true;
     let sequence = 0;
     const load = () => {
-      const current = ++sequence;
+      sequence = sequence + 1;
+      const current = sequence;
       void commands
         .archived()
         .then((next) => {

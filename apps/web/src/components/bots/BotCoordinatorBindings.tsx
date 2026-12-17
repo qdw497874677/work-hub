@@ -25,7 +25,8 @@ export function useCanvasBotBindings(environmentId: EnvironmentId, threadIds: re
     let active = true;
     let sequence = 0;
     const load = () => {
-      const request = ++sequence;
+      sequence = sequence + 1;
+      const request = sequence;
       const batches = readBatches();
       setLoaded(null);
       void Promise.all([
