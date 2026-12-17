@@ -348,6 +348,7 @@ overrides:
   '@opencode-ai/sdk': 1.15.13
   expo-modules-core: 58.1.0
   '@exodus/bytes>@noble/hashes': 1.8.0
+  blume>@astrojs/mdx: 8.1.6
   '@react-navigation/core': 7.24.0
   unenv: 2.0.0-rc.24
   dbus-next>usocket: '-'
