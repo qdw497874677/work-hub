@@ -1,5 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS, type BotCreateInput, type BotOfferDecision } from "@t3tools/contracts";
+import {
+  WS_METHODS,
+  type BotCreateInput,
+  type BotOfferDecision,
+  type BotWorkAcceptInput,
+  type BotWorkLookupInput,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -60,6 +66,7 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
     modelSelection: main.modelSelection,
     runtimeMode: "approval-required",
   };
+  const otherBot = { ...bot, id: "links", handle: "links", displayName: "Link checker" };
   const room = { id: "news", name: "Release planning", groupId: "product" };
   const group = {
     id: "product",
@@ -71,9 +78,9 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
   };
   using _stream = answerRpc(WS_METHODS.botsWatch, () => Stream.make(1));
   using _list = answerRpc(WS_METHODS.botsList, () => Effect.succeed([bot]));
-  using _detail = answerRpc(WS_METHODS.botsDetail, () =>
+  using _detail = answerRpc(WS_METHODS.botsDetail, (input: { botId: string }) =>
     Effect.succeed({
-      bot,
+      bot: input.botId === otherBot.id ? otherBot : bot,
       homeProjectId: PROJECT_ID,
       grants: [],
       chats: [
@@ -113,9 +120,40 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
   );
   using _workers = answerRpc(WS_METHODS.botsActiveWorkers, () => Effect.succeed([]));
   using _bindings = answerRpc(WS_METHODS.botsThreadBindings, () =>
-    Effect.succeed([{ threadId: main.id, botId: bot.id }]),
+    Effect.succeed([
+      { threadId: main.id, botId: bot.id },
+      { threadId: main.id, botId: otherBot.id },
+    ]),
   );
-  using _work = answerRpc(WS_METHODS.botsListWork, () => Effect.succeed([]));
+  const proof = { threadId: other.id, runId: "run-links", revision: "48ba".repeat(16) };
+  const item = {
+    id: "release-links",
+    botId: otherBot.id,
+    projectId: PROJECT_ID,
+    title: "Check release links",
+    acceptance: "Check every release link.",
+    status: "open",
+    waitingReason: null,
+    source: { kind: "thread", threadId: main.id },
+    createdAt,
+  };
+  const accept = vi.fn((_input: BotWorkAcceptInput) =>
+    Effect.succeed({ ...item, status: "done", accepted: proof }),
+  );
+  const currentItem = () =>
+    accept.mock.calls.length ? { ...item, status: "done", accepted: proof } : item;
+  using _work = answerRpc(WS_METHODS.botsListWork, (input: { botId: string }) =>
+    Effect.succeed(input.botId === otherBot.id ? [currentItem()] : []),
+  );
+  using _workGet = answerRpc(WS_METHODS.botsGetWork, (input: BotWorkLookupInput) =>
+    Effect.succeed({
+      work: { ...currentItem(), id: input.workId },
+      events: [],
+      workers: [],
+      ...(accept.mock.calls.length ? {} : { review: { proof, result: "All links verified." } }),
+    }),
+  );
+  using _accept = answerRpc(WS_METHODS.botsAcceptWork, accept);
   using _rooms = answerRpc(WS_METHODS.botsRooms, () =>
     Effect.succeed({ groups: [group], rooms: [room] }),
   );
@@ -191,4 +229,25 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
   await expect
     .element(page.getByText("Check the release plan", { exact: true }))
     .not.toBeInTheDocument();
+
+  await page.viewport(1440, 900);
+  const toggleDetails = button("Toggle thread details panel");
+  await expect.element(toggleDetails).toBeVisible();
+  if (!page.getByText("Work activity", { exact: true }).query()) {
+    await userEvent.click(toggleDetails);
+  }
+  await expect.element(page.getByText("Check release links", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByText("Check release links", { exact: true }));
+  await expect.element(page.getByText("All links verified.", { exact: true })).toBeVisible();
+  expect(router.state.location.pathname).toContain(`/environment-render/${main.id}`);
+  await expect.element(button("Accept result")).toBeEnabled();
+  await userEvent.click(button("Accept result"));
+  await vi.waitFor(() => expect(accept).toHaveBeenCalledTimes(1));
+  expect(accept.mock.calls[0]?.[0]).toEqual({
+    commandId: expect.any(String),
+    workId: item.id,
+    proof,
+    comment: "",
+  });
+  expect(router.state.location.pathname).toContain(`/environment-render/${main.id}`);
 });

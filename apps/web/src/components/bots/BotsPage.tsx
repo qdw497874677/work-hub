@@ -77,6 +77,7 @@ import { BotAttention } from "./BotAttention";
 import { BotCopyDialog } from "./BotCopyDialog";
 import { BotHomeEditor } from "./BotHomeEditor";
 import { BotItems } from "./BotItems";
+import { BotOverview } from "./BotOverview";
 import { BotEmergencyStop, BotPolicySettings } from "./BotOperations";
 import { BotAvatarBadge, BotProfileForm, NewBotDialog } from "./BotProfileForm";
 import { BotRooms } from "./BotRooms";
@@ -110,7 +111,7 @@ export function BotsPage() {
   if (available && environmentId) {
     return (
       <BotsWorkspace
-        key={JSON.stringify([environmentId, search.bot])}
+        key={JSON.stringify([environmentId, search.section === "attention" ? null : search.bot])}
         environmentId={environmentId}
         ids={ids}
       />
@@ -242,12 +243,13 @@ function BotsWorkspace({
   const [detail, setDetail] = useState<BotDetail | null>(null);
   const section = !search.section || search.section === "create" ? "directory" : search.section;
   const showRemote = remoteOpen && section === "directory" && commands.canRemote;
-  const selectedBotId = search.bot ? BotId.make(search.bot) : undefined;
+  const selectedBotId = section !== "attention" && search.bot ? BotId.make(search.bot) : undefined;
+  const attentionFilter = section === "attention" ? search.bot : undefined;
   const attentionWorkId = search.work ? BotWorkId.make(search.work) : null;
   const openSection = (next: Section | "create", botId?: BotId) =>
     void navigate({ to: "/bots", search: { env: environmentId, section: next, bot: botId } });
   const setCreateOpen = (open: boolean) => openSection(open ? "create" : "directory");
-  const [homeLayer, setHomeLayer] = useState<string | null>(null);
+  const homeLayer = search.layer ?? null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [createCommand] = useState(createRetryableItemCommand);
@@ -257,6 +259,9 @@ function BotsWorkspace({
   const remotePending = commands.canRemote
     ? (remote?.incoming.filter((entry) => entry.state === "pending") ?? [])
     : [];
+  const visibleRemotePending = attentionFilter
+    ? remotePending.filter((entry) => entry.targetBotId === attentionFilter)
+    : remotePending;
   const attentionCount =
     attention === null
       ? remotePending.length
@@ -329,7 +334,6 @@ function BotsWorkspace({
             }
           });
     };
-    load();
     const unsubscribe = commands.watch(load);
     return () => {
       active = false;
@@ -462,7 +466,7 @@ function BotsWorkspace({
               </SelectPopup>
             </Select>
           ) : null}
-          {!inBotWorkspace ? (
+          {section === "directory" && bots.length > 0 ? (
             <BotTemplates
               canCreate={commands.canWrite}
               onUse={(template) => {
@@ -593,6 +597,13 @@ function BotsWorkspace({
                         <PlusIcon />
                         <T>New bot</T>
                       </Button>
+                      <BotTemplates
+                        canCreate={commands.canWrite}
+                        onUse={(template) => {
+                          setInitialTemplate(template);
+                          setCreateOpen(true);
+                        }}
+                      />
                     </EmptyContent>
                   </Empty>
                 </SettingsGroup>
@@ -675,7 +686,7 @@ function BotsWorkspace({
                 </p>
               ) : null}
               <BotRemoteApprovals
-                incoming={remotePending}
+                incoming={visibleRemotePending}
                 bots={bots}
                 projects={projects}
                 canRemote={commands.canRemote}
@@ -684,6 +695,7 @@ function BotsWorkspace({
               />
               <BotAttention
                 environmentId={environmentId}
+                filter={attentionFilter ?? "all"}
                 bots={bots}
                 attention={attention}
                 attentionError={attentionError}
@@ -703,7 +715,7 @@ function BotsWorkspace({
                     search: { env: environmentId, section: "rooms", room, root },
                   })
                 }
-                hasRemotePending={remotePending.length > 0}
+                hasRemotePending={visibleRemotePending.length > 0}
               />
             </div>
           ) : null}
@@ -768,7 +780,7 @@ function BotsWorkspace({
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={!commands.canWrite || bot.paused || busy}
+                      disabled={!commands.canChat || bot.paused || busy}
                       onClick={() => void act(() => chat(bot.id, "new-chat"))}
                     >
                       <PlusIcon />
@@ -789,7 +801,7 @@ function BotsWorkspace({
                       </MenuTrigger>
                       <MenuPopup align="end">
                         <MenuItem
-                          disabled={!commands.canWrite || bot.paused}
+                          disabled={!commands.canChat || bot.paused}
                           onClick={() => void act(() => chat(bot.id, "restart-home"))}
                         >
                           <RotateCcwIcon />
@@ -864,57 +876,23 @@ function BotsWorkspace({
 
               {section === "home" ? (
                 <div className="space-y-6">
-                  <SettingsSection
-                    title={gt`Recent chats`}
-                    description={gt`Home keeps persistent bot identity and continuity; new chats start fresh threads under this bot.`}
-                  >
-                    {detail.chats.length > 0 ? (
-                      detail.chats.map((c) => (
-                        <button
-                          key={c.threadId}
-                          type="button"
-                          onClick={() => openThread(c.threadId)}
-                          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/50"
-                        >
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            <MessageSquareIcon
-                              aria-hidden="true"
-                              className="size-4 shrink-0 text-muted-foreground"
-                            />
-                            <span className="truncate text-sm font-medium">
-                              {shells.find(
-                                (shell) =>
-                                  shell.environmentId === environmentId && shell.id === c.threadId,
-                              )?.title || (c.kind === "home" ? <T>Home chat</T> : <T>Chat</T>)}
-                            </span>
-                            {c.kind === "home" ? (
-                              <Badge variant="info" size="sm">
-                                <T>Home</T>
-                              </Badge>
-                            ) : null}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-                            <time>{new Date(c.createdAt).toLocaleString()}</time>
-                            <ChevronRightIcon aria-hidden="true" className="size-4" />
-                          </span>
-                        </button>
-                      ))
-                    ) : (
-                      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-sm text-muted-foreground">
-                        <span>
-                          <T>No chats yet. Start a Home chat to wake this bot.</T>
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!commands.canWrite || bot.paused || busy}
-                          onClick={() => void act(() => chat(bot.id, "home"))}
-                        >
-                          <T>Open Home chat</T>
-                        </Button>
-                      </div>
-                    )}
-                  </SettingsSection>
+                  <BotOverview
+                    key={bot.id}
+                    environmentId={environmentId}
+                    detail={detail}
+                    attention={attention}
+                    attentionCount={botAttentionCounts.get(bot.id) ?? 0}
+                    attentionError={attentionError}
+                    onOpenChat={openThread}
+                    onOpenItem={(work) =>
+                      void navigate({
+                        to: "/bots",
+                        search: { env: environmentId, section: "items", bot: bot.id, work },
+                      })
+                    }
+                    canChat={commands.canChat && !bot.paused && !busy}
+                    onNewChat={() => void act(() => chat(bot.id, "new-chat"))}
+                  />
 
                   <SettingsSection
                     title={gt`Home files`}
@@ -938,7 +916,18 @@ function BotsWorkspace({
                         </Button>
                         <Select
                           value={homeLayer}
-                          onValueChange={setHomeLayer}
+                          onValueChange={(layer) =>
+                            void navigate({
+                              to: "/bots",
+                              search: {
+                                env: environmentId,
+                                section: "home",
+                                bot: bot.id,
+                                layer: layer ?? undefined,
+                              },
+                              resetScroll: false,
+                            })
+                          }
                           disabled={!commands.canReadHome}
                         >
                           <SelectTrigger size="sm" className="w-56">

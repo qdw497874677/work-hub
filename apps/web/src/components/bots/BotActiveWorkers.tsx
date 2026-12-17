@@ -4,6 +4,7 @@ import {
   type BotId,
   type BotWorkId,
   type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
@@ -16,10 +17,16 @@ export function BotActiveWorkers({
   environmentId,
   botId,
   workId,
+  initialWorkers,
+  verified = true,
+  onOpenThread,
 }: {
   environmentId: EnvironmentId;
   botId: BotId;
   workId?: BotWorkId;
+  initialWorkers?: readonly BotActiveWorker[];
+  verified?: boolean;
+  onOpenThread?: (threadId: ThreadId) => void;
 }) {
   const commands = useBotCommands(environmentId),
     navigate = useNavigate();
@@ -27,8 +34,10 @@ export function BotActiveWorkers({
   const [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false);
   const [stopRequested, setStopRequested] = useState<ReadonlySet<string>>(new Set());
+  const suppliedWorkers = initialWorkers !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep active run impact synced to server revisions
   useEffect(() => {
+    if (suppliedWorkers) return;
     let active = true,
       sequence = 0;
     const load = () => {
@@ -40,39 +49,45 @@ export function BotActiveWorkers({
           if (active && n === sequence) setWorkers(v);
         })
         .catch((e: unknown) => {
-          if (active) setError(e instanceof Error ? e.message : String(e));
+          if (active && n === sequence) {
+            setWorkers(null);
+            setError(e instanceof Error ? e.message : String(e));
+          }
         });
     };
-    load();
     const unsubscribe = commands.watch(load);
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [commands, botId]);
-  const visible = workers?.filter((worker) => !workId || worker.workId === workId) ?? null;
+  }, [commands, botId, suppliedWorkers]);
+  const visible =
+    (initialWorkers ?? workers)?.filter((worker) => !workId || worker.workId === workId) ?? null;
+  if (suppliedWorkers && visible?.length === 0 && !error) return null;
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-sm font-medium">
           <T>Active workers</T>
         </h4>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            setError(null);
-            void commands
-              .activeWorkers({ botId })
-              .then(setWorkers)
-              .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-              .finally(() => setBusy(false));
-          }}
-        >
-          <T>Refresh</T>
-        </Button>
+        {!initialWorkers ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              setError(null);
+              void commands
+                .activeWorkers({ botId })
+                .then(setWorkers)
+                .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+                .finally(() => setBusy(false));
+            }}
+          >
+            <T>Refresh</T>
+          </Button>
+        ) : null}
       </div>
       <p className="text-xs text-muted-foreground">
         <T>
@@ -101,12 +116,14 @@ export function BotActiveWorkers({
             <Button
               variant="outline"
               size="sm"
-              onClick={() =>
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: { environmentId, threadId: worker.threadId },
-                })
-              }
+              onClick={() => {
+                if (onOpenThread) onOpenThread(worker.threadId);
+                else
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: { environmentId, threadId: worker.threadId },
+                  });
+              }}
             >
               <T>Open worker</T>
             </Button>
@@ -114,7 +131,7 @@ export function BotActiveWorkers({
               <Button
                 variant="destructive-outline"
                 size="sm"
-                disabled={!commands.canWrite || busy}
+                disabled={!verified || !commands.canWrite || busy}
                 onClick={() => {
                   setBusy(true);
                   setError(null);
@@ -127,7 +144,7 @@ export function BotActiveWorkers({
                     })
                     .then(async () => {
                       setStopRequested((previous) => new Set(previous).add(worker.runId!));
-                      setWorkers(await commands.activeWorkers({ botId }));
+                      if (!initialWorkers) setWorkers(await commands.activeWorkers({ botId }));
                     })
                     .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                     .finally(() => setBusy(false));

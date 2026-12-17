@@ -11,12 +11,34 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Textarea } from "../ui/textarea";
+import { Input } from "../ui/input";
 import {
   parseBotTemplate,
   readBotTemplates,
   writeBotTemplates,
   type BotTemplate,
 } from "./botTemplateCodec";
+
+export function useBotRoleTemplates() {
+  const gt = useGT();
+  return [
+    {
+      id: "product",
+      displayName: gt`Product manager`,
+      purpose: gt`Clarify product needs and priorities.`,
+    },
+    {
+      id: "developer",
+      displayName: gt`Software engineer`,
+      purpose: gt`Build and improve software.`,
+    },
+    {
+      id: "review",
+      displayName: gt`Project review`,
+      purpose: gt`Summarize project progress, risks, and next steps.`,
+    },
+  ].map((item) => ({ ...item, version: 1 as const, avatar: "" }));
+}
 
 function TemplateContents({ template }: { template: BotTemplate }) {
   return (
@@ -160,14 +182,19 @@ export function BotTemplates({
   onUse,
   canCreate,
 }: {
-  onUse: (template: BotTemplate) => void;
+  onUse: (template: BotTemplate, source?: "role" | "saved" | "import") => void;
   canCreate: boolean;
 }) {
   const gt = useGT();
+  const roles = useBotRoleTemplates();
   const [open, setOpen] = useState(false);
   const [templates, setTemplates] = useState<BotTemplate[]>([]);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const matches = (item: BotTemplate) =>
+    `${item.displayName} ${item.purpose}`.toLowerCase().includes(query.trim().toLowerCase());
   return (
     <>
       <Button
@@ -177,6 +204,8 @@ export function BotTemplates({
         onClick={() => {
           setTemplates(readBotTemplates());
           setText("");
+          setQuery("");
+          setRemoving(null);
           setError(null);
           setOpen(true);
         }}
@@ -199,15 +228,68 @@ export function BotTemplates({
           </DialogHeader>
           <DialogPanel>
             <div className="space-y-4">
+              <Input
+                aria-label={gt`Search templates`}
+                placeholder={gt`Search templates`}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Templates include display name, icon and purpose. Models, permissions, memory,
+                  chats and schedules are not included.
+                </T>
+              </p>
+              {query.trim() && !roles.some(matches) && !templates.some(matches) ? (
+                <p className="text-sm text-muted-foreground">
+                  <T>No matching templates.</T>
+                </p>
+              ) : null}
               <div className="space-y-2">
-                {templates.map((item, index) => (
+                <h3 className="text-sm font-semibold">
+                  <T>Role presets</T>
+                </h3>
+                {roles.filter(matches).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start justify-between gap-3 border-b py-2"
+                  >
+                    <div className="min-w-0 space-y-1 text-sm">
+                      <p className="font-medium">{item.displayName}</p>
+                      <p className="text-muted-foreground">{item.purpose}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!canCreate}
+                      onClick={() => {
+                        setOpen(false);
+                        onUse(item, "role");
+                      }}
+                    >
+                      <T>Use</T>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-sm font-semibold">
+                  <T>Saved on this device</T>
+                </h3>
+                {templates.filter(matches).map((item) => (
                   <div
                     key={item.displayName.toLowerCase()}
                     className="flex flex-wrap items-center justify-between gap-2 border-b py-2"
                   >
-                    <span className="min-w-0 break-words text-sm">
-                      {item.avatar} {item.displayName}
-                    </span>
+                    <div className="min-w-0 break-words text-sm">
+                      <p className="font-medium">
+                        {item.avatar} {item.displayName}
+                      </p>
+                      <p className="whitespace-pre-wrap text-muted-foreground">
+                        {item.purpose || <T>None</T>}
+                      </p>
+                    </div>
                     <div className="flex gap-2">
                       <Button
                         type="button"
@@ -216,27 +298,49 @@ export function BotTemplates({
                         disabled={!canCreate}
                         onClick={() => {
                           setOpen(false);
-                          onUse(item);
+                          onUse(item, "saved");
                         }}
                       >
                         <T>Use</T>
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          const next = templates.filter((_, i) => i !== index);
-                          try {
-                            writeBotTemplates(next);
-                            setTemplates(next);
-                          } catch {
-                            setError(gt`Could not remove this template.`);
-                          }
-                        }}
-                      >
-                        <T>Remove</T>
-                      </Button>
+                      {removing === item.displayName ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setRemoving(null)}
+                          >
+                            <T>Cancel</T>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const next = templates.filter((entry) => entry !== item);
+                              try {
+                                writeBotTemplates(next);
+                                setTemplates(next);
+                                setRemoving(null);
+                              } catch {
+                                setError(gt`Could not remove this template.`);
+                              }
+                            }}
+                          >
+                            <T>Confirm removal</T>
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setRemoving(item.displayName)}
+                        >
+                          <T>Remove</T>
+                        </Button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -284,7 +388,7 @@ export function BotTemplates({
                   return;
                 }
                 setOpen(false);
-                onUse(parsed);
+                onUse(parsed, "import");
               }}
             >
               <T>Review import</T>

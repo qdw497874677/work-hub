@@ -28,6 +28,7 @@ import { loadBotRequestBindings } from "./botRequestBindings";
 
 export function BotAttention({
   environmentId,
+  filter,
   bots,
   attention,
   attentionError,
@@ -37,6 +38,7 @@ export function BotAttention({
   hasRemotePending = false,
 }: {
   environmentId: EnvironmentId;
+  filter: string;
   bots: readonly BotProfile[];
   attention: BotAttentionSnapshot | null;
   attentionError: boolean;
@@ -48,7 +50,6 @@ export function BotAttention({
   const commands = useBotCommands(environmentId);
   const gt = useGT();
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<string>("all");
   const [reloadKey, setReloadKey] = useState(0);
   const [hiddenInspection, setHiddenInspection] = useState<{
     botId: BotId;
@@ -94,7 +95,6 @@ export function BotAttention({
         }
       });
     };
-    load();
     const unsubscribe = commands.watch(load);
     return () => {
       active = false;
@@ -142,6 +142,7 @@ export function BotAttention({
   );
   const nothingWaiting =
     attention !== null &&
+    (filter === "all" || currentBindings) &&
     pending.size === 0 &&
     failures.length === 0 &&
     visibleItems.length === 0 &&
@@ -169,7 +170,21 @@ export function BotAttention({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={filter} onValueChange={(value) => value && setFilter(value)}>
+          <Select
+            value={filter}
+            onValueChange={(value) => {
+              if (!value) return;
+              void navigate({
+                to: "/bots",
+                search: {
+                  env: environmentId,
+                  section: "attention",
+                  bot: value === "all" ? undefined : value,
+                },
+                replace: true,
+              });
+            }}
+          >
             <SelectTrigger size="sm" className="w-44">
               <SelectValue>{filter === "all" ? gt`All bots` : name(filter)}</SelectValue>
             </SelectTrigger>

@@ -1,7 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   type BotActiveWorker,
-  type BotProfile,
+  type BotDetail,
   type BotWork,
   type EnvironmentId,
   type ProjectId,
@@ -19,19 +19,24 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { useQuietThreadProjection, useThreadShell } from "../../state/entities";
+import {
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useThreadShell,
+} from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { BotAvatarBadge } from "./BotProfileForm";
-import { useBotCommands } from "./botCommands";
+import { useBotAttention, useBotCommands } from "./botCommands";
 import { useBotEnvironmentIds } from "./useBotEnvironmentIds";
 import { classifyBotThread } from "./botSidebar";
 import { BotCoordinator } from "./BotCoordinator";
+import { BotItems } from "./BotItems";
 
 type Activity = {
-  bots: readonly BotProfile[];
+  bots: readonly BotDetail[];
   work: readonly BotWork[];
   workers: readonly BotActiveWorker[];
 };
@@ -84,7 +89,16 @@ function BotThreadActivityContent({
   const environment = useEnvironment(environmentId);
   const projection = useQuietThreadProjection({ environmentId, threadId })?.projection ?? null;
   const [activity, setActivity] = useState<Activity | null>(null);
+  const { attention, attentionError } = useBotAttention(
+    activity?.bots.length ? environmentId : null,
+  );
   const [error, setError] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [failureEpoch, setFailureEpoch] = useState(0);
+  const [selection, setSelection] = useState<{
+    botId: BotWork["botId"];
+    workId: BotWork["id"];
+  } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow bot revisions while this authorized thread is visible
   useEffect(() => {
@@ -92,12 +106,12 @@ function BotThreadActivityContent({
     let running = false;
     let dirty = false;
     const load = () => {
+      setVerified(false);
       if (running) {
         dirty = true;
         return;
       }
       running = true;
-      setActivity(null);
       void commands
         .threadBindings({ threadIds: [threadId] })
         .then(async (bindings) => {
@@ -117,7 +131,7 @@ function BotThreadActivityContent({
                 commands.listWork({ botId }),
                 commands.activeWorkers({ botId }),
               ]);
-              return { bot: detail.bot, work, workers };
+              return { bot: detail, work, workers };
             }),
           );
           if (!active) return null;
@@ -132,12 +146,22 @@ function BotThreadActivityContent({
           (next) => {
             if (active && !dirty && next) {
               setActivity(next);
+              setSelection((previous) =>
+                previous &&
+                next.bots.some((bot) => bot.bot.id === previous.botId) &&
+                next.work.some(
+                  (work) => work.botId === previous.botId && work.id === previous.workId,
+                )
+                  ? previous
+                  : null,
+              );
               setError(false);
+              setVerified(true);
             }
           },
           () => {
             if (active && !dirty) {
-              setActivity(null);
+              setFailureEpoch((epoch) => epoch + 1);
               setError(true);
             }
           },
@@ -157,26 +181,79 @@ function BotThreadActivityContent({
     };
   }, [commands, threadId]);
 
-  if (error && ordinary) return null;
+  if (!activity || activity.bots.length === 0) {
+    if (error && !ordinary)
+      return (
+        <p role="alert" className="px-4 py-3 text-xs text-destructive">
+          <T>Could not load bot activity.</T>
+        </p>
+      );
+    return null;
+  }
+
+  const pending = projection ? derivePendingThreadRequests(projection) : null;
+  const reviewIds = new Set(
+    (attention?.reviews ?? [])
+      .filter((review) => activity.bots.some(({ bot }) => bot.id === review.botId))
+      .map((review) => `${review.botId}:${review.workId}`),
+  );
+  const isReview = (work: BotWork) => reviewIds.has(`${work.botId}:${work.id}`);
+  const waiting = activity.work.filter(
+    (work) =>
+      work.status === "waiting-owner" ||
+      ((work.status === "open" || work.status === "waiting-external") && isReview(work)),
+  );
+  const ongoing = activity.work.filter(
+    (work) => (work.status === "open" || work.status === "waiting-external") && !isReview(work),
+  );
+  const botName = (id: string) => activity.bots.find((bot) => bot.bot.id === id)?.bot.displayName;
+  const openItem = (work: BotWork) => setSelection({ botId: work.botId, workId: work.id });
+  const selectedBot = selection && activity.bots.find((bot) => bot.bot.id === selection.botId);
+  const selectedItem =
+    selection &&
+    activity.work.find((work) => work.id === selection.workId && work.botId === selection.botId);
+
+  if (selection && selectedBot && selectedItem) {
+    return (
+      <div data-thread-details-block className="min-w-0 px-3 py-2">
+        {error ? (
+          <p role="alert" className="text-xs text-destructive">
+            <T>Could not load bot activity.</T>
+          </p>
+        ) : null}
+        <BotItems
+          key={`${selection.botId}:${selection.workId}`}
+          environmentId={environmentId}
+          bot={selectedBot}
+          initialWorkId={selection.workId}
+          compact={{
+            verified,
+            unavailable: error,
+            failureEpoch,
+            workers: activity.workers,
+            onBack: () => setSelection(null),
+            onFullPage: () =>
+              void navigate({
+                to: "/bots",
+                search: {
+                  env: environmentId,
+                  section: "items",
+                  bot: selection.botId,
+                  work: selection.workId,
+                },
+              }),
+          }}
+        />
+      </div>
+    );
+  }
+
   if (error)
     return (
       <p role="alert" className="px-4 py-3 text-xs text-destructive">
         <T>Could not load bot activity.</T>
       </p>
     );
-  if (!activity || activity.bots.length === 0) return null;
-
-  const pending = projection ? derivePendingThreadRequests(projection) : null;
-  const waiting = activity.work.filter((work) => work.status === "waiting-owner");
-  const ongoing = activity.work.filter(
-    (work) => work.status === "open" || work.status === "waiting-external",
-  );
-  const botName = (id: string) => activity.bots.find((bot) => bot.id === id)?.displayName;
-  const openItem = (work: BotWork) =>
-    void navigate({
-      to: "/bots",
-      search: { env: environmentId, section: "items", bot: work.botId, work: work.id },
-    });
 
   return (
     <div data-thread-details-block>
@@ -186,7 +263,7 @@ function BotThreadActivityContent({
         separated={false}
       >
         <div className="space-y-1 px-2.5 pb-1">
-          {activity.bots.map((bot) => (
+          {activity.bots.map(({ bot }) => (
             <div key={bot.id} className="flex min-w-0 items-center gap-2 py-1">
               <BotAvatarBadge bot={bot} size="xs" />
               <div className="min-w-0">
@@ -220,6 +297,16 @@ function BotThreadActivityContent({
             <ThreadDetailsControl key={work.id} part="row" multiline onClick={() => openItem(work)}>
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate">{work.title}</span>
+                {activity.bots.length > 1 ? (
+                  <span className="block truncate text-2xs text-muted-foreground">
+                    {botName(work.botId)}
+                  </span>
+                ) : null}
+                {isReview(work) ? (
+                  <span className="block text-2xs text-warning-foreground">
+                    <T>Result ready for review</T>
+                  </span>
+                ) : null}
                 {(work.queuedWorkers ?? 0) > 0 ? (
                   <span className="block truncate text-2xs text-muted-foreground">
                     {gt`Workers waiting to start: ${{ count: work.queuedWorkers ?? 0 }}`}
@@ -238,7 +325,19 @@ function BotThreadActivityContent({
             <p className="px-2.5 py-1 text-xs text-muted-foreground">
               <T>Loading conversation requests…</T>
             </p>
-          ) : !pending.userInputs.length && !pending.approvals.length && waiting.length === 0 ? (
+          ) : attentionError ? (
+            <p role="alert" className="px-2.5 py-1 text-xs text-destructive">
+              <T>Could not load bot activity.</T>
+            </p>
+          ) : !attention ? (
+            <p className="px-2.5 py-1 text-xs text-muted-foreground">
+              <T>Loading…</T>
+            </p>
+          ) : !pending.userInputs.length &&
+            !pending.approvals.length &&
+            waiting.length === 0 &&
+            attention &&
+            !attentionError ? (
             <p className="px-2.5 py-1 text-xs text-muted-foreground">
               <T>Nothing needs your attention.</T>
             </p>
@@ -262,6 +361,11 @@ function BotThreadActivityContent({
             <ThreadDetailsControl key={work.id} part="row" multiline onClick={() => openItem(work)}>
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate">{work.title}</span>
+                {activity.bots.length > 1 ? (
+                  <span className="block truncate text-2xs text-muted-foreground">
+                    {botName(work.botId)}
+                  </span>
+                ) : null}
                 {(work.queuedWorkers ?? 0) > 0 ? (
                   <span className="block truncate text-2xs text-muted-foreground">
                     {gt`Workers waiting to start: ${{ count: work.queuedWorkers ?? 0 }}`}
@@ -277,27 +381,16 @@ function BotThreadActivityContent({
             </ThreadDetailsControl>
           ))}
           {activity.workers.map((worker) => (
-            <ThreadDetailsControl
+            <ActiveWorkerLink
               key={`${worker.workId}:${worker.threadId}`}
-              part="row"
-              multiline
-              onClick={() =>
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: { environmentId, threadId: worker.threadId },
-                })
+              environmentId={environmentId}
+              worker={worker}
+              owner={
+                activity.bots.length > 1
+                  ? botName(activity.work.find((work) => work.id === worker.workId)?.botId ?? "")
+                  : undefined
               }
-            >
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block truncate">
-                  {activity.work.find((work) => work.id === worker.workId)?.title ?? gt`Worker`}
-                </span>
-                <span className="block truncate text-2xs text-muted-foreground">
-                  <T>Open worker</T>
-                </span>
-              </span>
-              <ChevronRightIcon />
-            </ThreadDetailsControl>
+            />
           ))}
           {ongoing.length === 0 && activity.workers.length === 0 ? (
             <p className="px-2.5 py-1 text-xs text-muted-foreground">
@@ -308,7 +401,7 @@ function BotThreadActivityContent({
       </ThreadDetailsSection>
       <ThreadDetailsSection headingId="bot-more-heading" title={gt`More`}>
         <div>
-          {activity.bots.map((bot) => (
+          {activity.bots.map(({ bot }) => (
             <div key={bot.id}>
               {activity.bots.length > 1 ? (
                 <p className="px-2.5 pt-2 text-2xs text-muted-foreground">{botName(bot.id)}</p>
@@ -390,5 +483,45 @@ function BotThreadActivityContent({
         </div>
       </ThreadDetailsSection>
     </div>
+  );
+}
+
+function ActiveWorkerLink({
+  environmentId,
+  worker,
+  owner,
+}: {
+  environmentId: EnvironmentId;
+  worker: BotActiveWorker;
+  owner: string | undefined;
+}) {
+  const shell = useQuietThreadShell({ environmentId, threadId: worker.threadId });
+  const navigate = useNavigate();
+  return (
+    <ThreadDetailsControl
+      part="row"
+      multiline
+      onClick={() =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId, threadId: worker.threadId },
+        })
+      }
+    >
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block truncate">{shell?.title || <T>Worker</T>}</span>
+        {owner ? (
+          <span className="block truncate text-2xs text-muted-foreground">{owner}</span>
+        ) : null}
+        <span className="block text-2xs text-muted-foreground">
+          {worker.runId ? (
+            <T>Worker active or starting</T>
+          ) : (
+            <T>Starting; open the worker for details.</T>
+          )}
+        </span>
+      </span>
+      <ChevronRightIcon />
+    </ThreadDetailsControl>
   );
 }

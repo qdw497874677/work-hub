@@ -56,6 +56,7 @@ import {
   resolveBotModelSelection,
   suggestBotHandle,
 } from "./botPresentation";
+import { BotTemplates, useBotRoleTemplates } from "./BotTemplates";
 
 export type BotProfileValues = {
   handle: string;
@@ -221,6 +222,8 @@ export function BotProfileForm(
   const [modelEdited, setModelEdited] = useState(false);
   const [permissionEdited, setPermissionEdited] = useState(false);
   const [template, setTemplate] = useState("blank");
+  const roleTemplates = useBotRoleTemplates();
+  const [templateNeedsModelChoice, setTemplateNeedsModelChoice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -286,7 +289,7 @@ export function BotProfileForm(
     canWrite &&
     !busy &&
     displayName.trim().length > 0 &&
-    (!requireModelChoice || modelEdited) &&
+    (!(requireModelChoice || templateNeedsModelChoice) || modelEdited) &&
     handleValid &&
     (Boolean(bot) ||
       (modelSelection !== null &&
@@ -496,30 +499,16 @@ export function BotProfileForm(
     return (
       <>
         <DialogPanel scrollFade={false}>
-          <fieldset disabled={busy} className="min-w-0 space-y-5">
+          <fieldset disabled={busy} className="min-w-0 space-y-4">
             {!initialProfile ? (
               <div className="space-y-2">
                 <Label>
                   <T>Start from a template</T>
                 </Label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="flex flex-wrap gap-2">
                   {[
-                    { id: "blank", name: gt`Blank`, purpose: "" },
-                    {
-                      id: "product",
-                      name: gt`Product manager`,
-                      purpose: gt`Clarify product needs and priorities.`,
-                    },
-                    {
-                      id: "developer",
-                      name: gt`Software engineer`,
-                      purpose: gt`Build and improve software.`,
-                    },
-                    {
-                      id: "review",
-                      name: gt`Project review`,
-                      purpose: gt`Summarize project progress, risks, and next steps.`,
-                    },
+                    { id: "blank", displayName: gt`Blank`, purpose: "" },
+                    ...roleTemplates.filter((item) => item.id === "developer"),
                   ].map((item) => (
                     <Button
                       key={item.id}
@@ -528,22 +517,47 @@ export function BotProfileForm(
                       aria-pressed={template === item.id}
                       onClick={() => {
                         setTemplate(item.id);
-                        setDisplayName(item.id === "blank" ? "" : item.name);
+                        setDisplayName(item.id === "blank" ? "" : item.displayName);
+                        setAvatar("");
                         setPurpose(item.purpose);
+                        setTemplateNeedsModelChoice(false);
                         setHandleEdited(false);
                         setHandle(
                           item.id === "blank"
                             ? ""
                             : suggestBotHandle(
-                                item.name,
+                                item.displayName,
                                 existingBots.map((existing) => existing.handle),
                               ),
                         );
                       }}
                     >
-                      {item.name}
+                      {item.displayName}
                     </Button>
                   ))}
+                  <BotTemplates
+                    canCreate={canWrite}
+                    onUse={(item, source) => {
+                      setTemplate(
+                        source === "role"
+                          ? (roleTemplates.find((role) => role.displayName === item.displayName)
+                              ?.id ?? "blank")
+                          : "blank",
+                      );
+                      setDisplayName(item.displayName);
+                      setAvatar(item.avatar);
+                      setPurpose(item.purpose);
+                      setHandleEdited(false);
+                      setHandle(
+                        suggestBotHandle(
+                          item.displayName,
+                          existingBots.map((existing) => existing.handle),
+                        ),
+                      );
+                      setTemplateNeedsModelChoice(source !== "role");
+                      if (source !== "role") setModelEdited(false);
+                    }}
+                  />
                 </div>
               </div>
             ) : null}
@@ -557,7 +571,20 @@ export function BotProfileForm(
               <Label>
                 <T>Icon</T>
               </Label>
-              {avatarPicker}
+              <details className="group">
+                <summary className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                  <BotAvatarBadge
+                    bot={{
+                      avatar,
+                      displayName: displayName || gt`Bot`,
+                      handle: trimmedHandle || "bot",
+                    }}
+                    size="sm"
+                  />
+                  <T>Choose an icon</T>
+                </summary>
+                <div className="pt-2">{avatarPicker}</div>
+              </details>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -637,7 +664,7 @@ export function BotProfileForm(
                     <T>Model</T>
                   </Label>
                   {modelControls}
-                  {requireModelChoice && !modelEdited ? (
+                  {(requireModelChoice || templateNeedsModelChoice) && !modelEdited ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-xs text-muted-foreground">
                         <T>Choose a model for this new bot, or confirm the suggested model.</T>
@@ -678,17 +705,23 @@ export function BotProfileForm(
           </fieldset>
         </DialogPanel>
         <DialogFooter>
-          {initialProfile ? (
-            <div className="min-w-0 flex-1 text-xs text-muted-foreground">
-              <p>
-                <T>Runtime for this bot</T>
+          <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {busy ? (
+              <p role="status">
+                <T>Creating bot…</T>
               </p>
-              <p className="break-words font-medium text-foreground">
-                {activeEntry?.displayName ?? gt`No provider`} · {shownModel || gt`No model`} ·{" "}
-                {activePermissionOption?.label}
-              </p>
-            </div>
-          ) : null}
+            ) : (
+              <>
+                <p>
+                  <T>Runtime for this bot</T>
+                </p>
+                <p className="break-words font-medium text-foreground">
+                  {activeEntry?.displayName ?? gt`No provider`} · {shownModel || gt`No model`} ·{" "}
+                  {activePermissionOption?.label}
+                </p>
+              </>
+            )}
+          </div>
           {onCancel ? (
             <DialogClose
               render={<Button type="button" variant="outline" size="sm" disabled={busy} />}
@@ -781,7 +814,7 @@ export function BotProfileForm(
 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" size="sm" disabled={!canSubmit}>
-          {submitLabel ?? <T>Save changes</T>}
+          {busy ? <T>Saving…</T> : (submitLabel ?? <T>Save changes</T>)}
         </Button>
         {onCancel ? (
           <Button type="button" size="sm" variant="outline" onClick={onCancel}>

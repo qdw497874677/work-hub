@@ -1,4 +1,5 @@
 import type { BotHomeFile, BotHomeFileName } from "@t3tools/contracts";
+import { useBlocker } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -7,6 +8,7 @@ import { SettingsGroup } from "../settings/SettingsGroup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { BotMemoryEntries, updateMemoryText } from "./BotMemoryEntries";
 
 export function BotHomeEditor({
   file,
@@ -33,6 +35,7 @@ export function BotHomeEditor({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ignore confirmations after switching files or bots
   useEffect(() => {
@@ -44,6 +47,15 @@ export function BotHomeEditor({
   const soulBody = diskContent.replace(/^# Soul\r?\n\r?\n/, "").replace(/\r?\n$/, "");
   const showComparison =
     !scopeLabel && file === "SOUL.md" && purpose !== undefined && soulBody !== purpose;
+  const dirty = content !== diskContent;
+  useBlocker({
+    shouldBlockFn: async () =>
+      dirty &&
+      !(await (requestConfirmDialog(gt`Leave without saving? Your changes to this file are lost.`, {
+        variant: "destructive",
+      }) ?? Promise.resolve(false))),
+    enableBeforeUnload: () => dirty,
+  });
 
   async function saveFile() {
     if (!canWrite || busy || content === diskContent) return;
@@ -227,13 +239,28 @@ export function BotHomeEditor({
             </T>
           </p>
         ) : null}
+        {file === "MEMORY.md" ? (
+          <BotMemoryEntries
+            content={content}
+            canWrite={canWrite && !busy}
+            onLocate={(start, end) => {
+              editor.current?.focus();
+              editor.current?.setSelectionRange(start, end);
+            }}
+            onChange={(next) => {
+              setContent(next);
+              setSaved(false);
+            }}
+          />
+        ) : null}
         <Textarea
+          ref={editor}
           aria-label={scopeLabel ?? file}
           rows={14}
           value={content}
           readOnly={!canWrite || busy}
           onChange={(event) => {
-            setContent(event.target.value);
+            setContent(updateMemoryText(content, event.target.value));
             setSaved(false);
           }}
         />

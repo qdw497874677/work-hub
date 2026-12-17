@@ -17,6 +17,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   HashIcon,
   MessageSquarePlusIcon,
   PencilIcon,
@@ -75,6 +76,7 @@ import {
 } from "../ui/empty";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { BotAvatarBadge } from "./BotProfileForm";
@@ -696,6 +698,9 @@ export function BotRooms({
               environmentId={environmentId}
               roomId={detail.room.id}
               members={groupMembers}
+              group={group}
+              bots={bots}
+              onEditGroup={() => group && setEditing(group)}
               commands={commands}
               onAccepted={async () => {
                 if (rootId) openRoom(detail.room.id);
@@ -804,6 +809,9 @@ function RoomComposer({
   environmentId,
   roomId,
   members,
+  group,
+  bots,
+  onEditGroup,
   commands,
   onAccepted,
 }: {
@@ -811,6 +819,9 @@ function RoomComposer({
   environmentId: EnvironmentId;
   roomId: BotRoomId;
   members: readonly BotProfile[];
+  group: BotGroup | undefined;
+  bots: readonly BotProfile[];
+  onEditGroup: () => void;
   commands: ReturnType<typeof useBotCommands>;
   onAccepted: () => Promise<void>;
 }) {
@@ -832,33 +843,37 @@ function RoomComposer({
   const [postCommand] = useState(createRetryableItemCommand);
   const [remoteCommand] = useState(createRetryableItemCommand);
   const [remoteText, setRemoteText] = useState<string | null>(null);
+  const [audienceOpen, setAudienceOpen] = useState(false);
 
-  useImperativeHandle(ref, () => ({
-    reply(handle) {
-      if (busy || !commands.canWrite) return;
-      const mentionPattern = new RegExp(
-        `(^|[^\\p{L}\\p{N}_.@\\\\])@${handle}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_-])`,
-        "iu",
-      );
-      const existing = mentionPattern.exec(text);
-      const separator = text && !/\s$/u.test(text) ? " " : "";
-      const { nextText, nextCursor } = existing
-        ? { nextText: text, nextCursor: existing.index + existing[0].length }
-        : insertRoomMention(text, { start: text.length, end: text.length, query: "" }, handle);
-      const finalText = existing ? nextText : `${text}${separator}${nextText.slice(text.length)}`;
-      if (finalText !== text) postCommand.invalidate();
-      setText(finalText);
-      setMentionQuery(null);
-      setMentionIndex(0);
-      queueMicrotask(() => {
-        const node = textareaRef.current;
-        if (!node) return;
-        const cursor = nextCursor + (existing ? 0 : separator.length);
-        node.focus();
-        node.setSelectionRange(cursor, cursor);
-      });
-    },
-  }));
+  function reply(handle: string) {
+    if (busy || !commands.canWrite) return;
+    const mentionPattern = new RegExp(
+      `(^|[^\\p{L}\\p{N}_.@\\\\])@${handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_-])`,
+      "iu",
+    );
+    const existing = mentionPattern.exec(text);
+    const separator = text && !/\s$/u.test(text) ? " " : "";
+    const { nextText, nextCursor } = existing
+      ? { nextText: text, nextCursor: existing.index + existing[0].length }
+      : insertRoomMention(text, { start: text.length, end: text.length, query: "" }, handle);
+    const finalText = existing ? nextText : `${text}${separator}${nextText.slice(text.length)}`;
+    if (finalText !== text) postCommand.invalidate();
+    setText(finalText);
+    setMentionQuery(null);
+    setMentionIndex(0);
+    queueMicrotask(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      const cursor = nextCursor + (existing ? 0 : separator.length);
+      node.focus();
+      node.setSelectionRange(cursor, cursor);
+    });
+  }
+  useImperativeHandle(ref, () => ({ reply }));
+
+  const defaultReply = group?.defaultReply;
+  const defaultMemberId = defaultReply?.mode === "designated" ? defaultReply.botId : null;
+  const defaultMember = bots.find((bot) => bot.id === defaultMemberId);
 
   const mentionCandidates = (() => {
     if (!mentionQuery) return [];
@@ -1194,10 +1209,97 @@ function RoomComposer({
             </p>
           ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <ComposerAttachButton
-              disabled={busy || !commands.canWrite}
-              onOpenPicker={() => attachInputRef.current?.click()}
-            />
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <ComposerAttachButton
+                disabled={busy || !commands.canWrite}
+                onOpenPicker={() => attachInputRef.current?.click()}
+              />
+              {group ? (
+                <Popover open={audienceOpen} onOpenChange={setAudienceOpen}>
+                  <PopoverTrigger
+                    render={
+                      <Button type="button" variant="ghost" size="sm" className="max-w-full" />
+                    }
+                  >
+                    <span className="min-w-0 truncate">
+                      <T>Default replies</T>:{" "}
+                      {group.defaultReply.mode === "everyone" ? (
+                        <T>All members</T>
+                      ) : group.defaultReply.mode === "mention-only" ? (
+                        <T>Only mentioned members</T>
+                      ) : defaultMember ? (
+                        `${defaultMember.displayName} · @${defaultMember.handle}`
+                      ) : (
+                        group.defaultReply.botId
+                      )}
+                    </span>
+                    <ChevronDownIcon />
+                  </PopoverTrigger>
+                  <PopoverPopup width="sm" side="top" align="start" padding="compact">
+                    <div className="space-y-1">
+                      <p className="px-2 text-xs font-medium text-muted-foreground">
+                        <T>Mention in this message</T>
+                      </p>
+                      <p className="px-2 text-xs text-muted-foreground">
+                        <T>Mentions choose who replies instead of the default.</T>
+                      </p>
+                      {defaultMember && (defaultMember.paused || defaultMember.archivedAt) ? (
+                        <p className="px-2 text-xs text-muted-foreground">
+                          <T>Default member is not active.</T>
+                        </p>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="w-full justify-start"
+                        disabled={busy || !commands.canWrite}
+                        onClick={() => {
+                          setAudienceOpen(false);
+                          reply("everyone");
+                        }}
+                      >
+                        @everyone
+                      </Button>
+                      {members.map((member) => (
+                        <Button
+                          key={member.id}
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="w-full justify-start"
+                          disabled={busy || !commands.canWrite}
+                          onClick={() => {
+                            setAudienceOpen(false);
+                            reply(member.handle);
+                          }}
+                        >
+                          <BotAvatarBadge bot={member} size="xs" />
+                          <span className="truncate">
+                            {member.displayName} · @{member.handle}
+                          </span>
+                        </Button>
+                      ))}
+                      <div className="border-t border-border pt-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="w-full justify-start"
+                          disabled={!commands.canWrite || busy}
+                          onClick={() => {
+                            setAudienceOpen(false);
+                            onEditGroup();
+                          }}
+                        >
+                          <T>Edit group</T>
+                        </Button>
+                      </div>
+                    </div>
+                  </PopoverPopup>
+                </Popover>
+              ) : null}
+            </div>
             <Button
               type="button"
               variant="outline"

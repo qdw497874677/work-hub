@@ -477,69 +477,67 @@ function BotRemotePanelContent({
                   sending.current = true;
                   const staged = fileRef.current;
                   void run(async () => {
-                    try {
-                      const destinationText = gt`Send this request to ${{ bot: remoteLabel(listing.label, listing.botId, listing.publicationId) }} on device ${{ device: peer.peerId }}?`;
-                      const fileText = staged
-                        ? `\n${gt`File`}: ${staged.name} · ${formatAttachmentSize(staged.sizeBytes, m, locale)}`
-                        : "";
-                      if (
-                        !(await confirm(
-                          destinationText +
-                            `\n${listing.botId} / ${listing.publicationId}` +
-                            fileText,
-                        )) ||
-                        !alive.current
-                      )
+                    const destinationText = gt`Send this request to ${{ bot: remoteLabel(listing.label, listing.botId, listing.publicationId) }} on device ${{ device: peer.peerId }}?`;
+                    const fileText = staged
+                      ? `\n${gt`File`}: ${staged.name} · ${formatAttachmentSize(staged.sizeBytes, m, locale)}`
+                      : "";
+                    if (
+                      !(await confirm(
+                        destinationText +
+                          `\n${listing.botId} / ${listing.publicationId}` +
+                          fileText,
+                      )) ||
+                      !alive.current
+                    )
+                      return;
+                    let attachment: ChatFileAttachment | undefined;
+                    if (staged) {
+                      startAttachmentUpload({ environmentId, image: staged });
+                      await awaitAttachmentUploads([staged.id]);
+                      await refreshExpiredAttachmentUploads({ environmentId, images: [staged] });
+                      if (!alive.current) return;
+                      const uploaded = getUploadedAttachments({
+                        environmentId,
+                        images: [staged],
+                      });
+                      const uploadedFile = uploaded?.[0];
+                      if (!isChatFileAttachment(uploadedFile)) {
+                        setError(gt`Retry or remove failed uploads before sending.`);
                         return;
-                      let attachment: ChatFileAttachment | undefined;
-                      if (staged) {
-                        startAttachmentUpload({ environmentId, image: staged });
-                        await awaitAttachmentUploads([staged.id]);
-                        await refreshExpiredAttachmentUploads({ environmentId, images: [staged] });
-                        if (!alive.current) return;
-                        const uploaded = getUploadedAttachments({
-                          environmentId,
-                          images: [staged],
-                        });
-                        const uploadedFile = uploaded?.[0];
-                        if (!isChatFileAttachment(uploadedFile)) {
-                          setError(gt`Retry or remove failed uploads before sending.`);
-                          return;
-                        }
-                        attachment = uploadedFile;
                       }
-                      await sendCommand.run(
-                        {
-                          type: staged ? ("send-file" as const) : ("send" as const),
-                          peerId: peer.peerId,
-                          authority: peer.authority,
-                          sourceBotId: sourceBot.id,
-                          publicationId: listing.publicationId,
-                          operation,
-                          text: text.trim(),
-                          acceptance: operation === "delegate" ? acceptance.trim() : null,
-                          queueIfOffline: queue,
-                          draftFileId: staged?.id ?? null,
-                        },
-                        ({ draftFileId: _draftFileId, ...action }) =>
-                          act({ ...action, ...(attachment ? { attachment } : {}) }),
-                      );
-                      if (staged) {
-                        releaseDraftAttachments([staged]);
-                        fileRef.current = null;
-                      }
-                      if (alive.current) {
-                        setFile(null);
-                        setText("");
-                        setAcceptance("");
-                        setQueue(false);
-                      }
-                    } finally {
-                      sending.current = false;
-                      if (!alive.current && fileRef.current) {
-                        releaseDraftAttachments([fileRef.current]);
-                        fileRef.current = null;
-                      }
+                      attachment = uploadedFile;
+                    }
+                    await sendCommand.run(
+                      {
+                        type: staged ? ("send-file" as const) : ("send" as const),
+                        peerId: peer.peerId,
+                        authority: peer.authority,
+                        sourceBotId: sourceBot.id,
+                        publicationId: listing.publicationId,
+                        operation,
+                        text: text.trim(),
+                        acceptance: operation === "delegate" ? acceptance.trim() : null,
+                        queueIfOffline: queue,
+                        draftFileId: staged?.id ?? null,
+                      },
+                      ({ draftFileId: _draftFileId, ...action }) =>
+                        act({ ...action, ...(attachment ? { attachment } : {}) }),
+                    );
+                    if (staged) {
+                      releaseDraftAttachments([staged]);
+                      fileRef.current = null;
+                    }
+                    if (alive.current) {
+                      setFile(null);
+                      setText("");
+                      setAcceptance("");
+                      setQueue(false);
+                    }
+                  }).finally(() => {
+                    sending.current = false;
+                    if (!alive.current && fileRef.current) {
+                      releaseDraftAttachments([fileRef.current]);
+                      fileRef.current = null;
                     }
                   });
                 }}
@@ -560,18 +558,13 @@ function BotRemotePanelContent({
                   className="space-y-2 p-4"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 break-all text-sm font-medium">
-                      {botLabel(entry.sourceLabel, entry.sourceBotId)} →{" "}
-                      {remoteLabel(entry.targetLabel, entry.targetBotId, entry.publicationId)}
+                    <span className="min-w-0 break-words text-sm font-medium">
+                      {entry.sourceLabel} → {entry.targetLabel}
                     </span>
                     <Badge variant="outline" size="sm">
                       <RemoteState state={entry.state} />
                     </Badge>
                   </div>
-                  <p className="break-all text-xs text-muted-foreground">
-                    {entry.sourceBotId} → {entry.targetBotId} / {entry.publicationId}
-                  </p>
-                  <p className="break-all text-xs text-muted-foreground">{entry.peerId}</p>
                   <p className="text-xs font-medium">
                     <RemoteOperation operation={entry.operation} />
                   </p>
@@ -601,6 +594,23 @@ function BotRemotePanelContent({
                       </p>
                     </div>
                   ) : null}
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">
+                      <T>Request details</T>
+                    </summary>
+                    <p className="mt-1 break-all">
+                      <T>Device ID</T>: {entry.peerId}
+                    </p>
+                    <p className="break-all">
+                      <T>Source bot ID</T>: {entry.sourceBotId}
+                    </p>
+                    <p className="break-all">
+                      <T>Target bot ID</T>: {entry.targetBotId}
+                    </p>
+                    <p className="break-all">
+                      <T>Publication ID</T>: {entry.publicationId}
+                    </p>
+                  </details>
                   <div className="flex flex-wrap gap-2">
                     {entry.state === "completed" && entry.reply ? (
                       <Button
@@ -699,18 +709,13 @@ function BotRemotePanelContent({
                   className="space-y-2 p-4"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 break-all text-sm font-medium">
-                      {botLabel(entry.sourceLabel, entry.sourceBotId)} →{" "}
-                      {remoteLabel(entry.targetLabel, entry.targetBotId, entry.publicationId)}
+                    <span className="min-w-0 break-words text-sm font-medium">
+                      {entry.sourceLabel} → {entry.targetLabel}
                     </span>
                     <Badge variant="outline" size="sm">
                       <RemoteState state={entry.state} />
                     </Badge>
                   </div>
-                  <p className="break-all text-xs text-muted-foreground">
-                    {entry.sourceBotId} → {entry.targetBotId} / {entry.publicationId}
-                  </p>
-                  <p className="break-all text-xs text-muted-foreground">{entry.peerId}</p>
                   <p className="text-xs font-medium">
                     <RemoteOperation operation={entry.operation} />
                   </p>
@@ -734,6 +739,23 @@ function BotRemotePanelContent({
                       <p className="whitespace-pre-wrap break-words text-sm">{entry.reply}</p>
                     </div>
                   ) : null}
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">
+                      <T>Request details</T>
+                    </summary>
+                    <p className="mt-1 break-all">
+                      <T>Device ID</T>: {entry.peerId}
+                    </p>
+                    <p className="break-all">
+                      <T>Source bot ID</T>: {entry.sourceBotId}
+                    </p>
+                    <p className="break-all">
+                      <T>Target bot ID</T>: {entry.targetBotId}
+                    </p>
+                    <p className="break-all">
+                      <T>Publication ID</T>: {entry.publicationId}
+                    </p>
+                  </details>
                   {entry.threadId && localThreads.includes(entry.threadId) ? (
                     <Button
                       size="sm"
@@ -1090,17 +1112,31 @@ function BotRemoteApproval({
     <SettingsGroup divided={false}>
       <div className="space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 break-all text-sm font-semibold">
-            {botLabel(entry.sourceLabel, entry.sourceBotId)} →{" "}
-            {remoteLabel(entry.targetLabel, entry.targetBotId, entry.publicationId)}
+          <h3 className="min-w-0 break-words text-sm font-semibold">
+            {entry.sourceLabel} → {entry.targetLabel}
           </h3>
           <Badge variant="warning" size="sm">
             <T>Owner approval required</T>
           </Badge>
         </div>
-        <p className="break-all text-xs text-muted-foreground">
-          {entry.sourceBotId} → {entry.targetBotId} / {entry.publicationId}
+        <p className="text-xs font-medium">
+          <T>Request type</T>: <RemoteOperation operation={entry.operation} />
         </p>
+        <div>
+          <p className="text-xs font-medium">
+            <T>Request</T>
+          </p>
+          <p className="whitespace-pre-wrap break-words text-sm">{entry.text}</p>
+        </div>
+        {entry.acceptance ? (
+          <div>
+            <p className="text-xs font-medium">
+              <T>Acceptance criteria</T>
+            </p>
+            <p className="whitespace-pre-wrap break-words text-sm">{entry.acceptance}</p>
+          </div>
+        ) : null}
+        {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
         <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
           <dt className="text-muted-foreground">
             <T>Device ID</T>
@@ -1120,12 +1156,6 @@ function BotRemoteApproval({
             <T>Target bot ID</T>
           </dt>
           <dd className="break-all">{entry.targetBotId}</dd>
-          <dt className="text-muted-foreground">
-            <T>Request type</T>
-          </dt>
-          <dd>
-            <RemoteOperation operation={entry.operation} />
-          </dd>
           <dt className="text-muted-foreground">
             <T>Model</T>
           </dt>
@@ -1156,21 +1186,14 @@ function BotRemoteApproval({
             )}
           </dd>
         </dl>
-        <div>
-          <p className="text-xs font-medium">
-            <T>Request</T>
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">
+            <T>Request details</T>
+          </summary>
+          <p className="mt-1 break-all">
+            <T>Publication ID</T>: {entry.publicationId}
           </p>
-          <p className="whitespace-pre-wrap break-words text-sm">{entry.text}</p>
-        </div>
-        {entry.acceptance ? (
-          <div>
-            <p className="text-xs font-medium">
-              <T>Acceptance criteria</T>
-            </p>
-            <p className="whitespace-pre-wrap break-words text-sm">{entry.acceptance}</p>
-          </div>
-        ) : null}
-        {entry.file ? <RemoteFileInfo file={entry.file} /> : null}
+        </details>
         <p className="text-xs text-muted-foreground">
           {entry.operation === "handoff" ? (
             <T>

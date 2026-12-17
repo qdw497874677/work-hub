@@ -2,6 +2,7 @@ import {
   AuthOrchestrationReadScope,
   CommandId,
   type BotActiveWorker,
+  type BotAttentionSnapshot,
   type BotDetail,
   type BotId,
   type BotProfile,
@@ -38,7 +39,9 @@ import {
   useSidebarMobile,
 } from "../ui/sidebar";
 import { Button } from "../ui/button";
-import { BotThreadIcon } from "./BotSidebarElements";
+import { Input } from "../ui/input";
+import { BotAvatarBadge } from "./BotProfileForm";
+import { botDirectoryAttentionCounts } from "./botPresentation";
 import { botAttentionCount } from "./botAttentionRequests";
 import { useBotAttention, useBotCommands } from "./botCommands";
 import { useBotEnvironmentIds } from "./useBotEnvironmentIds";
@@ -68,6 +71,7 @@ export function BotSidebarSection() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(!isMobile);
   const [roomsOpen, setRoomsOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const gt = useGT();
   const closeMobile = () => {
     if (isMobile) setOpenMobile(false);
@@ -95,6 +99,20 @@ export function BotSidebarSection() {
         </SidebarMenu>
       </SidebarGroup>
     );
+  }
+
+  const shellsByEnvironment = new Map<EnvironmentId, Map<ThreadId, (typeof shells)[number]>>();
+  if (open) {
+    const readableIds = new Set(readable);
+    for (const shell of shells) {
+      if (!readableIds.has(shell.environmentId)) continue;
+      let byId = shellsByEnvironment.get(shell.environmentId);
+      if (!byId) {
+        byId = new Map();
+        shellsByEnvironment.set(shell.environmentId, byId);
+      }
+      byId.set(shell.id, shell);
+    }
   }
 
   return (
@@ -127,11 +145,25 @@ export function BotSidebarSection() {
               <PlusIcon />
             </Button>
           </div>
+          {open ? (
+            <div className="px-2 pb-1 pt-1">
+              <Input
+                size="compact"
+                type="search"
+                aria-label={gt`Search bots and loaded conversations`}
+                placeholder={gt`Search bots and loaded conversations`}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+          ) : null}
           {open
             ? readable.map((id) => (
                 <BotEnvironment
                   key={id}
                   environmentId={id}
+                  query={query}
+                  threadById={shellsByEnvironment.get(id)}
                   label={
                     readable.length > 1
                       ? (environments.find((env) => env.environmentId === id)?.label ?? id)
@@ -189,26 +221,59 @@ export function BotSidebarSection() {
   );
 }
 
+type ThreadShellMap = ReadonlyMap<ThreadId, ReturnType<typeof useQuietThreadShells>[number]>;
+
+function matchesAvailableThread(
+  threadById: ThreadShellMap | undefined,
+  id: ThreadId,
+  query: string,
+) {
+  const shell = threadById?.get(id);
+  return (
+    !!shell &&
+    !shell.archivedAt &&
+    !shell.deletedAt &&
+    shell.title.toLocaleLowerCase().includes(query)
+  );
+}
+
 function BotEnvironment({
   environmentId,
   label,
   closeMobile,
+  query,
+  threadById,
 }: {
   environmentId: EnvironmentId;
   label: string | null;
   closeMobile: () => void;
+  query: string;
+  threadById: ThreadShellMap | undefined;
 }) {
   const commands = useBotCommands(environmentId);
+  const { attention } = useBotAttention(environmentId);
   const [bots, setBots] = useState<readonly BotProfile[]>([]);
   const [error, setError] = useState(false);
   const [expandedBot, setExpandedBot] = useState<BotId | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow bot revisions while this environment is visible
+  const [expanded, setExpanded] = useState<{
+    botId: BotId;
+    detail: BotDetail;
+    workers: readonly BotActiveWorker[];
+  } | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow one environment's bot revisions and expanded detail
   useEffect(() => {
     let active = true;
     let sequence = 0;
     const load = () => {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return;
-      const current = ++sequence;
+      sequence = sequence + 1;
+      const current = sequence;
+      if (expandedBot) {
+        setExpanded((previous) =>
+          previous?.botId === expandedBot ? { ...previous, workers: [] } : null,
+        );
+      }
       void commands
         .list()
         .then((next) => {
@@ -220,13 +285,62 @@ function BotEnvironment({
         .catch(() => {
           if (active && current === sequence) setError(true);
         });
+      if (expandedBot) {
+        void Promise.all([
+          commands.detail({ botId: expandedBot }),
+          commands.activeWorkers({ botId: expandedBot }),
+        ])
+          .then(([detail, workers]) => {
+            if (active && current === sequence) {
+              setExpanded({ botId: expandedBot, detail, workers });
+              setDetailError(null);
+            }
+          })
+          .catch((e: unknown) => {
+            if (active && current === sequence) {
+              setExpanded(null);
+              setDetailError(e instanceof Error ? e.message : String(e));
+            }
+          });
+      }
     };
     const unsubscribe = commands.watch(load);
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [commands, environmentId]);
+  }, [commands, environmentId, expandedBot]);
+  const pendingBindings = bots.flatMap((bot) => {
+    const threadIds = new Set<ThreadId>();
+    if (bot.homeThreadId) threadIds.add(bot.homeThreadId);
+    if (expanded?.botId === bot.id && expandedBot === bot.id) {
+      for (const chat of expanded.detail.chats) threadIds.add(chat.threadId);
+      for (const worker of expanded.workers) threadIds.add(worker.threadId);
+    }
+    return [...threadIds]
+      .filter((id) => {
+        const shell = threadById?.get(id);
+        return shell && (shell.hasPendingApprovals || shell.hasPendingUserInput);
+      })
+      .map(() => ({ botId: bot.id }));
+  });
+  const counts = botDirectoryAttentionCounts(attention, pendingBindings);
+  const filter = query.trim().toLocaleLowerCase();
+  const visibleBots = bots.filter((bot) => {
+    if (!filter) return true;
+    if (
+      [bot.displayName, bot.handle, bot.purpose].some((text) =>
+        text.toLocaleLowerCase().includes(filter),
+      )
+    )
+      return true;
+    if (bot.homeThreadId && matchesAvailableThread(threadById, bot.homeThreadId, filter))
+      return true;
+    if (expandedBot !== bot.id || expanded?.botId !== bot.id) return false;
+    return [...expanded.detail.chats, ...expanded.workers].some((item) =>
+      matchesAvailableThread(threadById, item.threadId, filter),
+    );
+  });
   return (
     <div className="mt-1">
       {label ? (
@@ -237,16 +351,32 @@ function BotEnvironment({
           <T>Couldn't load bots.</T>
         </div>
       ) : null}
-      {bots.map((bot) => (
+      {visibleBots.map((bot) => (
         <BotRow
           key={bot.id}
           environmentId={environmentId}
           bot={bot}
+          attention={attention}
+          attentionCount={counts.get(bot.id) ?? 0}
+          threadById={threadById}
+          detail={expanded?.botId === bot.id ? expanded.detail : null}
+          workers={expanded?.botId === bot.id ? expanded.workers : []}
+          detailError={expandedBot === bot.id ? detailError : null}
+          query={filter}
           closeMobile={closeMobile}
           open={expandedBot === bot.id}
-          onToggle={() => setExpandedBot(expandedBot === bot.id ? null : bot.id)}
+          onToggle={() => {
+            setExpanded(null);
+            setDetailError(null);
+            setExpandedBot(expandedBot === bot.id ? null : bot.id);
+          }}
         />
       ))}
+      {filter && visibleBots.length === 0 && !error ? (
+        <div className="px-3 py-2 text-xs text-muted-foreground">
+          <T>No matching bots or loaded conversations.</T>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -254,12 +384,26 @@ function BotEnvironment({
 function BotRow({
   environmentId,
   bot,
+  attention,
+  attentionCount,
+  threadById,
+  detail,
+  workers,
+  detailError,
+  query,
   closeMobile,
   open,
   onToggle,
 }: {
   environmentId: EnvironmentId;
   bot: BotProfile;
+  attention: BotAttentionSnapshot | null;
+  attentionCount: number;
+  threadById: ThreadShellMap | undefined;
+  detail: BotDetail | null;
+  workers: readonly BotActiveWorker[];
+  detailError: string | null;
+  query: string;
   closeMobile: () => void;
   open: boolean;
   onToggle: () => void;
@@ -267,45 +411,13 @@ function BotRow({
   const commands = useBotCommands(environmentId);
   const navigate = useNavigate();
   const gt = useGT();
-  const shells = useQuietThreadShells();
-  const [detail, setDetail] = useState<BotDetail | null>(null);
-  const [workers, setWorkers] = useState<readonly BotActiveWorker[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const homeShell = bot.homeThreadId
-    ? shells.find((shell) => shell.environmentId === environmentId && shell.id === bot.homeThreadId)
-    : null;
+  const [showAll, setShowAll] = useState(false);
+  const homeShell = bot.homeThreadId ? threadById?.get(bot.homeThreadId) : null;
   const homeUnavailable =
     bot.homeThreadId !== null &&
     (!homeShell || homeShell.archivedAt !== null || homeShell.deletedAt !== null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch details only while the bot is expanded
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    let sequence = 0;
-    const load = () => {
-      if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return;
-      const current = ++sequence;
-      void Promise.all([
-        commands.detail({ botId: bot.id }),
-        commands.activeWorkers({ botId: bot.id }),
-      ])
-        .then(([next, activeWorkers]) => {
-          if (active && current === sequence) {
-            setDetail(next);
-            setWorkers(activeWorkers);
-          }
-        })
-        .catch((e: unknown) => {
-          if (active && current === sequence) setError(e instanceof Error ? e.message : String(e));
-        });
-    };
-    const unsubscribe = commands.watch(load);
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [commands, environmentId, bot.id, open]);
   const openThread = (threadId: ThreadId) => {
     if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return;
     closeMobile();
@@ -331,9 +443,13 @@ function BotRow({
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false));
   };
-  const threadById = new Map(
-    shells.filter((s) => s.environmentId === environmentId).map((s) => [s.id, s]),
-  );
+  const matchesIdentity =
+    !query ||
+    [bot.displayName, bot.handle, bot.purpose].some((text) =>
+      text.toLocaleLowerCase().includes(query),
+    );
+  const matchesThread = (id: ThreadId) =>
+    matchesIdentity || matchesAvailableThread(threadById, id, query);
   const chats = [
     ...new Map(
       (detail?.chats ?? [])
@@ -341,32 +457,69 @@ function BotRow({
           (c) =>
             c.kind === "chat" &&
             c.threadId !== bot.homeThreadId &&
-            !threadById.get(c.threadId)?.archivedAt &&
-            !threadById.get(c.threadId)?.deletedAt,
+            !threadById?.get(c.threadId)?.archivedAt &&
+            !threadById?.get(c.threadId)?.deletedAt &&
+            matchesThread(c.threadId),
         )
         .sort((a, b) =>
-          (threadById.get(b.threadId)?.updatedAt ?? b.createdAt).localeCompare(
-            threadById.get(a.threadId)?.updatedAt ?? a.createdAt,
+          (threadById?.get(b.threadId)?.updatedAt ?? b.createdAt).localeCompare(
+            threadById?.get(a.threadId)?.updatedAt ?? a.createdAt,
           ),
         )
         .map((c) => [c.threadId, c]),
     ).values(),
-  ].slice(0, 5);
+  ];
+  const waiting = attention?.waitingItems.find((item) => item.botId === bot.id);
+  const failure = attention?.failures.find((item) => item.botId === bot.id);
+  const review = attention?.reviews?.find((item) => item.botId === bot.id);
+  const inspection = attention?.inspections?.find((item) => item.botId === bot.id);
+  const failureSummary =
+    failure && "detail" in failure
+      ? failure.detail
+      : failure && "title" in failure
+        ? failure.title
+        : null;
+  const summary = waiting?.waitingReason || waiting?.title || review?.title || inspection?.title;
   return (
-    <div>
+    <div data-bot-sidebar-row>
       <div className="flex items-center">
         <SidebarMenuButton
-          size="sm"
+          size="lg"
           onClick={() => chat("home")}
           disabled={
             busy || homeUnavailable || (!bot.homeThreadId && (!commands.canChat || bot.paused))
           }
         >
-          <BotThreadIcon seed={bot.id} />
-          <span className="min-w-0 flex-1 truncate">{bot.displayName}</span>
-          {homeUnavailable ? (
-            <span className="text-xs">
-              <T>Unavailable</T>
+          <BotAvatarBadge bot={bot} size="sm" />
+          <span className="min-w-0 flex-1 text-left">
+            <span className="block truncate text-sm text-sidebar-foreground">
+              {bot.displayName}
+            </span>
+            <span className="block truncate text-xs text-muted-foreground">
+              {homeUnavailable ? (
+                <T>Unavailable</T>
+              ) : bot.paused ? (
+                <T>Paused</T>
+              ) : failure ? (
+                <>
+                  <T>Failed</T>
+                  {failureSummary ? ` · ${failureSummary}` : null}
+                </>
+              ) : summary ? (
+                summary
+              ) : attentionCount > 0 ? (
+                <T>Needs my attention</T>
+              ) : (
+                `@${bot.handle}`
+              )}
+            </span>
+          </span>
+          {attentionCount > 0 ? (
+            <span
+              className="rounded-full bg-destructive/10 px-1.5 py-0.5 text-xs font-medium tabular-nums text-destructive"
+              aria-label={gt`Needs my attention: ${{ count: attentionCount }}`}
+            >
+              {attentionCount}
             </span>
           ) : null}
         </SidebarMenuButton>
@@ -382,7 +535,7 @@ function BotRow({
       </div>
       {open ? (
         <SidebarMenuSub>
-          {bot.homeThreadId ? (
+          {bot.homeThreadId && matchesThread(bot.homeThreadId) ? (
             <SidebarMenuSubItem>
               <SidebarMenuSubButton
                 render={
@@ -399,17 +552,27 @@ function BotRow({
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>
           ) : null}
-          {chats.map((c) => (
+          {(showAll ? chats : chats.slice(0, 5)).map((c) => (
             <SidebarMenuSubItem key={c.threadId}>
               <SidebarMenuSubButton
                 render={<button type="button" onClick={() => openThread(c.threadId)} />}
                 size="sm"
               >
                 <MessageSquareIcon />
-                <span>{threadById.get(c.threadId)?.title ?? gt`Conversation`}</span>
+                <span>{threadById?.get(c.threadId)?.title ?? gt`Conversation`}</span>
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>
           ))}
+          {chats.length > 5 ? (
+            <SidebarMenuSubItem>
+              <SidebarMenuSubButton
+                render={<button type="button" onClick={() => setShowAll(!showAll)} />}
+                size="sm"
+              >
+                <span>{showAll ? <T>Show less</T> : <T>Show more</T>}</span>
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          ) : null}
           <SidebarMenuSubItem>
             <SidebarMenuSubButton
               render={
@@ -427,21 +590,26 @@ function BotRow({
               </span>
             </SidebarMenuSubButton>
           </SidebarMenuSubItem>
-          {workers.map((worker) => (
-            <SidebarMenuSubItem key={`${worker.threadId}:${worker.workId}`}>
-              <SidebarMenuSubButton
-                render={<button type="button" onClick={() => openThread(worker.threadId)} />}
-                size="sm"
-              >
-                <ActivityIcon />
-                <span>{threadById.get(worker.threadId)?.title ?? gt`Active worker`}</span>
-              </SidebarMenuSubButton>
-            </SidebarMenuSubItem>
-          ))}
-          {error ? (
+          {workers
+            .filter((worker) => {
+              const shell = threadById?.get(worker.threadId);
+              return !shell?.archivedAt && !shell?.deletedAt && matchesThread(worker.threadId);
+            })
+            .map((worker) => (
+              <SidebarMenuSubItem key={`${worker.threadId}:${worker.workId}`}>
+                <SidebarMenuSubButton
+                  render={<button type="button" onClick={() => openThread(worker.threadId)} />}
+                  size="sm"
+                >
+                  <ActivityIcon />
+                  <span>{threadById?.get(worker.threadId)?.title ?? gt`Worker`}</span>
+                </SidebarMenuSubButton>
+              </SidebarMenuSubItem>
+            ))}
+          {detailError || error ? (
             <SidebarMenuSubItem>
               <span role="alert" className="block px-2 text-xs text-destructive">
-                {error}
+                {error || detailError}
               </span>
             </SidebarMenuSubItem>
           ) : null}
@@ -473,7 +641,8 @@ function RoomEnvironment({
     let sequence = 0;
     const load = () => {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return;
-      const current = ++sequence;
+      sequence = sequence + 1;
+      const current = sequence;
       void commands
         .rooms()
         .then((next) => {

@@ -19,6 +19,7 @@ type BotSearch = {
   room?: string | undefined;
   root?: string | undefined;
   work?: string | undefined;
+  layer?: string | undefined;
 };
 
 function target(value: unknown) {
@@ -30,6 +31,10 @@ export const Route = createFileRoute("/_chat/bots")({
     const env = target(raw.env);
     if (!env) return {};
     const section = sections.find((section) => section === raw.section);
+    if (section === "attention") {
+      const bot = target(raw.bot);
+      return { env, section, ...(bot && bot !== "all" ? { bot } : {}) };
+    }
     if (section === "rooms") {
       const room = target(raw.room);
       return { env, section, ...(room ? { room, root: target(raw.root) } : {}) };
@@ -41,9 +46,17 @@ export const Route = createFileRoute("/_chat/bots")({
       section === "schedules"
     ) {
       const bot = target(raw.bot);
-      return bot
-        ? { env, section, bot, ...(section === "items" ? { work: target(raw.work) } : {}) }
-        : { env };
+      if (!bot) return { env };
+      const layer = section === "home" ? target(raw.layer) : undefined;
+      if (
+        layer === "soul" ||
+        layer === "bot" ||
+        layer === "personal" ||
+        (layer?.startsWith("project:") && layer.slice("project:".length).trim())
+      ) {
+        return { env, section, bot, layer };
+      }
+      return { env, section, bot, ...(section === "items" ? { work: target(raw.work) } : {}) };
     }
     return { env, section };
   },
