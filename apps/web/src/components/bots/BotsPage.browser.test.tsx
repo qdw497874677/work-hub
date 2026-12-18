@@ -89,9 +89,10 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
       ],
     }),
   );
-  using _home = answerRpc(WS_METHODS.botsReadHome, () =>
+  const readHome = vi.fn((_input: { botId: string; file: string }) =>
     Effect.succeed({ content: "# Soul\n\nCheck release notes.\n", revision: "1" }),
   );
+  using _home = answerRpc(WS_METHODS.botsReadHome, readHome);
   const decision = vi.fn((_input: BotOfferDecision) =>
     Effect.succeed({ status: "sent", threadId: main.id }),
   );
@@ -197,9 +198,24 @@ it("keeps navigation and delivery on the owning bot environment", async () => {
   await userEvent.click(button("Expand bot"));
   await expect.element(button("Home conversation")).toBeVisible();
   await userEvent.click(button("Open Release helper"));
-  await userEvent.click(page.getByText("Choose a file or memory layer", { exact: true }));
-  await userEvent.click(page.getByRole("option", { name: "Bot instructions · SOUL.md" }));
-  await expect.element(page.getByText("Saved SOUL.md")).toBeVisible();
+  await userEvent.click(button("Settings").last());
+  await userEvent.click(page.getByText("Identity and instructions", { exact: true }));
+  await expect.element(page.getByRole("textbox", { name: "SOUL.md" })).toBeVisible();
+  expect(readHome.mock.calls[0]?.[0]).toEqual({ botId: bot.id, file: "SOUL.md" });
+  readHome.mockClear();
+  await router.navigate({
+    to: "/bots",
+    search: {
+      env: "environment-render",
+      bot: bot.id,
+      section: "home",
+      layer: `project:${PROJECT_ID}`,
+    },
+  });
+  await expect
+    .element(page.getByText("This memory file is unavailable or you no longer have access."))
+    .toBeVisible();
+  expect(readHome).not.toHaveBeenCalled();
   await userEvent.click(button("Group chats"));
   await userEvent.click(button("Release planning"));
   await expect.element(page.getByText("Review complete")).toBeVisible();

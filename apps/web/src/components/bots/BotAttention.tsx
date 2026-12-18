@@ -13,7 +13,9 @@ import { T, useGT } from "gt-react";
 import { CheckCircle2Icon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useQuietThreadShells } from "../../state/entities";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
@@ -50,6 +52,7 @@ export function BotAttention({
 }) {
   const commands = useBotCommands(environmentId);
   const gt = useGT();
+  const { timestampFormat } = useEnvironmentSettings(environmentId);
   const navigate = useNavigate();
   const [reloadKey, setReloadKey] = useState(0);
   const [hiddenInspection, setHiddenInspection] = useState<{
@@ -244,13 +247,28 @@ export function BotAttention({
                   className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
                 >
                   <div>
-                    <p className="text-sm font-medium">{name(batch.botId)}</p>
+                    <p className="flex flex-wrap items-baseline gap-2 text-sm font-medium">
+                      {name(batch.botId)}
+                      {batch.createdAt ? (
+                        <time
+                          className="text-xs font-normal text-muted-foreground"
+                          dateTime={batch.createdAt}
+                        >
+                          {formatDateTimeTimestamp(batch.createdAt, timestampFormat)}
+                        </time>
+                      ) : null}
+                    </p>
                     <p className="text-xs text-muted-foreground">
                       {gt`Suggestions: ${{ count: batch.count }}`} ·{" "}
                       {gt`Conflicts: ${{ count: batch.conflicts }}`}
                     </p>
                   </div>
-                  <BotTidyButton environmentId={environmentId} botId={batch.botId} />
+                  <BotTidyButton
+                    environmentId={environmentId}
+                    botId={batch.botId}
+                    botName={name(batch.botId)}
+                    batchId={batch.batchId}
+                  />
                 </div>
               ))}
             </SettingsSection>

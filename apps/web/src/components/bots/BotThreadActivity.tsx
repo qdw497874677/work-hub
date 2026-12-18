@@ -11,6 +11,7 @@ import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/threa
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
+  BookOpenIcon,
   BotIcon,
   CalendarClockIcon,
   ChevronRightIcon,
@@ -427,7 +428,12 @@ function BotThreadActivityContent({
                 .find((detail) => detail.bot.id === bot.id)
                 ?.chats.some((chat) => chat.threadId === threadId) ? (
                 <div className="px-2.5 py-1">
-                  <BotTidyButton environmentId={environmentId} botId={bot.id} initialTab="run" />
+                  <BotTidyButton
+                    environmentId={environmentId}
+                    botId={bot.id}
+                    botName={bot.displayName}
+                    initialTab="run"
+                  />
                 </div>
               ) : null}
               <ThreadDetailsControl
@@ -460,6 +466,23 @@ function BotThreadActivityContent({
                 </span>
                 <ChevronRightIcon />
               </ThreadDetailsControl>
+              {commands.canReadHome || commands.canTidy ? (
+                <ThreadDetailsControl
+                  part="row"
+                  onClick={() =>
+                    void navigate({
+                      to: "/bots",
+                      search: { env: environmentId, section: "memory", bot: bot.id },
+                    })
+                  }
+                >
+                  <BookOpenIcon />
+                  <span className="flex-1 text-left">
+                    <T context="bot's remembered information">Memory</T>
+                  </span>
+                  <ChevronRightIcon />
+                </ThreadDetailsControl>
+              ) : null}
               <ThreadDetailsControl
                 part="row"
                 onClick={() =>

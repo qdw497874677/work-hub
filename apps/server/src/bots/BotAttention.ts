@@ -22,9 +22,9 @@ export const readBotAttentionFailures = Effect.fn("BotAttention.read")(function*
     result: string | null;
     title: string;
   }>`SELECT w.bot_id, worker.work_id, worker.thread_id, worker.state, worker.result, json_extract(w.data, '$.title') AS title
-    FROM bot_work_workers worker JOIN bot_work w ON w.id = worker.work_id
+    FROM bot_worker_current worker JOIN bot_work w ON w.id = worker.work_id
     JOIN bot_profiles b ON b.id = w.bot_id AND b.deleted_at IS NULL
-    WHERE worker.delivery_error IS NOT NULL AND worker.delivered = 0`;
+    WHERE worker.invalidated = 0 AND worker.delivery_error IS NOT NULL AND worker.delivered = 0`;
   const schedules = yield* sql<{
     bot_id: string;
     task_id: string;

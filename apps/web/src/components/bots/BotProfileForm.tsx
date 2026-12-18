@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
+import { Equal } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -35,6 +36,7 @@ import {
   SettingsSection,
 } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
+import { Badge } from "../ui/badge";
 import {
   Dialog,
   DialogClose,
@@ -57,6 +59,7 @@ import {
   suggestBotHandle,
 } from "./botPresentation";
 import { BotTemplates, useBotRoleTemplates } from "./BotTemplates";
+import { useBotDraftGuard } from "./useBotDraftGuard";
 
 export type BotProfileValues = {
   handle: string;
@@ -218,7 +221,9 @@ export function BotProfileForm(
   const [pickedModelSelection, setPickedModelSelection] = useState<ModelSelection | null>(
     bot?.modelSelection ?? null,
   );
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(bot?.runtimeMode ?? "full-access");
+  const [runtimeModeDraft, setRuntimeMode] = useState<RuntimeMode>(
+    bot?.runtimeMode ?? "full-access",
+  );
   const [modelEdited, setModelEdited] = useState(false);
   const [permissionEdited, setPermissionEdited] = useState(false);
   const [template, setTemplate] = useState("blank");
@@ -226,12 +231,14 @@ export function BotProfileForm(
   const [templateNeedsModelChoice, setTemplateNeedsModelChoice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
 
+  const runtimeMode = bot && !permissionEdited ? bot.runtimeMode : runtimeModeDraft;
   const modelSelection = resolveBotModelSelection({
     settings,
     providers,
     entries,
-    current: pickedModelSelection,
+    current: bot && !modelEdited ? bot.modelSelection : pickedModelSelection,
   });
   const firstEntry = entries[0];
   const shownInstanceId =
@@ -297,10 +304,20 @@ export function BotProfileForm(
         permissionAllowed)) &&
     (!permissionEdited || (permissionAllowed && runtimeMode === effectiveRuntimeMode));
 
+  const dirty =
+    props.variant !== "dialog" &&
+    ((displayNameDraft !== null && displayName !== props.bot.displayName) ||
+      (avatarDraft !== null && avatar !== props.bot.avatar) ||
+      (purposeDraft !== null && purpose !== props.bot.purpose) ||
+      (modelEdited && !Equal.equals(modelSelection, props.bot.modelSelection)) ||
+      (permissionEdited && runtimeMode !== props.bot.runtimeMode));
+  useBotDraftGuard(dirty, gt`Leave without saving? Your changes to this profile are lost.`);
+
   async function submit() {
     if (!canSubmit) return;
     setBusy(true);
     setError(null);
+    setSaved(false);
     try {
       if (props.variant === "dialog") {
         if (!modelSelection) {
@@ -323,9 +340,21 @@ export function BotProfileForm(
           changes.avatar = avatar.trim();
         if (purposeDraft !== null && purpose.trim() !== props.bot.purpose)
           changes.purpose = purpose.trim();
-        if (modelEdited && modelSelection) changes.modelSelection = modelSelection;
-        if (permissionEdited) changes.runtimeMode = effectiveRuntimeMode;
+        if (
+          modelEdited &&
+          modelSelection &&
+          !Equal.equals(modelSelection, props.bot.modelSelection)
+        )
+          changes.modelSelection = modelSelection;
+        if (permissionEdited && effectiveRuntimeMode !== props.bot.runtimeMode)
+          changes.runtimeMode = effectiveRuntimeMode;
         await props.onSave(changes);
+        setDisplayName(null);
+        setAvatar(null);
+        setPurpose(null);
+        setModelEdited(false);
+        setPermissionEdited(false);
+        setSaved(true);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -349,7 +378,7 @@ export function BotProfileForm(
         <div className="flex flex-wrap items-center gap-1.5">
           <ProviderModelPicker
             environmentId={environmentId}
-            disabled={busy}
+            disabled={busy || (variant !== "dialog" && !canWrite)}
             activeInstanceId={shownInstanceId}
             model={shownModel}
             lockedProvider={null}
@@ -371,7 +400,7 @@ export function BotProfileForm(
               modelOptions={modelSelection.options ?? []}
               allowPromptInjectedEffort={false}
               includePlanAgent={selectsPlanAgent(modelSelection.options)}
-              disabled={busy}
+              disabled={busy || (variant !== "dialog" && !canWrite)}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
               onModelOptionsChange={(options) => {
                 setModelEdited(true);
@@ -401,7 +430,7 @@ export function BotProfileForm(
     <div className="space-y-1.5">
       <Select<RuntimeMode>
         value={effectiveRuntimeMode}
-        disabled={busy}
+        disabled={busy || (variant !== "dialog" && !canWrite)}
         onValueChange={(value) => {
           if (value) {
             setPermissionEdited(true);
@@ -652,8 +681,8 @@ export function BotProfileForm(
               />
               <p className="text-xs text-muted-foreground">
                 <T>
-                  This profile description initializes SOUL.md when the bot is created. Edit its
-                  actual instructions later in Home.
+                  This description initializes SOUL.md. Edit instructions later in Settings →
+                  Identity and instructions.
                 </T>
               </p>
             </div>
@@ -745,66 +774,71 @@ export function BotProfileForm(
         void submit();
       }}
     >
-      <SettingsSection title={gt`Identity & Purpose`}>
-        <SettingsRow title={gt`Icon`} description={gt`Shown across threads, rooms, and directory.`}>
-          {avatarPicker}
-        </SettingsRow>
-        <SettingsRow
-          title={gt`Display name`}
-          control={
-            <div className="w-full sm:w-64">
-              <Input
-                aria-label={gt`Display name`}
-                required
-                maxLength={80}
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
-              />
-            </div>
-          }
-        />
-        <SettingsRow
-          title={gt`Handle`}
-          description={gt`Used for @mentions across threads and groups.`}
-          control={
-            <div className="w-full sm:w-64">
-              <Input
-                aria-label={gt`Handle`}
-                required
-                disabled={Boolean(bot)}
-                pattern={String.raw`[a-z][a-z0-9_\-]{1,31}`}
-                value={handle}
-                onChange={(event) => setHandle(event.target.value.toLowerCase())}
-              />
-            </div>
-          }
-        />
-        <SettingsRow
-          title={gt`Purpose`}
-          description={gt`This is the profile description, not the bot's current instructions. Edit SOUL.md in Home to change its actual responsibilities; saving here does not overwrite that file.`}
-        >
-          <Textarea
-            aria-label={gt`Purpose`}
-            rows={3}
-            maxLength={4000}
-            value={purpose}
-            onChange={(event) => setPurpose(event.target.value)}
+      <fieldset disabled={busy || !canWrite} className="min-w-0 space-y-6">
+        <SettingsSection title={gt`Identity & Purpose`}>
+          <SettingsRow
+            title={gt`Icon`}
+            description={gt`Shown across threads, rooms, and directory.`}
+          >
+            {avatarPicker}
+          </SettingsRow>
+          <SettingsRow
+            title={gt`Display name`}
+            control={
+              <div className="w-full sm:w-64">
+                <Input
+                  aria-label={gt`Display name`}
+                  required
+                  maxLength={80}
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                />
+              </div>
+            }
           />
-        </SettingsRow>
-      </SettingsSection>
+          <SettingsRow
+            title={gt`Handle`}
+            description={gt`Used for @mentions across threads and groups.`}
+            control={
+              <div className="w-full sm:w-64">
+                <Input
+                  aria-label={gt`Handle`}
+                  required
+                  disabled={Boolean(bot)}
+                  pattern={String.raw`[a-z][a-z0-9_\-]{1,31}`}
+                  value={handle}
+                  onChange={(event) => setHandle(event.target.value.toLowerCase())}
+                />
+              </div>
+            }
+          />
+          <SettingsRow
+            title={gt`Purpose`}
+            description={gt`This description does not overwrite instructions. Edit them in Settings → Identity and instructions.`}
+          >
+            <Textarea
+              aria-label={gt`Purpose`}
+              rows={3}
+              maxLength={4000}
+              value={purpose}
+              onChange={(event) => setPurpose(event.target.value)}
+            />
+          </SettingsRow>
+        </SettingsSection>
 
-      <SettingsSection title={gt`Model & Permissions`}>
-        <SettingsRow
-          title={gt`Model`}
-          description={gt`Select the provider and model this bot runs on.`}
-          control={modelControls}
-        />
-        <SettingsRow
-          title={gt`Runtime permissions`}
-          description={gt`Execution mode for new chats, rooms, and scheduled runs.`}
-          control={<div className="w-full sm:w-60">{permissionControl}</div>}
-        />
-      </SettingsSection>
+        <SettingsSection title={gt`Model & Permissions`}>
+          <SettingsRow
+            title={gt`Model`}
+            description={gt`Select the provider and model this bot runs on.`}
+            control={modelControls}
+          />
+          <SettingsRow
+            title={gt`Runtime permissions`}
+            description={gt`Execution mode for new chats, rooms, and scheduled runs.`}
+            control={<div className="w-full sm:w-60">{permissionControl}</div>}
+          />
+        </SettingsSection>
+      </fieldset>
 
       {error ? (
         <p role="alert" className="text-sm text-destructive">
@@ -816,8 +850,13 @@ export function BotProfileForm(
         <Button type="submit" size="sm" disabled={!canSubmit}>
           {busy ? <T>Saving…</T> : (submitLabel ?? <T>Save changes</T>)}
         </Button>
+        {saved && !dirty ? (
+          <Badge variant="success" size="sm" role="status">
+            <T>Saved</T>
+          </Badge>
+        ) : null}
         {onCancel ? (
-          <Button type="button" size="sm" variant="outline" onClick={onCancel}>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCancel}>
             <T>Cancel</T>
           </Button>
         ) : null}

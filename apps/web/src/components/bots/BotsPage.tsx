@@ -28,6 +28,7 @@ import {
   PlayCircleIcon,
   PlusIcon,
   RotateCcwIcon,
+  SettingsIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -57,7 +58,6 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { SettingsGroup } from "../settings/SettingsGroup";
-import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -72,19 +72,18 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { BotActiveWorkers } from "./BotActiveWorkers";
 import { BotAttention } from "./BotAttention";
 import { BotCopyDialog } from "./BotCopyDialog";
 import { BotHomeEditor } from "./BotHomeEditor";
 import { BotItems } from "./BotItems";
 import { BotOverview } from "./BotOverview";
-import { BotEmergencyStop, BotPolicySettings } from "./BotOperations";
-import { BotAvatarBadge, BotProfileForm, NewBotDialog } from "./BotProfileForm";
+import { BotAvatarBadge, NewBotDialog } from "./BotProfileForm";
 import { BotRooms } from "./BotRooms";
 import { BotRemoteApprovals, BotRemotePanel } from "./BotRemotePanel";
 import { BotSchedules } from "./BotSchedules";
-import { BotTidyButton } from "./BotTidy";
-import { BotTemplateActions, BotTemplates } from "./BotTemplates";
+import { BotSettings } from "./BotSettings";
+import { BotMemoryWorkspace } from "./BotTidy";
+import { BotTemplates } from "./BotTemplates";
 import type { BotTemplate } from "./botTemplateCodec";
 import { useBotAttention, useBotCommands } from "./botCommands";
 import { botAttentionCount } from "./botAttentionRequests";
@@ -94,7 +93,15 @@ import { isBotHomeProjectId } from "./botSidebar";
 import { createRetryableItemCommand } from "./retryableItemCommand";
 import { useBotEnvironmentIds } from "./useBotEnvironmentIds";
 
-type Section = "directory" | "rooms" | "attention" | "home" | "items" | "schedules" | "settings";
+type Section =
+  | "directory"
+  | "rooms"
+  | "attention"
+  | "home"
+  | "items"
+  | "schedules"
+  | "memory"
+  | "settings";
 
 export function BotsPage() {
   const gt = useGT();
@@ -250,7 +257,6 @@ function BotsWorkspace({
   const openSection = (next: Section | "create", botId?: BotId) =>
     void navigate({ to: "/bots", search: { env: environmentId, section: next, bot: botId } });
   const setCreateOpen = (open: boolean) => openSection(open ? "create" : "directory");
-  const homeLayer = search.layer ?? null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [createCommand] = useState(createRetryableItemCommand);
@@ -322,42 +328,50 @@ function BotsWorkspace({
         .catch(() => {
           if (active && current === sequence) setPendingBindings([]);
         });
-      if (selectedBotId)
-        void commands
-          .detail({ botId: selectedBotId })
-          .then((next) => {
-            if (active && current === sequence) setDetail(next);
-          })
-          .catch((e: unknown) => {
-            if (active && current === sequence) {
-              setDetail(null);
-              setError(e instanceof Error ? e.message : String(e));
-            }
-          });
     };
     const unsubscribe = commands.watch(load);
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [commands, selectedBotId, attentionReloadKey, pendingKey, showRemote]);
+  }, [commands, attentionReloadKey, pendingKey, showRemote]);
+
+  const includeTidyStatus = section === "settings" && commands.canTidy;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the selected bot current without fetching private memory for the settings directory
+  useEffect(() => {
+    if (!selectedBotId) return;
+    let sequence = 0;
+    const unsubscribe = commands.watch(() => {
+      sequence = sequence + 1;
+      const current = sequence;
+      void commands
+        .detail({ botId: selectedBotId, ...(includeTidyStatus ? { includeTidyStatus } : {}) })
+        .then((next) => {
+          if (current === sequence) setDetail(next);
+        })
+        .catch((e: unknown) => {
+          if (current === sequence) {
+            setDetail(null);
+            setError(e instanceof Error ? e.message : String(e));
+          }
+        });
+    });
+    return () => {
+      sequence = sequence + 1;
+      unsubscribe();
+    };
+  }, [commands, selectedBotId, includeTidyStatus]);
 
   const bot = detail?.bot;
   const inBotWorkspace = Boolean(selectedBotId);
-  const selectedProject = homeLayer?.startsWith("project:")
-    ? projects.find((project) => `project:${project.id}` === homeLayer)
-    : undefined;
-  const projectName = selectedProject?.title ?? homeLayer?.slice("project:".length) ?? "";
-  const homeLayerLabel =
-    homeLayer === "soul"
-      ? gt`Bot instructions · SOUL.md`
-      : homeLayer === "bot"
-        ? gt`Bot memory · MEMORY.md`
-        : homeLayer === "personal"
-          ? gt`Personal memory`
-          : homeLayer?.startsWith("project:")
-            ? gt`Project notes · ${{ projectName }}`
-            : null;
+  const configuring = section === "settings" || section === "memory";
+  const pendingMemory =
+    commands.canTidy && bot
+      ? (attention?.tidy ?? []).reduce(
+          (count, batch) => (batch.botId === bot.id ? count + batch.count : count),
+          0,
+        )
+      : 0;
 
   const openThread = (threadId: ThreadId) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
@@ -372,6 +386,21 @@ function BotsWorkspace({
     return (
       (await requestConfirmDialog(prompt, { variant: "destructive" })) ?? window.confirm(prompt)
     );
+  }
+
+  function togglePause(target: BotProfile) {
+    void act(async () => {
+      if (
+        !target.paused &&
+        !(await confirmDestructive(
+          gt`Pause this bot? Running work continues. Memory upkeep permission will be revoked and pending memory changes will become stale. To resume memory upkeep, save its strategy again after resuming the bot.`,
+        ))
+      )
+        return;
+      await commands.update({ botId: target.id, paused: !target.paused });
+      await refresh();
+      setDetail(await commands.detail({ botId: target.id, includeTidyStatus }));
+    });
   }
 
   async function chat(targetBotId: BotId, target: "home" | "restart-home" | "new-chat") {
@@ -476,23 +505,28 @@ function BotsWorkspace({
               }}
             />
           ) : null}
-          <Button
-            size="sm"
-            disabled={!commands.canWrite}
-            onClick={() => {
-              setInitialTemplate(null);
-              setCreateOpen(true);
-            }}
-          >
-            <PlusIcon />
-            <T>New bot</T>
-          </Button>
+          {!configuring ? (
+            <Button
+              size="sm"
+              disabled={!commands.canWrite}
+              onClick={() => {
+                setInitialTemplate(null);
+                setCreateOpen(true);
+              }}
+            >
+              <PlusIcon />
+              <T>New bot</T>
+            </Button>
+          ) : null}
         </div>
       </WorkspacePageHeader>
 
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      <main
+        key={JSON.stringify([section, search.panel, search.layer])}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
         <WorkspacePageContainer
-          width="wide"
+          width={configuring ? "readable" : "wide"}
           className={section === "rooms" ? "flex h-full min-h-0 flex-col pb-5" : undefined}
         >
           {!inBotWorkspace ? (
@@ -665,6 +699,15 @@ function BotsWorkspace({
                           <Button
                             size="icon-sm"
                             variant="ghost"
+                            title={gt`Settings`}
+                            aria-label={gt`Settings for ${{ name: b.displayName }}`}
+                            onClick={() => openSection("settings", b.id)}
+                          >
+                            <SettingsIcon />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
                             aria-label={gt`Open ${{ name: b.displayName }}`}
                             onClick={() => openSection("home", b.id)}
                           >
@@ -733,131 +776,129 @@ function BotsWorkspace({
 
           {inBotWorkspace && bot && detail ? (
             <div className="space-y-6">
-              <SettingsGroup className="p-4" divided={false}>
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="flex min-w-0 items-start gap-3.5">
-                    <BotAvatarBadge bot={bot} size="lg" />
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-lg font-semibold leading-tight">{bot.displayName}</h2>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          @{bot.handle}
-                        </span>
-                        <Badge variant={bot.paused ? "outline" : "success"} size="sm">
-                          {bot.paused ? <T>Paused</T> : <T>Active</T>}
-                        </Badge>
-                      </div>
-                      {bot.purpose ? (
-                        <p className="max-w-2xl text-sm text-muted-foreground">{bot.purpose}</p>
-                      ) : null}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-muted-foreground">
-                        <Badge variant="outline" size="sm">
-                          {formatBotModelLabel(bot)}
-                        </Badge>
-                        <Badge variant="outline" size="sm">
-                          {messages(runtimeModeConfig[bot.runtimeMode].label)}
-                        </Badge>
+              {!configuring ? (
+                <SettingsGroup className="p-4" divided={false}>
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <BotAvatarBadge bot={bot} size="lg" />
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-lg font-semibold leading-tight">{bot.displayName}</h2>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            @{bot.handle}
+                          </span>
+                          <Badge variant={bot.paused ? "outline" : "success"} size="sm">
+                            {bot.paused ? <T>Paused</T> : <T>Active</T>}
+                          </Badge>
+                        </div>
+                        {bot.purpose ? (
+                          <p className="max-w-2xl text-sm text-muted-foreground">{bot.purpose}</p>
+                        ) : null}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-muted-foreground">
+                          <Badge variant="outline" size="sm">
+                            {formatBotModelLabel(bot)}
+                          </Badge>
+                          <Badge variant="outline" size="sm">
+                            {messages(runtimeModeConfig[bot.runtimeMode].label)}
+                          </Badge>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="sm:hidden"
-                      onClick={() => openSection("directory")}
-                    >
-                      <ArrowLeftIcon />
-                      <T>All bots</T>
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={(!bot.homeThreadId && (!commands.canChat || bot.paused)) || busy}
-                      onClick={() => void act(() => chat(bot.id, "home"))}
-                    >
-                      <MessageSquareIcon />
-                      <T>Open Home chat</T>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!commands.canChat || bot.paused || busy}
-                      onClick={() => void act(() => chat(bot.id, "new-chat"))}
-                    >
-                      <PlusIcon />
-                      <T>New chat</T>
-                    </Button>
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            size="icon-sm"
-                            variant="outline"
-                            aria-label={gt`Bot actions`}
-                            disabled={busy}
-                          />
-                        }
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="sm:hidden"
+                        onClick={() => openSection("directory")}
                       >
-                        <MoreHorizontalIcon />
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        <MenuItem
-                          disabled={!commands.canChat || bot.paused}
-                          onClick={() => void act(() => chat(bot.id, "restart-home"))}
-                        >
-                          <RotateCcwIcon />
-                          <T>Restart Home chat</T>
-                        </MenuItem>
-                        <MenuItem
-                          disabled={!commands.canWrite}
-                          onClick={() =>
-                            void act(async () => {
-                              await commands.update({ botId: bot.id, paused: !bot.paused });
-                              await refresh();
-                              setDetail(await commands.detail({ botId: bot.id }));
-                            })
+                        <ArrowLeftIcon />
+                        <T>All bots</T>
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={(!bot.homeThreadId && (!commands.canChat || bot.paused)) || busy}
+                        onClick={() => void act(() => chat(bot.id, "home"))}
+                      >
+                        <MessageSquareIcon />
+                        <T>Open Home chat</T>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!commands.canChat || bot.paused || busy}
+                        onClick={() => void act(() => chat(bot.id, "new-chat"))}
+                      >
+                        <PlusIcon />
+                        <T>New chat</T>
+                      </Button>
+                      <Menu>
+                        <MenuTrigger
+                          render={
+                            <Button
+                              size="icon-sm"
+                              variant="outline"
+                              aria-label={gt`Bot actions`}
+                              disabled={busy}
+                            />
                           }
                         >
-                          {bot.paused ? <PlayCircleIcon /> : <PauseCircleIcon />}
-                          {bot.paused ? <T>Resume bot</T> : <T>Pause bot</T>}
-                        </MenuItem>
-                        <MenuSeparator />
-                        <MenuItem
-                          variant="destructive"
-                          disabled={!commands.canWrite}
-                          onClick={() =>
-                            void act(async () => {
-                              if (
-                                !(await confirmDestructive(
-                                  gt`Delete this bot? Its Home files will be kept.`,
-                                ))
-                              )
-                                return;
-                              await commands.remove({ botId: bot.id });
-                              await refresh();
-                              setDetail(null);
-                              openSection("directory");
-                            })
-                          }
-                        >
-                          <Trash2Icon />
-                          <T>Delete bot</T>
-                        </MenuItem>
-                      </MenuPopup>
-                    </Menu>
+                          <MoreHorizontalIcon />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                          <MenuItem
+                            disabled={!commands.canChat || bot.paused}
+                            onClick={() => void act(() => chat(bot.id, "restart-home"))}
+                          >
+                            <RotateCcwIcon />
+                            <T>Restart Home chat</T>
+                          </MenuItem>
+                          <MenuItem disabled={!commands.canWrite} onClick={() => togglePause(bot)}>
+                            {bot.paused ? <PlayCircleIcon /> : <PauseCircleIcon />}
+                            {bot.paused ? <T>Resume bot</T> : <T>Pause bot</T>}
+                          </MenuItem>
+                          <MenuSeparator />
+                          <MenuItem
+                            variant="destructive"
+                            disabled={!commands.canWrite}
+                            onClick={() =>
+                              void act(async () => {
+                                if (
+                                  !(await confirmDestructive(
+                                    gt`Delete this bot? Its Home files will be kept.`,
+                                  ))
+                                )
+                                  return;
+                                await commands.remove({ botId: bot.id });
+                                await refresh();
+                                setDetail(null);
+                                openSection("directory");
+                              })
+                            }
+                          >
+                            <Trash2Icon />
+                            <T>Delete bot</T>
+                          </MenuItem>
+                        </MenuPopup>
+                      </Menu>
+                    </div>
                   </div>
-                </div>
-              </SettingsGroup>
+                </SettingsGroup>
+              ) : null}
 
               <ToggleGroup
                 aria-label={gt`Bot workspace views`}
+                className="max-w-full flex-wrap"
                 value={[section]}
                 onValueChange={(values) => {
                   const next = values[0];
-                  if (next === "home" || next === "schedules" || next === "settings") {
+                  if (
+                    next === "home" ||
+                    next === "schedules" ||
+                    next === "settings" ||
+                    next === "items" ||
+                    next === "memory"
+                  ) {
                     openSection(next, bot.id);
-                  } else if (next === "items") {
-                    openSection("items", bot.id);
                   }
                 }}
               >
@@ -870,120 +911,41 @@ function BotsWorkspace({
                 <Toggle value="schedules">
                   <T>Schedules</T>
                 </Toggle>
+                <Toggle value="memory">
+                  <T context="bot's remembered information">Memory</T>
+                  {pendingMemory > 0 ? (
+                    <Badge variant="warning" size="sm">
+                      {pendingMemory}
+                    </Badge>
+                  ) : null}
+                </Toggle>
                 <Toggle value="settings">
                   <T>Settings</T>
                 </Toggle>
               </ToggleGroup>
 
               {section === "home" ? (
-                <div className="space-y-6">
-                  <BotOverview
-                    key={bot.id}
-                    environmentId={environmentId}
-                    detail={detail}
-                    attention={attention}
-                    attentionCount={botAttentionCounts.get(bot.id) ?? 0}
-                    attentionError={attentionError}
-                    onOpenChat={openThread}
-                    onOpenItem={(work) =>
-                      void navigate({
-                        to: "/bots",
-                        search: { env: environmentId, section: "items", bot: bot.id, work },
-                      })
-                    }
-                    canChat={commands.canChat && !bot.paused && !busy}
-                    onNewChat={() => void act(() => chat(bot.id, "new-chat"))}
-                  />
+                <BotOverview
+                  key={bot.id}
+                  environmentId={environmentId}
+                  detail={detail}
+                  attention={attention}
+                  attentionCount={botAttentionCounts.get(bot.id) ?? 0}
+                  attentionError={attentionError}
+                  onOpenChat={openThread}
+                  onOpenItem={(work) =>
+                    void navigate({
+                      to: "/bots",
+                      search: { env: environmentId, section: "items", bot: bot.id, work },
+                    })
+                  }
+                  canChat={commands.canChat && !bot.paused && !busy}
+                  onNewChat={() => void act(() => chat(bot.id, "new-chat"))}
+                />
+              ) : null}
 
-                  <SettingsSection
-                    title={gt`Home files`}
-                    description={gt`Manage this bot's instructions and memory layers.`}
-                    variant="plain"
-                    headerAction={
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={!environmentProjects.some((p) => p.id === detail.homeProjectId)}
-                          onClick={() =>
-                            void navigate({
-                              to: "/assets",
-                              search: { env: environmentId, project: detail.homeProjectId },
-                            })
-                          }
-                        >
-                          <T>Open asset center</T>
-                        </Button>
-                        <Select
-                          value={homeLayer}
-                          onValueChange={(layer) =>
-                            void navigate({
-                              to: "/bots",
-                              search: {
-                                env: environmentId,
-                                section: "home",
-                                bot: bot.id,
-                                layer: layer ?? undefined,
-                              },
-                              resetScroll: false,
-                            })
-                          }
-                          disabled={!commands.canReadHome}
-                        >
-                          <SelectTrigger size="sm" className="w-56">
-                            <SelectValue placeholder={gt`Choose a file or memory layer`}>
-                              {homeLayerLabel}
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectPopup>
-                            <SelectItem value="soul">
-                              <T>Bot instructions · SOUL.md</T>
-                            </SelectItem>
-                            <SelectItem value="bot">
-                              <T>Bot memory · MEMORY.md</T>
-                            </SelectItem>
-                            <SelectItem value="personal">
-                              <T>Personal memory</T>
-                            </SelectItem>
-                            {detail.grants.map((grant) => (
-                              <SelectItem
-                                key={grant.projectId}
-                                value={`project:${grant.projectId}`}
-                              >
-                                {gt`Project notes · ${{ projectName: projects.find((project) => project.id === grant.projectId)?.title ?? grant.projectId }}`}
-                              </SelectItem>
-                            ))}
-                          </SelectPopup>
-                        </Select>
-                      </div>
-                    }
-                  >
-                    {homeLayer &&
-                    commands.canReadHome &&
-                    (!homeLayer.startsWith("project:") ||
-                      detail.grants.some((grant) => `project:${grant.projectId}` === homeLayer)) ? (
-                      <>
-                        {homeLayer === "bot" ? (
-                          <BotTidyButton environmentId={environmentId} botId={bot.id} />
-                        ) : null}
-                        <BotHomeLayerEditor
-                          key={`${bot.id}:${homeLayer}`}
-                          bot={bot}
-                          layer={homeLayer}
-                          commands={commands}
-                        />
-                      </>
-                    ) : (
-                      <SettingsGroup
-                        className="px-4 py-3.5 text-sm text-muted-foreground"
-                        divided={false}
-                      >
-                        <T>Choose a file or memory layer above to inspect or edit.</T>
-                      </SettingsGroup>
-                    )}
-                  </SettingsSection>
-                </div>
+              {section === "memory" ? (
+                <BotMemoryPage environmentId={environmentId} detail={detail} projects={projects} />
               ) : null}
 
               {section === "items" ? (
@@ -1000,234 +962,39 @@ function BotsWorkspace({
               ) : null}
 
               {section === "settings" ? (
-                <div className="max-w-3xl space-y-8">
-                  <BotProfileForm
-                    key={`profile:${bot.id}`}
-                    variant="settings"
-                    environmentId={environmentId}
-                    bot={bot}
-                    canWrite={commands.canWrite}
-                    submitLabel={gt`Save changes`}
-                    onSave={async (values) => {
-                      await commands.update({ botId: bot.id, ...values });
-                      await refresh();
-                      setDetail(await commands.detail({ botId: bot.id }));
-                      openSection("home", bot.id);
-                    }}
-                  />
-
-                  <BotPolicySettings
-                    key={`policy:${bot.id}`}
-                    environmentId={environmentId}
-                    bot={bot}
-                    onRefresh={async () => {
-                      await refresh();
-                      setDetail(await commands.detail({ botId: bot.id }));
-                    }}
-                  />
-
-                  <BotEmergencyStop
-                    key={`stop:${bot.id}`}
-                    environmentId={environmentId}
-                    bot={bot}
-                    onRefresh={async () => {
-                      await refresh();
-                      setDetail(await commands.detail({ botId: bot.id }));
-                    }}
-                  />
-
-                  <SettingsSection
-                    title={gt`Template`}
-                    description={gt`Save or share a copy of the profile fields only.`}
-                  >
-                    <SettingsRow
-                      title={gt`Personal template`}
-                      control={
-                        <BotTemplateActions
-                          onCopy={setCopyTemplate}
-                          template={{
-                            version: 1,
-                            displayName: bot.displayName,
-                            avatar: bot.avatar,
-                            purpose: bot.purpose,
-                          }}
-                        />
-                      }
-                    />
-                  </SettingsSection>
-
-                  <SettingsSection
-                    title={gt`Project access`}
-                    description={gt`A separate directory uses a Git worktree or, without Git, an empty folder. Direct access lets workers edit the original directory.`}
-                  >
-                    {projects.length === 0 ? (
-                      <SettingsRow title={gt`No projects in this environment.`} />
+                <BotSettings
+                  environmentId={environmentId}
+                  detail={detail}
+                  modelLabel={formatBotModelLabel(bot)}
+                  projects={projects}
+                  canOpenAssets={environmentProjects.some(
+                    (project) => project.id === detail.homeProjectId,
+                  )}
+                  pendingMemory={pendingMemory}
+                  busy={busy}
+                  act={act}
+                  confirmDestructive={confirmDestructive}
+                  onTogglePause={() => togglePause(bot)}
+                  onRefresh={async () => {
+                    await refresh();
+                    setDetail(await commands.detail({ botId: bot.id, includeTidyStatus }));
+                  }}
+                  onRemoved={async () => {
+                    await refresh();
+                    setDetail(null);
+                    openSection("directory");
+                  }}
+                  onCopy={setCopyTemplate}
+                  instructions={
+                    commands.canReadHome ? (
+                      <BotHomeLayerEditor bot={bot} layer="soul" commands={commands} />
                     ) : (
-                      projects.map((project) => {
-                        const mode =
-                          detail.grants.find((grant) => grant.projectId === project.id)?.mode ??
-                          "none";
-                        return (
-                          <SettingsRow
-                            key={project.id}
-                            title={project.title}
-                            control={
-                              <div className="w-full sm:w-48">
-                                <Select
-                                  value={mode}
-                                  disabled={!commands.canWrite || busy}
-                                  onValueChange={(next) => {
-                                    if (next !== "none" && next !== "direct" && next !== "worktree")
-                                      return;
-                                    void act(async () => {
-                                      if (
-                                        next === "direct" &&
-                                        !(await confirmDestructive(
-                                          gt`Allow this bot to work directly in the project directory?`,
-                                        ))
-                                      )
-                                        return;
-                                      if (next === "none" && mode !== "none") {
-                                        const active = await commands.activeWorkers({
-                                          botId: bot.id,
-                                          projectId: project.id,
-                                        });
-                                        const count = active.length;
-                                        if (
-                                          !(await confirmDestructive(
-                                            gt`Revoke access? ${count} active worker runs will not be stopped.`,
-                                          ))
-                                        )
-                                          return;
-                                      }
-                                      await commands.setGrant({
-                                        botId: bot.id,
-                                        projectId: project.id,
-                                        mode: next === "none" ? null : next,
-                                      });
-                                      setDetail(await commands.detail({ botId: bot.id }));
-                                    });
-                                  }}
-                                >
-                                  <SelectTrigger size="sm">
-                                    <SelectValue>
-                                      {mode === "direct" ? (
-                                        <T>Direct access</T>
-                                      ) : mode === "worktree" ? (
-                                        <T>Separate directory</T>
-                                      ) : (
-                                        <T>No access</T>
-                                      )}
-                                    </SelectValue>
-                                  </SelectTrigger>
-                                  <SelectPopup>
-                                    <SelectItem value="none">
-                                      <T>No access</T>
-                                    </SelectItem>
-                                    <SelectItem value="worktree">
-                                      <T>Separate directory</T>
-                                    </SelectItem>
-                                    <SelectItem value="direct">
-                                      <T>Direct access</T>
-                                    </SelectItem>
-                                  </SelectPopup>
-                                </Select>
-                              </div>
-                            }
-                          />
-                        );
-                      })
-                    )}
-                    <div className="px-4 py-3">
-                      <BotActiveWorkers environmentId={environmentId} botId={bot.id} />
-                    </div>
-                  </SettingsSection>
-
-                  <SettingsSection
-                    title={gt`Bot status`}
-                    description={gt`Pausing stops new requests. Running work is not stopped.`}
-                  >
-                    <SettingsRow
-                      title={gt`Archive bot`}
-                      description={gt`Hide this bot without deleting its identity or history. Running workers continue and associated schedules are paused. Restoring leaves the bot paused.`}
-                      control={
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={!commands.canArchive || busy}
-                          onClick={() =>
-                            void act(async () => {
-                              if (
-                                !(await confirmDestructive(
-                                  gt`Archive this bot? Its identity and history are kept. Running workers continue, and associated schedules are paused. Restoring leaves the bot paused.`,
-                                ))
-                              )
-                                return;
-                              await commands.archive({ botId: bot.id, archived: true });
-                              await refresh();
-                              setDetail(null);
-                              openSection("directory");
-                            })
-                          }
-                        >
-                          <T>Archive bot</T>
-                        </Button>
-                      }
-                    />
-                    <SettingsRow
-                      title={bot.paused ? gt`Bot is paused` : gt`Bot is active`}
-                      description={
-                        bot.paused
-                          ? gt`Resume this bot to allow Home chats, rooms, and schedules.`
-                          : gt`Pause this bot to temporarily stop new turns and dispatches.`
-                      }
-                      control={
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!commands.canWrite || busy}
-                          onClick={() =>
-                            void act(async () => {
-                              await commands.update({ botId: bot.id, paused: !bot.paused });
-                              await refresh();
-                              setDetail(await commands.detail({ botId: bot.id }));
-                            })
-                          }
-                        >
-                          {bot.paused ? <T>Resume bot</T> : <T>Pause bot</T>}
-                        </Button>
-                      }
-                    />
-                    <SettingsRow
-                      title={gt`Delete bot`}
-                      description={gt`Removes this bot profile from the environment. Its Home files stay on disk.`}
-                      control={
-                        <Button
-                          size="sm"
-                          variant="destructive-outline"
-                          disabled={!commands.canWrite || busy}
-                          onClick={() =>
-                            void act(async () => {
-                              if (
-                                !(await confirmDestructive(
-                                  gt`Delete this bot? Its Home files will be kept.`,
-                                ))
-                              )
-                                return;
-                              await commands.remove({ botId: bot.id });
-                              await refresh();
-                              setDetail(null);
-                              openSection("directory");
-                            })
-                          }
-                        >
-                          <T>Delete bot</T>
-                        </Button>
-                      }
-                    />
-                  </SettingsSection>
-                </div>
+                      <p role="status">
+                        <T>Unavailable</T>
+                      </p>
+                    )
+                  }
+                />
               ) : null}
             </div>
           ) : null}
@@ -1290,6 +1057,118 @@ function BotsWorkspace({
         />
       ) : null}
     </SidebarInset>
+  );
+}
+
+function BotMemoryPage({
+  environmentId,
+  detail,
+  projects,
+}: {
+  environmentId: EnvironmentId;
+  detail: BotDetail;
+  projects: readonly { id: ProjectId; title: string }[];
+}) {
+  const gt = useGT();
+  const { layer: requestedLayer, tab } = useSearch({ from: "/_chat/bots" });
+  const navigate = useNavigate();
+  const commands = useBotCommands(environmentId);
+  const { bot } = detail;
+  const filesOnly = commands.canReadHome && (!commands.canTidy || bot.paused);
+  const layer = requestedLayer ?? (filesOnly ? "bot" : undefined);
+  const memory = { env: environmentId, section: "memory", bot: bot.id } as const;
+  const openFile = (target: string) =>
+    void navigate({ to: "/bots", search: { ...memory, layer: target } });
+  const layers = [
+    { id: "bot", label: gt`Bot memory · MEMORY.md` },
+    { id: "personal", label: gt`Personal memory` },
+    ...detail.grants.map(({ projectId }) => ({
+      id: `project:${projectId}`,
+      label: gt`Project notes · ${{ projectName: projects.find((p) => p.id === projectId)?.title ?? projectId }}`,
+    })),
+  ];
+  const selected = layers.find((item) => item.id === layer);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {layer && (!filesOnly || layer !== "bot") ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void navigate({ to: "/bots", search: { ...memory, tab: "memory" } })}
+          >
+            <ArrowLeftIcon />
+            <T>Back to memory</T>
+          </Button>
+        ) : (
+          <h2 className="text-lg font-semibold">
+            <T>Bot memory</T>
+          </h2>
+        )}
+        {commands.canReadHome ? (
+          <Select
+            value={selected?.id ?? null}
+            onValueChange={(id) => {
+              if (id) openFile(id);
+            }}
+          >
+            <SelectTrigger size="sm" className="max-w-full sm:max-w-80">
+              <SelectValue placeholder={gt`Memory files`}>{selected?.label}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {layers.map(({ id, label }) => (
+                <SelectItem key={id} value={id}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        ) : null}
+      </div>
+      {bot.paused ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm">
+            <T>
+              Memory upkeep is unavailable while this bot is paused. After resuming the bot, save
+              the strategy again to enable it.
+            </T>
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void navigate({
+                to: "/bots",
+                search: { env: environmentId, section: "settings", bot: bot.id, panel: "status" },
+              })
+            }
+          >
+            {gt`Bot status`}
+          </Button>
+        </div>
+      ) : filesOnly ? (
+        <p className="text-sm text-muted-foreground">
+          <T>You do not have permission to manage memory tidy.</T>
+        </p>
+      ) : null}
+      {layer ? (
+        selected && commands.canReadHome ? (
+          <BotHomeLayerEditor key={layer} bot={bot} layer={layer} commands={commands} />
+        ) : (
+          <p role="alert" className="text-sm text-muted-foreground">
+            <T>This memory file is unavailable or you no longer have access.</T>
+          </p>
+        )
+      ) : !bot.paused ? (
+        <BotMemoryWorkspace
+          environmentId={environmentId}
+          botId={bot.id}
+          botName={bot.displayName}
+          initialTab={tab}
+          onEdit={commands.canReadHome ? () => openFile("bot") : undefined}
+        />
+      ) : null}
+    </div>
   );
 }
 

@@ -531,12 +531,17 @@ export const makeTidyChanges = Effect.gen(function* () {
     const rows = yield* sql<{
       bot_id: string;
       batch_id: string;
+      created_at: string;
       count: number;
       conflicts: number;
-    }>`SELECT bot_id, batch_id, COUNT(*) AS count, SUM(CASE WHEN kind = 'update' THEN 1 ELSE 0 END) AS conflicts FROM bot_tidy_changes WHERE status = 'pending' AND mode != 'auto' GROUP BY bot_id, batch_id`;
+    }>`SELECT bot_id, batch_id, MIN(created_at) AS created_at, COUNT(*) AS count,
+         SUM(CASE WHEN kind = 'update' THEN 1 ELSE 0 END) AS conflicts
+       FROM bot_tidy_changes WHERE status = 'pending' AND mode != 'auto'
+       GROUP BY bot_id, batch_id ORDER BY MAX(seq) DESC`;
     return rows.map((row) => ({
       botId: BotId.make(row.bot_id),
       batchId: row.batch_id,
+      createdAt: row.created_at,
       count: row.count,
       conflicts: row.conflicts,
     }));

@@ -39,6 +39,48 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect(
+    "fences uncertain historical local worker results without replaying settled or remote work",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 159 });
+        yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at) VALUES ('bot', 'create', 'bot', 'Bot', '', '', '{}', 'full-access', '2026')`;
+        yield* sql`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES ('bot', 'project', 'direct')`;
+        yield* sql`INSERT INTO bot_work (id, command_id, bot_id, project_id, data) VALUES ('sourced', 'sourced', 'bot', 'project', '{"source":{"kind":"thread","threadId":"source"}}'), ('local', 'local', 'bot', 'project', '{"source":null}')`;
+        yield* sql`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, delivered, request) VALUES ('pending', 'sourced', 'pending', 'pending-message', 'pending', 0, '{}'), ('undelivered', 'sourced', 'undelivered', 'undelivered-message', 'completed', 0, '{}'), ('delivered', 'sourced', 'delivered', 'delivered-message', 'completed', 1, '{}'), ('bot-remote-dispatch:remote', 'sourced', 'remote', 'remote-message', 'pending', 0, '{}'), ('local', 'local', 'local', 'local-message', 'pending', 0, '{}')`;
+        yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES ('missing', 'sourced', 'delivered', 'missing-message', 'Continue'), ('active', 'sourced', 'undelivered', 'active-message', 'Continue'), ('settled', 'sourced', 'delivered', 'settled-message', 'Continue'), ('remote-instruction', 'sourced', 'remote', 'remote-instruction-message', 'Continue'), ('local-instruction', 'local', 'local', 'local-instruction-message', 'Continue')`;
+        yield* sql`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, delivered, request) VALUES ('Bot-remote-dispatch:mixed', 'sourced', 'mixed', 'mixed-message', 'pending', 0, '{}'), ('bOt-remote-dispatch:settled', 'sourced', 'mixed-settled', 'mixed-settled-message', 'completed', 1, '{}')`;
+        yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES ('mixed-instruction', 'sourced', 'mixed-settled', 'mixed-instruction-message', 'Continue')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json) VALUES ('active-run', 'undelivered', 1, 'test', 'running', '2026', '{"userMessageId":"active-message"}'), ('settled-run', 'delivered', 1, 'test', 'completed', '2026', '{"userMessageId":"settled-message"}')`;
+        yield* sql`DELETE FROM bot_project_grants WHERE bot_id = 'bot' AND project_id = 'project'`;
+        yield* sql`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES ('bot', 'project', 'direct')`;
+        yield* runMigrations();
+        assert.deepStrictEqual(
+          yield* sql`SELECT command_id, invalidated, delivered FROM bot_work_workers ORDER BY command_id`,
+          [
+            { command_id: "Bot-remote-dispatch:mixed", invalidated: 1, delivered: 0 },
+            { command_id: "bOt-remote-dispatch:settled", invalidated: 0, delivered: 1 },
+            { command_id: "bot-remote-dispatch:remote", invalidated: 0, delivered: 0 },
+            { command_id: "delivered", invalidated: 0, delivered: 1 },
+            { command_id: "local", invalidated: 0, delivered: 0 },
+            { command_id: "pending", invalidated: 1, delivered: 0 },
+            { command_id: "undelivered", invalidated: 1, delivered: 0 },
+          ],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT command_id, state, invalidated FROM bot_worker_instructions ORDER BY command_id`,
+          [
+            { command_id: "active", state: "pending", invalidated: 1 },
+            { command_id: "local-instruction", state: "pending", invalidated: 0 },
+            { command_id: "missing", state: "pending", invalidated: 1 },
+            { command_id: "mixed-instruction", state: "pending", invalidated: 1 },
+            { command_id: "remote-instruction", state: "pending", invalidated: 0 },
+            { command_id: "settled", state: "legacy", invalidated: 0 },
+          ],
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect("installs a fresh database through the merged migration head", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* runMigrations(), migrationManifest);

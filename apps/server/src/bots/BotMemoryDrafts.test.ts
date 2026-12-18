@@ -20,6 +20,7 @@ import instructionsMigration from "../persistence/Migrations/148_BotWorkerReserv
 import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
 import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
 import { queuedActionsMigration } from "../persistence/Migrations/158_BotWorkerQueue.ts";
+import workerResults from "../persistence/Migrations/160_BotWorkerResults.ts";
 import { memoryDraftMigration } from "../persistence/Migrations/BotMemoryDraftSchema.ts";
 import { invalidateMemoryDrafts, makeBotMemoryDrafts } from "./BotMemoryDrafts.ts";
 import { makeBotHome } from "./BotHome.ts";
@@ -41,6 +42,7 @@ it.effect(
       yield* memoryDraftMigration;
       yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, status TEXT, payload_json TEXT, requested_at TEXT, provider_thread_id TEXT)`;
+      yield* workerResults;
       yield* sql`CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT, thread_id TEXT, provider_thread_id TEXT, run_attempt_id TEXT, ordinal INTEGER, status TEXT, payload_json TEXT)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT, thread_id TEXT, run_id TEXT, provider_turn_id TEXT, ordinal INTEGER, type TEXT, status TEXT, payload_json TEXT)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_messages (message_id TEXT, thread_id TEXT, run_id TEXT, role TEXT, created_at TEXT, updated_at TEXT, payload_json TEXT)`;

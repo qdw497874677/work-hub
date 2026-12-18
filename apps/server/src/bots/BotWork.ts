@@ -91,6 +91,7 @@ type WorkerRow = {
   request: string;
   model_selection: string | null;
   runtime_mode: string | null;
+  invalidated: number;
 };
 type InstructionRow = {
   command_id: string;
@@ -98,7 +99,24 @@ type InstructionRow = {
   thread_id: string;
   message_id: string;
   text: string;
+  state: "legacy" | BotWorker["state"];
+  run_id: string | null;
+  result: string | null;
+  delivered: number;
+  delivery_error: string | null;
+  invalidated: number;
 };
+type CurrentWorkerRow = Pick<
+  WorkerRow,
+  | "thread_id"
+  | "message_id"
+  | "run_id"
+  | "state"
+  | "result"
+  | "delivery_error"
+  | "delivered"
+  | "invalidated"
+>;
 const encodeKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const key = (...parts: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(encodeKey(parts)).digest("hex");
@@ -164,13 +182,60 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
       });
     return bot;
   });
+  const deliverWorkerResult = Effect.fn("BotWork.deliverWorkerResult")(function* (input: {
+    work: BotWork;
+    row: WorkerRow;
+    commandId: string;
+    instruction: boolean;
+    runId: RunId;
+    result: string;
+    source: BotWorkSource;
+  }) {
+    const request = yield* decodeDispatch(input.row.request).pipe(
+      Effect.mapError(unavailable("Decode dispatch")),
+    );
+    return yield* deps.withAdmission(
+      Effect.gen(function* () {
+        const current = input.instruction
+          ? yield* sql<{
+              invalidated: number;
+            }>`SELECT invalidated FROM bot_worker_instructions WHERE command_id = ${input.commandId}`
+          : yield* sql<{
+              invalidated: number;
+            }>`SELECT invalidated FROM bot_work_workers WHERE command_id = ${input.commandId}`;
+        if (
+          !current[0] ||
+          current[0].invalidated ||
+          (yield* Effect.result(authorize(input.work, request.mode === "direct")))._tag ===
+            "Failure"
+        )
+          return null;
+        return yield* deps
+          .deliverResult({
+            source: input.source,
+            workId: input.work.id,
+            botId: input.work.botId,
+            threadId: ThreadId.make(input.row.thread_id),
+            runId: input.runId,
+            result: input.result,
+            commandId: CommandId.make(
+              `${input.instruction ? "bot-worker-instruction-delivery" : "bot-worker-delivery"}:${key(input.commandId)}`,
+            ),
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({ ok: false as const, reason: "Result delivery failed." })),
+          );
+      }),
+    );
+  });
   const review = Effect.fn("BotWork.review")(function* (work: BotWork) {
     if (work.status === "waiting-owner" || work.status === "done" || work.status === "cancelled")
       return undefined;
     const workers =
       yield* sql<WorkerRow>`SELECT * FROM bot_work_workers WHERE work_id = ${work.id} ORDER BY rowid DESC LIMIT 201`;
     if (workers.length === 0 || workers.length > 200) return undefined;
-    if (workers[0]?.state === "failed" && workers[0].run_id === null) return undefined;
+    if (workers[0]?.state === "failed" && workers[0].run_id === null && !workers[0].invalidated)
+      return undefined;
     const project = yield* projects
       .getById(work.projectId)
       .pipe(Effect.mapError(unavailable("Read project")));
@@ -188,32 +253,52 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
       ordinal: number;
     }> = [];
     for (const row of workers) {
-      if (row.state === "failed" && row.run_id === null) continue;
       const threadId = ThreadId.make(row.thread_id);
       const instructions =
         yield* sql<InstructionRow>`SELECT * FROM bot_worker_instructions WHERE work_id = ${work.id} AND thread_id = ${threadId} ORDER BY rowid DESC LIMIT 201`;
       if (instructions.length > 200) return undefined;
-      const messageId = MessageId.make(instructions[0]?.message_id ?? row.message_id);
-      const { runs } = yield* threads
+      if (row.state === "failed" && row.run_id === null && instructions.length === 0) continue;
+      const latestInstruction = instructions[0];
+      const invalidated = latestInstruction ? latestInstruction.invalidated : row.invalidated;
+      const messageId = MessageId.make(latestInstruction?.message_id ?? row.message_id);
+      const records = yield* threads
         .getThreadRecords(threadId, ["runs"], {
           latestRunLimit: 201,
           runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
         })
-        .pipe(Effect.mapError(unavailable("Read worker runs")));
+        .pipe(Effect.result);
+      if (records._tag === "Failure") {
+        const error = records.failure;
+        if (
+          invalidated &&
+          row.run_id === null &&
+          isProjectionError(error) &&
+          isProjectionThreadNotFound(error.cause) &&
+          error.cause.threadId === threadId &&
+          !(yield* threads.hasReceipt(botWorkerIds(CommandId.make(row.command_id)).launchCommand))
+        )
+          continue;
+        return yield* unavailable("Read worker runs")(error);
+      }
+      const { runs } = records.success;
       const runMessages = new Set(runs.map((run) => run.userMessageId));
       if (
-        !runMessages.has(MessageId.make(row.message_id)) ||
-        instructions.some((instruction) => !runMessages.has(MessageId.make(instruction.message_id)))
+        (!row.invalidated && !runMessages.has(MessageId.make(row.message_id))) ||
+        instructions.some(
+          (instruction) =>
+            !instruction.invalidated && !runMessages.has(MessageId.make(instruction.message_id)),
+        )
       )
         return undefined;
-      const latest = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-      if (!latest || latest.userMessageId !== messageId) return undefined;
       if (
         runs.some((run) =>
           ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
         )
       )
         return undefined;
+      if (invalidated) continue;
+      const latest = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+      if (!latest || latest.userMessageId !== messageId) return undefined;
       candidates.push({
         threadId,
         messageId,
@@ -288,7 +373,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
       data: string;
     }>`SELECT data FROM bot_work_events WHERE work_id = ${id} ORDER BY rowid`;
     const rows =
-      yield* sql<WorkerRow>`SELECT * FROM bot_work_workers WHERE work_id = ${id} ORDER BY rowid`;
+      yield* sql<CurrentWorkerRow>`SELECT * FROM bot_worker_current WHERE work_id = ${id} ORDER BY worker_rowid`;
     const workers = yield* Effect.forEach(rows, (r) =>
       Effect.gen(function* () {
         const shell = yield* threads
@@ -300,6 +385,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
           runId: r.run_id ? RunId.make(r.run_id) : null,
           state: r.state,
           result: r.result,
+          ...(r.invalidated ? { resultInvalidated: true as const } : {}),
           deliveryError: r.delivery_error,
           pullRequests: shell?.pullRequests ?? [],
         } satisfies BotWorker;
@@ -470,12 +556,21 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
             if (
               r.state === "pending" &&
               r.run_id === null &&
+              !r.invalidated &&
               isProjectionError(error) &&
               isProjectionThreadNotFound(error.cause) &&
               error.cause.threadId === threadId &&
               !(yield* threads.hasReceipt(botWorkerIds(CommandId.make(r.command_id)).launchCommand))
             )
               return [{ workId: BotWorkId.make(r.work_id), threadId, runId: null }];
+            if (
+              r.invalidated &&
+              r.run_id === null &&
+              isProjectionError(error) &&
+              isProjectionThreadNotFound(error.cause) &&
+              !(yield* threads.hasReceipt(botWorkerIds(CommandId.make(r.command_id)).launchCommand))
+            )
+              return [];
             return yield* unavailable("Read worker runs")(error);
           }
           const records = result.success;
@@ -485,8 +580,10 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
             ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
           );
           const missing = [
-            r.message_id,
-            ...instructions.map((instruction) => instruction.message_id),
+            ...(r.invalidated ? [] : [r.message_id]),
+            ...instructions
+              .filter((instruction) => !instruction.invalidated)
+              .map((instruction) => instruction.message_id),
           ].some((messageId) => !records.runs.some((run) => run.userMessageId === messageId));
           if (active.length === 0 && missing)
             return [{ workId: BotWorkId.make(r.work_id), threadId, runId: null }];
@@ -522,8 +619,8 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         WHERE b.bot_id != ${botId} AND NOT (w.state = 'failed' AND w.run_id IS NULL)
           AND (
             EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = w.thread_id AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
-            OR NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = w.thread_id AND json_extract(r.payload_json, '$.userMessageId') = w.message_id)
-            OR EXISTS (SELECT 1 FROM bot_worker_instructions i WHERE i.thread_id = w.thread_id AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = w.thread_id AND json_extract(r.payload_json, '$.userMessageId') = i.message_id))
+            OR (w.invalidated = 0 AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = w.thread_id AND json_extract(r.payload_json, '$.userMessageId') = w.message_id))
+            OR EXISTS (SELECT 1 FROM bot_worker_instructions i WHERE i.thread_id = w.thread_id AND i.invalidated = 0 AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = w.thread_id AND json_extract(r.payload_json, '$.userMessageId') = i.message_id))
           )`;
       for (const row of rows) occupied.add(ThreadId.make(row.thread_id));
       if (occupied.size >= deviceLimit) return "Device worker limit reached.";
@@ -578,6 +675,11 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         yield* sql`UPDATE bot_work_workers SET run_id = ${run.runId} WHERE command_id = ${input.commandId}`;
       return { threadId, runId: run?.runId ?? null };
     }
+    if (prior[0]?.invalidated)
+      return yield* new BotError({
+        reason: "forbidden",
+        detail: "Worker authorization was revoked.",
+      });
     if (work.status === "done" || work.status === "cancelled")
       return yield* new BotError({ reason: "conflict", detail: "Work is closed." });
     if (owner && !prior[0] && (yield* queuedWorkers(work.id)) > 0)
@@ -696,6 +798,11 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
             reason: "conflict",
             detail: "Instruction command is already bound to another request.",
           });
+        if (prior[0]?.invalidated)
+          return yield* new BotError({
+            reason: "forbidden",
+            detail: "Instruction authorization was revoked.",
+          });
         if (
           (work.status === "done" || work.status === "cancelled") &&
           (!prior[0] || !(yield* threads.hasReceipt(input.commandId)))
@@ -703,7 +810,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
           return yield* new BotError({ reason: "conflict", detail: "Work is closed." });
         if (!prior[0]) {
           yield* requireSlot(work.botId, input.threadId);
-          yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES (${input.commandId}, ${work.id}, ${input.threadId}, ${messageId}, ${input.text})`;
+          yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state) VALUES (${input.commandId}, ${work.id}, ${input.threadId}, ${messageId}, ${input.text}, 'pending')`;
         }
         const result = yield* threads
           .sendToThread({
@@ -790,7 +897,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
       Effect.gen(function* () {
         const roomThreadIds = yield* reconcileOwnerAnswersLocked();
         const instructions =
-          yield* sql<InstructionRow>`SELECT * FROM bot_worker_instructions ORDER BY rowid`;
+          yield* sql<InstructionRow>`SELECT * FROM bot_worker_instructions WHERE state = 'pending' AND invalidated = 0 ORDER BY rowid`;
         for (const instruction of instructions) {
           const records = yield* threads
             .getThreadRecords(ThreadId.make(instruction.thread_id), ["runs"])
@@ -809,7 +916,7 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         }
         yield* sql`UPDATE bot_work_workers SET delivery_error = 'Worker run was stopped or cancelled.' WHERE state = 'stopped' AND delivery_error IS NULL`;
         const rows =
-          yield* sql<WorkerRow>`SELECT * FROM bot_work_workers WHERE state = 'pending' OR (state = 'completed' AND delivered = 0)`;
+          yield* sql<WorkerRow>`SELECT * FROM bot_work_workers WHERE (state = 'pending' AND invalidated = 0) OR (state = 'completed' AND delivered = 0 AND invalidated = 0 AND result IS NOT NULL)`;
         for (const row of rows) {
           const work = yield* read(BotWorkId.make(row.work_id));
           let found =
@@ -850,7 +957,9 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
                     ? "Worker run failed."
                     : found.state === "stopped"
                       ? "Worker run was stopped or cancelled."
-                      : null;
+                      : found.reply === null
+                        ? "Worker completed without a final result."
+                        : null;
                 yield* sql`UPDATE bot_work_workers SET state = ${found.state}, run_id = ${found.runId}, result = ${found.reply}, delivery_error = ${failure} WHERE command_id = ${row.command_id} AND state = 'pending'`;
                 if (found.state === "completed")
                   yield* sql`INSERT OR IGNORE INTO bot_work_events (command_id, work_id, data) VALUES (${event.commandId}, ${work.id}, ${eventData})`;
@@ -864,11 +973,14 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
                 ? "Worker run failed."
                 : found.state === "stopped"
                   ? "Worker run was stopped or cancelled."
-                  : null;
+                  : found.reply === null
+                    ? "Worker completed without a final result."
+                    : null;
           } else if (found) {
             yield* sql`UPDATE bot_work_workers SET run_id = ${found.runId} WHERE command_id = ${row.command_id}`;
           }
-          if (row.state !== "completed" || row.delivered || !row.run_id) continue;
+          if (row.state !== "completed" || row.delivered || row.invalidated || !row.run_id)
+            continue;
           if (row.result === null) {
             yield* sql`UPDATE bot_work_workers SET delivery_error = 'Worker completed without a final result.' WHERE command_id = ${row.command_id}`;
             continue;
@@ -880,33 +992,112 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
           const source = work.source;
           const runId = RunId.make(row.run_id);
           const result = row.result;
-          const outcome = yield* deps.withAdmission(
-            Effect.gen(function* () {
-              if ((yield* Effect.result(deps.requireActive(work.botId)))._tag === "Failure")
-                return null;
-              return yield* deps
-                .deliverResult({
-                  source,
-                  workId: work.id,
-                  botId: work.botId,
-                  threadId: ThreadId.make(row.thread_id),
-                  runId,
-                  result,
-                  commandId: CommandId.make(`bot-worker-delivery:${key(row.command_id)}`),
-                })
-                .pipe(
-                  Effect.orElseSucceed(() => ({
-                    ok: false as const,
-                    reason: "Result delivery failed.",
-                  })),
-                );
-            }),
-          );
+          const outcome = yield* deliverWorkerResult({
+            work,
+            row,
+            commandId: row.command_id,
+            instruction: false,
+            source,
+            runId,
+            result,
+          });
           if (outcome === null) continue;
           if (outcome.ok)
             yield* sql`UPDATE bot_work_workers SET delivered = 1, delivery_error = NULL WHERE command_id = ${row.command_id}`;
           else
             yield* sql`UPDATE bot_work_workers SET delivery_error = ${outcome.reason} WHERE command_id = ${row.command_id}`;
+        }
+        const followups =
+          yield* sql<InstructionRow>`SELECT * FROM bot_worker_instructions WHERE invalidated = 0 AND (state = 'pending' OR (state = 'completed' AND delivered = 0 AND result IS NOT NULL)) ORDER BY rowid`;
+        const blocked = new Set<string>();
+        const deliveryBlocked = new Set<string>();
+        for (const instruction of followups) {
+          if (blocked.has(instruction.thread_id)) continue;
+          const work = yield* read(BotWorkId.make(instruction.work_id));
+          const initial = yield* worker(work.id, ThreadId.make(instruction.thread_id));
+          if (instruction.state === "pending") {
+            const found = yield* botThreads
+              .findRun(ThreadId.make(instruction.thread_id), MessageId.make(instruction.message_id))
+              .pipe(Effect.orElseSucceed(() => null));
+            if (!found || found.state === "pending") {
+              if (found)
+                yield* sql`UPDATE bot_worker_instructions SET run_id = ${found.runId} WHERE command_id = ${instruction.command_id}`;
+              blocked.add(instruction.thread_id);
+              continue;
+            }
+            const failure =
+              found.state === "failed"
+                ? "Worker run failed."
+                : found.state === "stopped"
+                  ? "Worker run was stopped or cancelled."
+                  : found.reply === null
+                    ? "Worker completed without a final result."
+                    : null;
+            const event = yield* encodeEvent({
+              commandId: CommandId.make(
+                `bot-worker-instruction-result:${key(instruction.command_id)}`,
+              ),
+              kind: "result",
+              text: found.reply ?? "",
+              createdAt: DateTime.formatIso(yield* DateTime.now),
+            }).pipe(Effect.mapError(unavailable("Encode work event")));
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`UPDATE bot_worker_instructions SET state = ${found.state}, run_id = ${found.runId}, result = ${found.reply}, delivery_error = ${failure} WHERE command_id = ${instruction.command_id} AND state = 'pending'`;
+                if (found.state === "completed")
+                  yield* sql`INSERT OR IGNORE INTO bot_work_events (command_id, work_id, data) VALUES (${`bot-worker-instruction-result:${key(instruction.command_id)}`}, ${work.id}, ${event})`;
+              }),
+            );
+            instruction.state = found.state;
+            instruction.run_id = found.runId;
+            instruction.result = found.reply;
+          }
+          if (
+            instruction.state !== "completed" ||
+            instruction.delivered ||
+            instruction.invalidated ||
+            !instruction.run_id
+          )
+            continue;
+          if (instruction.result === null) {
+            yield* sql`UPDATE bot_worker_instructions SET delivery_error = 'Worker completed without a final result.' WHERE command_id = ${instruction.command_id}`;
+            continue;
+          }
+          if (
+            deliveryBlocked.has(instruction.thread_id) ||
+            (initial.state === "pending" && !initial.invalidated) ||
+            (initial.state === "completed" &&
+              initial.result !== null &&
+              !initial.delivered &&
+              !initial.invalidated &&
+              work.source !== null)
+          ) {
+            deliveryBlocked.add(instruction.thread_id);
+            continue;
+          }
+          if (work.source === null) {
+            yield* sql`UPDATE bot_worker_instructions SET delivered = 1, delivery_error = NULL WHERE command_id = ${instruction.command_id}`;
+            continue;
+          }
+          const source = work.source;
+          const result = instruction.result;
+          const runId = RunId.make(instruction.run_id);
+          const outcome = yield* deliverWorkerResult({
+            work,
+            row: initial,
+            commandId: instruction.command_id,
+            instruction: true,
+            source,
+            runId,
+            result,
+          });
+          if (outcome?.ok)
+            yield* sql`UPDATE bot_worker_instructions SET delivered = 1, delivery_error = NULL WHERE command_id = ${instruction.command_id}`;
+          else {
+            if (outcome)
+              yield* sql`UPDATE bot_worker_instructions SET delivery_error = ${outcome.reason} WHERE command_id = ${instruction.command_id}`;
+            deliveryBlocked.add(instruction.thread_id);
+          }
         }
         return roomThreadIds;
       }),

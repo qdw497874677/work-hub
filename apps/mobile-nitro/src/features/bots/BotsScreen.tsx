@@ -924,9 +924,14 @@ function Work(props: WorkspaceProps & { readonly workId: BotWorkId }) {
       ) : null}
       {workers.map((worker) => (
         <View key={worker.threadId} layout={{ gap: 8 }}>
-          <Line muted text={worker.state} />
+          <Line
+            muted
+            text={worker.resultInvalidated ? m(msg("Result authorization expired")) : worker.state}
+          />
           {worker.result ? <Line text={worker.result} /> : null}
-          {worker.deliveryError ? <Line text={worker.deliveryError} /> : null}
+          {worker.deliveryError && !worker.resultInvalidated ? (
+            <Line text={worker.deliveryError} />
+          ) : null}
           {worker.pullRequests.map((pr) => (
             <Line
               key={`${pr.host}:${pr.repository}:${pr.number}`}

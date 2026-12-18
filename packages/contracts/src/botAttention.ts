@@ -164,6 +164,7 @@ export const BotAttentionSnapshot = Schema.Struct({
       Schema.Struct({
         botId: BotId,
         batchId: Schema.String,
+        createdAt: Schema.optionalKey(IsoDateTime),
         count: Schema.Int,
         conflicts: Schema.Int,
       }),

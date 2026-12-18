@@ -3333,7 +3333,9 @@ export const layerWsRpc = (
         [WS_METHODS.botsCoordinate]: (input) =>
           Effect.flatMap(bots, (service) => service.coordinate(input)),
         [WS_METHODS.botsDetail]: (input) =>
-          Effect.flatMap(bots, (service) => service.detail(input)),
+          Effect.flatMap(bots, (service) =>
+            service.detail(input, tidyClient && input.includeTidyStatus ? currentSessionId : null),
+          ),
         [WS_METHODS.botsCreate]: (input) =>
           Effect.flatMap(bots, (service) => service.create(input)),
         [WS_METHODS.botsUpdate]: (input) =>

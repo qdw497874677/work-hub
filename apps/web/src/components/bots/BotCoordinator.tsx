@@ -322,7 +322,12 @@ export function BotCoordinator({
                           onClick={() =>
                             void navigate({
                               to: "/bots",
-                              search: { env: environmentId, section: "settings", bot: bot.id },
+                              search: {
+                                env: environmentId,
+                                section: "settings",
+                                panel: "access",
+                                bot: bot.id,
+                              },
                             })
                           }
                         >

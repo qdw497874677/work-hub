@@ -8,6 +8,8 @@ import work from "../persistence/Migrations/134_BotWork.ts";
 import scheduleResults from "../persistence/Migrations/136_BotScheduleResults.ts";
 import actionStore from "../persistence/Migrations/137_BotActionStore.ts";
 import ownerAnswers from "../persistence/Migrations/138_BotWorkOwnerAnswers.ts";
+import instructions from "../persistence/Migrations/148_BotWorkerReservations.ts";
+import workerResults from "../persistence/Migrations/160_BotWorkerResults.ts";
 import { readBotAttentionFailures } from "./BotAttention.ts";
 
 it.effect(
@@ -18,6 +20,9 @@ it.effect(
       yield* profiles;
       yield* rooms;
       yield* work;
+      yield* instructions;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT, payload_json TEXT)`;
+      yield* workerResults;
       yield* sql`CREATE TABLE bot_schedule_bindings (task_id TEXT PRIMARY KEY)`;
       yield* sql`CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY)`;
       yield* scheduleResults;
@@ -78,7 +83,15 @@ it.effect(
       expect(snapshot.pausedRoots).toEqual([
         { id: "root", roomId: "room", roomName: "Room", groupName: "Group", reason: null },
       ]);
-      yield* sql`UPDATE bot_work_workers SET delivered = 1, delivery_error = NULL`;
+      yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state, delivery_error)
+        VALUES ('follow', 'work-a', 'thread-a', 'message-b', 'private', 'failed', 'private failure')`;
+      expect((yield* readBotAttentionFailures()).failures[0]).toMatchObject({
+        kind: "work",
+        reason: "run",
+        threadId: "thread-a",
+      });
+      yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state, delivered)
+        VALUES ('retry', 'work-a', 'thread-a', 'message-c', 'retry', 'completed', 1)`;
       yield* sql`UPDATE bot_schedule_results SET state = 'delivered', error = NULL`;
       yield* sql`UPDATE bot_action_store SET error = NULL`;
       yield* sql`UPDATE bot_work_owner_answers SET delivered = 1`;

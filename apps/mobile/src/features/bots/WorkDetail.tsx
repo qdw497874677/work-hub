@@ -108,9 +108,11 @@ export function WorkDetail({
           ) : null}
           {result.value.workers.map((worker) => (
             <View key={worker.threadId} className="gap-2 rounded-xl bg-grouped-card p-4">
-              <Text className="font-t3-medium text-foreground">{worker.state}</Text>
+              <Text className="font-t3-medium text-foreground">
+                {worker.resultInvalidated ? gt`Result authorization expired` : worker.state}
+              </Text>
               {worker.result ? <Text className="text-foreground">{worker.result}</Text> : null}
-              {worker.deliveryError ? (
+              {worker.deliveryError && !worker.resultInvalidated ? (
                 <Text className="text-danger-foreground">{worker.deliveryError}</Text>
               ) : null}
               <Button label={gt`Open thread`} onPress={() => openThread(worker.threadId)} />

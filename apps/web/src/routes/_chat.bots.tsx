@@ -8,9 +8,13 @@ const sections = [
   "create",
   "home",
   "items",
+  "memory",
   "settings",
   "schedules",
 ] as const;
+
+const settingsPanels = ["profile", "soul", "workers", "access", "template", "status"] as const;
+const memoryTabs = ["settings", "memory", "pending", "history", "run"] as const;
 
 type BotSearch = {
   env?: string | undefined;
@@ -20,6 +24,8 @@ type BotSearch = {
   root?: string | undefined;
   work?: string | undefined;
   layer?: string | undefined;
+  panel?: (typeof settingsPanels)[number] | undefined;
+  tab?: (typeof memoryTabs)[number] | undefined;
 };
 
 function target(value: unknown) {
@@ -42,19 +48,30 @@ export const Route = createFileRoute("/_chat/bots")({
     if (
       section === "items" ||
       section === "home" ||
+      section === "memory" ||
       section === "settings" ||
       section === "schedules"
     ) {
       const bot = target(raw.bot);
       if (!bot) return { env };
-      const layer = section === "home" ? target(raw.layer) : undefined;
-      if (
-        layer === "soul" ||
-        layer === "bot" ||
-        layer === "personal" ||
-        (layer?.startsWith("project:") && layer.slice("project:".length).trim())
-      ) {
-        return { env, section, bot, layer };
+      if (section === "settings") {
+        const panel = settingsPanels.find((name) => name === raw.panel);
+        return { env, section, bot, panel };
+      }
+      if (section === "home" || section === "memory") {
+        // Preserve bookmarks for the file picker that used to live on Overview.
+        const layer = target(raw.layer);
+        if (layer === "soul") return { env, section: "settings", bot, panel: "soul" };
+        if (
+          layer === "bot" ||
+          layer === "personal" ||
+          (layer?.startsWith("project:") && layer.slice("project:".length).trim())
+        ) {
+          return { env, section: "memory", bot, layer };
+        }
+        if (section === "memory") {
+          return { env, section, bot, tab: memoryTabs.find((name) => name === raw.tab) };
+        }
       }
       return { env, section, bot, ...(section === "items" ? { work: target(raw.work) } : {}) };
     }

@@ -8,6 +8,7 @@ import {
 import { pickModelSelection } from "@t3tools/shared/model";
 import { MAX_BOT_WORKER_LIMIT } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
+import { Equal } from "effect";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -21,9 +22,11 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
+import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { useBotCommands } from "./botCommands";
+import { useBotDraftGuard } from "./useBotDraftGuard";
 
 export function BotPolicySettings({
   environmentId,
@@ -47,6 +50,7 @@ export function BotPolicySettings({
   const [limit, setLimit] = useState(() => snapshot.policy.workerLimit?.toString() ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const model = draft.workerModel ?? bot.modelSelection;
   const selectedProvider = entries.find((entry) => entry.instanceId === model.instanceId);
   const selectedModelName =
@@ -64,6 +68,11 @@ export function BotPolicySettings({
     limit === "" ||
     (/^\d+$/.test(limit) && Number(limit) >= 1 && Number(limit) <= MAX_BOT_WORKER_LIMIT);
   const stale = (bot.policyRevision ?? 0) !== snapshot.revision;
+  const dirty =
+    limit !== (snapshot.policy.workerLimit?.toString() ?? "") ||
+    draft.inspections !== snapshot.policy.inspections ||
+    !Equal.equals(draft.workerModel, snapshot.policy.workerModel);
+  useBotDraftGuard(dirty, gt`Leave without saving? Your changes to these settings are lost.`);
   return (
     <SettingsSection
       title={gt`Worker settings`}
@@ -128,6 +137,11 @@ export function BotPolicySettings({
           <p className="text-xs text-muted-foreground">
             {gt`Applies to all of this bot's workers. Leave blank to inherit the environment limit, or choose 1–${{ max: MAX_BOT_WORKER_LIMIT }}.`}
           </p>
+          {validLimit && limit !== "" && Number(limit) > settings.botWorkerLimit ? (
+            <p className="text-xs text-muted-foreground">
+              {gt`The environment limit is ${{ limit: settings.botWorkerLimit }}; it takes precedence over this setting.`}
+            </p>
+          ) : null}
         </div>
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -162,6 +176,7 @@ export function BotPolicySettings({
             onClick={() => {
               setBusy(true);
               setError(null);
+              setSaved(false);
               void commands
                 .setPolicy({
                   botId: bot.id,
@@ -181,6 +196,7 @@ export function BotPolicySettings({
                   setDraft(next.policy);
                   setLimit(next.policy.workerLimit?.toString() ?? "");
                   await onRefresh();
+                  setSaved(true);
                 })
                 .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                 .finally(() => setBusy(false));
@@ -188,10 +204,16 @@ export function BotPolicySettings({
           >
             <T>Save settings</T>
           </Button>
+          {saved && !dirty && !stale && !error ? (
+            <Badge variant="success" size="sm" role="status">
+              <T>Saved</T>
+            </Badge>
+          ) : null}
           {stale ? (
             <Button
               size="sm"
               variant="outline"
+              disabled={busy}
               onClick={() => {
                 const next = {
                   revision: bot.policyRevision ?? 0,
@@ -205,6 +227,7 @@ export function BotPolicySettings({
                 setDraft(next.policy);
                 setLimit(next.policy.workerLimit?.toString() ?? "");
                 setError(null);
+                setSaved(false);
               }}
             >
               <T>Discard draft and reload</T>
@@ -259,7 +282,7 @@ export function BotEmergencyStop({
             disabled={!commands.canEmergencyStop || busy}
             onClick={() => {
               void (async () => {
-                const prompt = gt`Pause this bot and request stops for its active conversations, group runs, workers, and their descendants? Runs may still be active.`;
+                const prompt = gt`Pause this bot and request stops for its active conversations, group runs, workers, and their descendants? Runs may still be active. Memory tidy authorization and pending suggestions will be invalidated. After resuming, save the memory tidy policy again.`;
                 const confirmed = await (requestConfirmDialog(prompt, { variant: "destructive" }) ??
                   Promise.resolve(window.confirm(prompt)));
                 if (!confirmed) return;

@@ -121,6 +121,7 @@ export const BotWorker = Schema.Struct({
   messageId: MessageId,
   runId: Schema.NullOr(RunId),
   state: Schema.Literals(["pending", "completed", "failed", "stopped"]),
+  resultInvalidated: Schema.optionalKey(Schema.Boolean),
   result: Schema.NullOr(Schema.String),
   deliveryError: Schema.NullOr(Schema.String),
   pullRequests: Schema.Array(ThreadPullRequestLink),

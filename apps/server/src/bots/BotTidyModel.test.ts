@@ -1,10 +1,23 @@
 import { it } from "@effect/vitest";
-import { ProviderInstanceId, ThreadId, type BotTidyPlan } from "@t3tools/contracts";
+import {
+  AuthStandardClientScopes,
+  BotId,
+  CommandId,
+  ProviderInstanceId,
+  ThreadId,
+  type BotTidyPlan,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
 import { expect } from "vite-plus/test";
 
+import { layerMemory } from "../persistence/Sqlite.ts";
+import { Scheduler } from "../scheduling/Scheduler.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import { makeBotTidy } from "./BotTidy.ts";
 import { makeTidyModel } from "./BotTidyModel.ts";
 
 const plan: BotTidyPlan = {
@@ -25,6 +38,80 @@ const make = (reply: unknown) =>
       }),
     ),
   );
+
+it.effect("a successful one-off retry does not resume recurring model calls after a failure", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const botId = BotId.make("tidy-retry");
+    const createdAt = "2026-01-01T00:00:00.000Z";
+    const session = "owner";
+    yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+      VALUES (${session}, 'one-time-token', ${JSON.stringify(AuthStandardClientScopes)}, 'cookie', ${createdAt}, '9999-01-01T00:00:00.000Z')`;
+    yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at)
+      VALUES (${botId}, 'create', 'helper', 'Helper', '', '', '{}', 'full-access', ${createdAt})`;
+    const changes = yield* Queue.unbounded<void>();
+    let content = "unsupported formatting";
+    const tidy = yield* makeBotTidy(
+      {
+        withAdmission: (effect) => effect,
+        requireActive: (id) =>
+          Effect.succeed({
+            id,
+            handle: "helper",
+            displayName: "Helper",
+            avatar: "",
+            purpose: "",
+            paused: false,
+            modelSelection: { instanceId: plan.instanceId, model: plan.model },
+            runtimeMode: "full-access",
+            homeThreadId: null,
+            createdAt,
+          }),
+        readHome: () => Effect.sync(() => ({ content, revision: content })),
+        saveMemoryLocked: () => Effect.die("unexpected memory write"),
+      },
+      Queue.offer(changes, undefined).pipe(Effect.asVoid),
+    );
+    const configure = (expectedRevision: number) =>
+      tidy.command({ action: "configure", botId, expectedRevision, plan }, session);
+    expect((yield* configure(0)).nextAt).not.toBeNull();
+    yield* Queue.take(changes);
+    const run = Effect.fn("test.runTidy")(function* (id: string) {
+      yield* tidy.command(
+        {
+          action: "run",
+          botId,
+          expectedRevision: 1,
+          commandId: CommandId.make(id),
+        },
+        session,
+      );
+      yield* Queue.take(changes);
+      yield* Queue.take(changes);
+      return yield* tidy.command({ action: "read", botId }, session);
+    });
+    const failed = yield* run("first");
+    expect(failed.latest?.status).toBe("failed");
+    expect(failed.nextAt).toBeNull();
+    content = "# Memory\n";
+    const retried = yield* run("retry");
+    expect(retried.latest?.status).toBe("unchanged");
+    expect(retried.nextAt).toBeNull();
+    expect((yield* configure(1)).nextAt).not.toBeNull();
+  }).pipe(
+    Effect.provide([
+      layerMemory,
+      ServerSettingsService.layerTest({
+        botsEnabled: true,
+        textGenerators: {
+          [plan.instanceId]: { kind: plan.kind, baseUrl: plan.baseUrl, enabled: true },
+        },
+      }),
+      Layer.mock(Scheduler)({ register: () => Effect.void }),
+      Layer.mock(TextGenerators.TextGenerators)({}),
+    ]),
+  ),
+);
 
 it.effect(
   "requires exact source and review for natural language; auto requires whole owner commands",

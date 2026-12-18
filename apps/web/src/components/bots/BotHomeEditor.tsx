@@ -1,5 +1,4 @@
 import type { BotHomeFile, BotHomeFileName } from "@t3tools/contracts";
-import { useBlocker } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -9,6 +8,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { BotMemoryEntries, updateMemoryText } from "./BotMemoryEntries";
+import { useBotDraftGuard } from "./useBotDraftGuard";
 
 export function BotHomeEditor({
   file,
@@ -48,14 +48,7 @@ export function BotHomeEditor({
   const showComparison =
     !scopeLabel && file === "SOUL.md" && purpose !== undefined && soulBody !== purpose;
   const dirty = content !== diskContent;
-  useBlocker({
-    shouldBlockFn: async () =>
-      dirty &&
-      !(await (requestConfirmDialog(gt`Leave without saving? Your changes to this file are lost.`, {
-        variant: "destructive",
-      }) ?? Promise.resolve(false))),
-    enableBeforeUnload: () => dirty,
-  });
+  useBotDraftGuard(dirty, gt`Leave without saving? Your changes to this file are lost.`);
 
   async function saveFile() {
     if (!canWrite || busy || content === diskContent) return;
@@ -188,13 +181,13 @@ export function BotHomeEditor({
           </details>
         ) : null}
         {showComparison ? (
-          <div className="space-y-3 rounded-lg border p-3">
-            <p className="text-sm">
+          <details className="space-y-3 rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm">
               <T>
                 The profile description differs from the saved SOUL.md file. The file contains the
                 bot's actual instructions.
               </T>
-            </p>
+            </summary>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0 space-y-1">
                 <h4 className="text-xs font-medium">
@@ -227,7 +220,7 @@ export function BotHomeEditor({
                 This replaces the entire draft, not the saved file. Review it and save separately.
               </T>
             </p>
-          </div>
+          </details>
         ) : null}
         {!scopeLabel &&
         file === "SOUL.md" &&

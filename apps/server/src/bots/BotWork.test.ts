@@ -37,6 +37,7 @@ import resultMigration from "../persistence/Migrations/136_BotScheduleResults.ts
 import archiveMigration from "../persistence/Migrations/149_BotArchive.ts";
 import workScheduleMigration from "../persistence/Migrations/153_BotWorkSchedules.ts";
 import scheduleReviewsMigration from "../persistence/Migrations/154_BotScheduleReviews.ts";
+import workerResultsMigration from "../persistence/Migrations/160_BotWorkerResults.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -84,10 +85,14 @@ it.effect(
       let superseded = false;
       let followup = false;
       let earlierActive = false;
+      let revokedWorkerActive = false;
+      let revokedWorkerMissing = false;
+      let receipt = true;
       let projectLive = true;
       let projectArchived = false;
       let reply = "finished";
       let deliveryAttempts = 0;
+      const deliveries: Array<{ runId: RunId; result: string; commandId: CommandId }> = [];
       const answers: Array<{
         commandId: CommandId;
         answer: string;
@@ -123,77 +128,106 @@ it.effect(
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: () => Effect.succeed(null),
-          hasReceipt: () => Effect.succeed(launched > 0),
+          hasReceipt: () => Effect.succeed(launched > 0 && receipt),
           getThreadRecords: (_threadId, fields) =>
-            Effect.succeed(
-              (fields.some((field) => field === "runs")
-                ? {
-                    runs: messageId
-                      ? [
+            revokedWorkerMissing && _threadId === "revoked-review-thread"
+              ? Effect.fail(
+                  new Orchestrator.OrchestratorProjectionError({
+                    threadId: _threadId,
+                    cause: new ProjectionStore.ProjectionStoreThreadNotFoundError({
+                      threadId: _threadId,
+                    }),
+                  }),
+                )
+              : Effect.succeed(
+                  (_threadId === "revoked-review-thread" && fields.some((field) => field === "runs")
+                    ? {
+                        runs: [
                           {
-                            id: runId,
+                            id: RunId.make("revoked-review-run"),
                             ordinal: 1,
-                            requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-                            userMessageId: messageId,
-                            status: stopped ? "cancelled" : completed ? "completed" : "running",
-                            activeAttemptId: "attempt",
-                            providerThreadId: "provider-thread",
+                            requestedAt: DateTime.makeUnsafe("2025-01-01T00:00:00.000Z"),
+                            userMessageId: MessageId.make("revoked-review-message"),
+                            status: revokedWorkerActive ? "running" : "completed",
                           },
-                          ...(superseded
+                        ],
+                      }
+                    : fields.some((field) => field === "runs")
+                      ? {
+                          runs: messageId
                             ? [
                                 {
-                                  id: RunId.make("newer"),
-                                  userMessageId: MessageId.make(
-                                    followup ? "followup-message" : "newer-message",
-                                  ),
-                                  ordinal: 2,
-                                  requestedAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-                                  status: followup ? "completed" : "running",
+                                  id: runId,
+                                  ordinal: 1,
+                                  requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                                  userMessageId: messageId,
+                                  status: stopped
+                                    ? "cancelled"
+                                    : completed
+                                      ? "completed"
+                                      : "running",
                                   activeAttemptId: "attempt",
                                   providerThreadId: "provider-thread",
                                 },
+                                ...(superseded
+                                  ? [
+                                      {
+                                        id: RunId.make("newer"),
+                                        userMessageId: MessageId.make(
+                                          followup ? "followup-message" : "newer-message",
+                                        ),
+                                        ordinal: 2,
+                                        requestedAt: DateTime.makeUnsafe(
+                                          "2026-01-02T00:00:00.000Z",
+                                        ),
+                                        status: followup ? "completed" : "running",
+                                        activeAttemptId: "attempt",
+                                        providerThreadId: "provider-thread",
+                                      },
+                                    ]
+                                  : []),
+                                ...(earlierActive
+                                  ? [
+                                      {
+                                        id: RunId.make("earlier"),
+                                        userMessageId: MessageId.make("earlier-message"),
+                                        ordinal: 0,
+                                        requestedAt: DateTime.makeUnsafe(
+                                          "2025-01-01T00:00:00.000Z",
+                                        ),
+                                        status: "running",
+                                      },
+                                    ]
+                                  : []),
                               ]
-                            : []),
-                          ...(earlierActive
-                            ? [
-                                {
-                                  id: RunId.make("earlier"),
-                                  userMessageId: MessageId.make("earlier-message"),
-                                  ordinal: 0,
-                                  requestedAt: DateTime.makeUnsafe("2025-01-01T00:00:00.000Z"),
-                                  status: "running",
-                                },
-                              ]
-                            : []),
-                        ]
-                      : [],
-                  }
-                : {
-                    messages: [],
-                    providerTurns: [
-                      {
-                        id: "provider-turn",
-                        status: "completed",
-                        runAttemptId: "attempt",
-                        providerThreadId: "provider-thread",
-                        resultMessageId: "result-message",
-                      },
-                    ],
-                    turnItems: [
-                      {
-                        type: "assistant_message",
-                        runId: followup ? RunId.make("newer") : runId,
-                        phase: "final_answer",
-                        status: "completed",
-                        ordinal: 1,
-                        streaming: false,
-                        text: reply,
-                        messageId: "result-message",
-                        providerTurnId: "provider-turn",
-                      },
-                    ],
-                  }) as never,
-            ),
+                            : [],
+                        }
+                      : {
+                          messages: [],
+                          providerTurns: [
+                            {
+                              id: "provider-turn",
+                              status: "completed",
+                              runAttemptId: "attempt",
+                              providerThreadId: "provider-thread",
+                              resultMessageId: "result-message",
+                            },
+                          ],
+                          turnItems: [
+                            {
+                              type: "assistant_message",
+                              runId: followup ? RunId.make("newer") : runId,
+                              phase: "final_answer",
+                              status: "completed",
+                              ordinal: 1,
+                              streaming: false,
+                              text: reply,
+                              messageId: "result-message",
+                              providerTurnId: "provider-turn",
+                            },
+                          ],
+                        }) as never,
+                ),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
@@ -233,6 +267,8 @@ it.effect(
         yield* db`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, archived_at TEXT, deleted_at TEXT)`;
         yield* workScheduleMigration;
         yield* scheduleReviewsMigration;
+        yield* db`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT, payload_json TEXT)`;
+        yield* workerResultsMigration;
         yield* db`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at)
           VALUES (${botId}, 'bot-create', 'helper', 'Helper', '', '', '{}', 'full-access', '2026')`;
         const homeId = ProjectId.make(`bot-home:${botId}`);
@@ -372,10 +408,11 @@ it.effect(
               acceptedAnswers.add(input.commandId);
               return answerFail ? { ok: false as const, reason: "offline" } : { ok: true as const };
             }),
-          deliverResult: () =>
+          deliverResult: (input: { runId: RunId; result: string; commandId: CommandId }) =>
             Effect.sync(() => {
               deliveryAttempts++;
-              return deliveryAttempts === 1
+              deliveries.push(input);
+              return deliveryAttempts === 1 || deliveryAttempts === 3
                 ? { ok: false as const, reason: "offline" }
                 : { ok: true as const };
             }),
@@ -503,11 +540,70 @@ it.effect(
         expect((yield* service.get(work.id)).review).toBeUndefined();
         expect((yield* service.accept(acceptInput).pipe(Effect.result))._tag).toBe("Failure");
         superseded = false;
-        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES ('followup', ${work.id}, ${dispatched.threadId}, 'followup-message', 'Continue')`;
+        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state) VALUES ('followup', ${work.id}, ${dispatched.threadId}, 'followup-message', 'Continue', 'pending')`;
         expect((yield* service.get(work.id)).review).toBeUndefined();
         superseded = true;
         followup = true;
         expect((yield* service.get(work.id)).review?.proof.runId).toBe("newer");
+        yield* db`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, run_id, state, request, invalidated) VALUES ('revoked-review', ${work.id}, 'revoked-review-thread', 'revoked-review-message', 'revoked-review-run', 'pending', '{}', 1)`;
+        let invalidatedDetail = yield* service.get(work.id);
+        expect(
+          invalidatedDetail.workers.find((entry) => entry.threadId === "revoked-review-thread"),
+        ).toMatchObject({ state: "pending", resultInvalidated: true });
+        expect(invalidatedDetail.review?.proof.runId).toBe("newer");
+        revokedWorkerActive = true;
+        invalidatedDetail = yield* service.get(work.id);
+        expect(invalidatedDetail.review).toBeUndefined();
+        revokedWorkerActive = false;
+        revokedWorkerMissing = true;
+        yield* db`UPDATE bot_work_workers SET run_id = NULL WHERE command_id = 'revoked-review'`;
+        // The launch has a receipt in this fixture, so an uncertain missing projection remains unsafe.
+        expect((yield* service.get(work.id).pipe(Effect.result))._tag).toBe("Failure");
+        receipt = false;
+        expect((yield* service.get(work.id)).review?.proof.runId).toBe("newer");
+        receipt = true;
+        revokedWorkerMissing = false;
+        yield* db`DELETE FROM bot_work_workers WHERE command_id = 'revoked-review'`;
+        yield* db`UPDATE bot_work_workers SET invalidated = 1 WHERE command_id = ${input.commandId}`;
+        expect((yield* service.get(work.id)).review?.proof.runId).toBe("newer");
+        yield* db`UPDATE bot_work_workers SET invalidated = 0 WHERE command_id = ${input.commandId}`;
+        reply = "follow-up result";
+        yield* service.reconcile();
+        const followed = yield* service.get(work.id);
+        expect(followed.workers[0]).toMatchObject({
+          messageId: "followup-message",
+          runId: "newer",
+          result: "follow-up result",
+        });
+        expect(followed.events.at(-1)?.text).toBe("follow-up result");
+        expect(
+          yield* db`SELECT message_id, run_id, state, result FROM bot_worker_current WHERE thread_id = ${dispatched.threadId}`,
+        ).toEqual([
+          {
+            message_id: "followup-message",
+            run_id: "newer",
+            state: "completed",
+            result: "follow-up result",
+          },
+        ]);
+        yield* db`UPDATE bot_worker_instructions SET invalidated = 1 WHERE command_id = 'followup'`;
+        const invalidatedFollowup = yield* service.get(work.id);
+        expect(invalidatedFollowup.review).toBeUndefined();
+        expect(invalidatedFollowup.workers[0]).toMatchObject({
+          resultInvalidated: true,
+          state: "completed",
+        });
+        yield* db`UPDATE bot_worker_instructions SET invalidated = 0 WHERE command_id = 'followup'`;
+        expect((yield* service.get(work.id)).review?.proof.runId).toBe("newer");
+        const resumedFollowup = yield* makeBotWork(dependencies);
+        yield* resumedFollowup.reconcile();
+        yield* resumedFollowup.reconcile();
+        expect(deliveries.slice(-2)).toMatchObject([
+          { runId: "newer", result: "follow-up result" },
+          { runId: "newer", result: "follow-up result" },
+        ]);
+        expect(deliveries.at(-1)?.commandId).toBe(deliveries.at(-2)?.commandId);
+        reply = "finished";
         yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text) VALUES ('missing', ${work.id}, ${dispatched.threadId}, 'missing-message', 'Continue')`;
         expect((yield* service.get(work.id)).review).toBeUndefined();
         yield* db`DELETE FROM bot_worker_instructions WHERE command_id = 'missing'`;
@@ -703,8 +799,70 @@ it.effect(
         yield* service.reconcile();
         detail = yield* service.get(work.id);
         expect(detail.workers[0]?.deliveryError).toBeNull();
-        expect(deliveryAttempts).toBe(2);
+        expect(deliveryAttempts).toBe(4);
         expect(launched).toBe(1);
+
+        yield* db`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES (${botId}, ${projectId}, 'direct') ON CONFLICT(bot_id, project_id) DO UPDATE SET mode = 'direct'`;
+        const revokedRequest = JSON.stringify({
+          workId: work.id,
+          commandId: "revoked",
+          text: "Run",
+          mode: "direct",
+        });
+        yield* db`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, run_id, state, result, request) VALUES ('revoked', ${work.id}, 'revoked-thread', 'revoked-message', 'revoked-run', 'completed', 'secret', ${revokedRequest})`;
+        grant = "worktree";
+        yield* service.reconcile();
+        expect(deliveryAttempts).toBe(4);
+        yield* db`UPDATE bot_project_grants SET mode = 'worktree' WHERE bot_id = ${botId} AND project_id = ${projectId}`;
+        yield* db`UPDATE bot_project_grants SET mode = 'direct' WHERE bot_id = ${botId} AND project_id = ${projectId}`;
+        grant = "direct";
+        yield* service.reconcile();
+        expect(deliveryAttempts).toBe(4);
+        expect(
+          yield* db`SELECT invalidated FROM bot_work_workers WHERE command_id = 'revoked'`,
+        ).toEqual([{ invalidated: 1 }]);
+        yield* db`DELETE FROM bot_work_workers WHERE command_id = 'revoked'`;
+        yield* db`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, state, request) VALUES ('revoked-active', ${work.id}, 'active-thread', 'active-message', 'pending', ${revokedRequest})`;
+        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state) VALUES ('revoked-instruction', ${work.id}, 'active-thread', 'active-followup', 'Continue', 'pending')`;
+        yield* db`DELETE FROM bot_project_grants WHERE bot_id = ${botId} AND project_id = ${projectId}`;
+        yield* db`INSERT INTO bot_project_grants (bot_id, project_id, mode) VALUES (${botId}, ${projectId}, 'direct')`;
+        yield* service.reconcile();
+        expect(deliveryAttempts).toBe(4);
+        expect(
+          yield* db`SELECT invalidated FROM bot_worker_instructions WHERE command_id = 'revoked-instruction'`,
+        ).toEqual([{ invalidated: 1 }]);
+        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state, run_id, result) VALUES ('new-authorization', ${work.id}, 'active-thread', 'new-message', 'Continue', 'completed', 'new-run', 'newly authorized result')`;
+        yield* service.reconcile();
+        expect(deliveries.at(-1)).toMatchObject({
+          runId: "new-run",
+          result: "newly authorized result",
+        });
+        yield* db`DELETE FROM bot_worker_instructions WHERE command_id = 'new-authorization'`;
+        yield* db`DELETE FROM bot_worker_instructions WHERE command_id = 'revoked-instruction'`;
+        yield* db`DELETE FROM bot_work_workers WHERE command_id = 'revoked-active'`;
+        grant = "worktree";
+
+        yield* db`INSERT INTO bot_work_workers (command_id, work_id, thread_id, message_id, run_id, state, result, request) VALUES ('no-result', ${work.id}, 'no-result-thread', 'no-result-message', 'old-run', 'completed', NULL, ${JSON.stringify({ ...input, commandId: "no-result" })})`;
+        yield* db`UPDATE bot_work_workers SET result = 'previous result', delivery_error = 'previous error' WHERE command_id = 'no-result'`;
+        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state) VALUES ('current-pending', ${work.id}, 'no-result-thread', 'current-message', 'Continue', 'pending')`;
+        expect(
+          yield* db`SELECT message_id, run_id, state, result, delivery_error FROM bot_worker_current WHERE thread_id = 'no-result-thread'`,
+        ).toEqual([
+          {
+            message_id: "current-message",
+            run_id: null,
+            state: "pending",
+            result: null,
+            delivery_error: null,
+          },
+        ]);
+        yield* db`DELETE FROM bot_worker_instructions WHERE command_id = 'current-pending'`;
+        yield* db`UPDATE bot_work_workers SET result = NULL, delivery_error = NULL WHERE command_id = 'no-result'`;
+        yield* db`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state, run_id, result, delivery_error) VALUES ('empty-instruction', ${work.id}, 'no-result-thread', 'empty-message', 'Continue', 'completed', 'empty-run', NULL, 'Worker completed without a final result.'), ('valid-instruction', ${work.id}, 'no-result-thread', 'valid-message', 'Continue', 'completed', 'valid-run', 'valid result', NULL)`;
+        yield* service.reconcile();
+        expect(deliveries.at(-1)).toMatchObject({ runId: "valid-run", result: "valid result" });
+        yield* db`DELETE FROM bot_worker_instructions WHERE thread_id = 'no-result-thread'`;
+        yield* db`DELETE FROM bot_work_workers WHERE command_id = 'no-result'`;
 
         const waiting = {
           ...updateInput,
@@ -810,7 +968,7 @@ it.effect(
           "Worker run was stopped or cancelled.",
         );
         expect(stoppedDetail.events).toHaveLength(0);
-        expect(deliveryAttempts).toBe(2);
+        expect(deliveryAttempts).toBe(6);
         nonGit = true;
         const nonGitInput = { ...input, commandId: CommandId.make("non-git-worker") };
         expect(
@@ -969,10 +1127,12 @@ it.effect(
         yield* migration;
         yield* answerMigration;
         yield* reservationMigration;
-        yield* actionMigration;
-        yield* queuedActionsMigration;
+        yield* profileMigration;
         const sql = yield* SqlClient.SqlClient;
         yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT, payload_json TEXT)`;
+        yield* workerResultsMigration;
+        yield* actionMigration;
+        yield* queuedActionsMigration;
         const admission = yield* Semaphore.make(1);
         const service = yield* makeBotWork({
           requireEnabled: Effect.void,

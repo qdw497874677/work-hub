@@ -2839,7 +2839,10 @@ const WsBotsCoordinateRpc = Rpc.make(WS_METHODS.botsCoordinate, {
   error: botRpcError,
 });
 const WsBotsDetailRpc = Rpc.make(WS_METHODS.botsDetail, {
-  payload: BotLookupInput,
+  payload: Schema.Struct({
+    ...BotLookupInput.fields,
+    includeTidyStatus: Schema.optionalKey(Schema.Boolean),
+  }),
   success: BotDetail,
   error: botRpcError,
 });

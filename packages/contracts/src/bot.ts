@@ -202,6 +202,9 @@ export const BotDetail = Schema.Struct({
   homeProjectId: ProjectId,
   chats: Schema.Array(BotChat),
   grants: Schema.Array(BotProjectGrant),
+  tidyStatus: Schema.optionalKey(
+    Schema.Literals(["off", "manual", "review", "auto", "paused", "expired"]),
+  ),
 });
 export type BotDetail = typeof BotDetail.Type;
 

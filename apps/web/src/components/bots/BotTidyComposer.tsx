@@ -18,7 +18,9 @@ export function BotTidyComposer({
 }) {
   const commands = useBotCommands(environmentId);
   const enabled = useBotEnvironmentIds().includes(environmentId);
-  const [dialog, setDialog] = useState<{ botId: BotId; request: string } | null>(null);
+  const [dialog, setDialog] = useState<{ botId: BotId; botName: string; request: string } | null>(
+    null,
+  );
   if (dialog && (!enabled || !commands.canTidy)) setDialog(null);
   const [error, setError] = useState(false);
   const generation = useRef(0);
@@ -34,7 +36,7 @@ export function BotTidyComposer({
     return detail.chats.some(
       (chat) => chat.threadId === threadId && (chat.kind === "home" || chat.kind === "chat"),
     )
-      ? detail.bot.id
+      ? detail.bot
       : null;
   });
   const watch = useStableCallback(commands.watch);
@@ -53,15 +55,18 @@ export function BotTidyComposer({
     });
     invalidated = false;
     try {
-      const botId = await lookup().finally(unsubscribe);
+      const bot = await lookup().finally(unsubscribe);
       resolving.current = false;
       if (current !== generation.current || !isCurrent()) return true;
       if (invalidated) {
         setError(true);
         return true;
       }
-      if (!botId) return false;
-      setDialog((existing) => existing ?? { botId, request: randomUUID() });
+      if (!bot) return false;
+      setDialog(
+        (existing) =>
+          existing ?? { botId: bot.id, botName: bot.displayName, request: randomUUID() },
+      );
       return true;
     } catch {
       resolving.current = false;
@@ -86,8 +91,8 @@ export function BotTidyComposer({
       version = version + 1;
       const current = version;
       void lookup().then(
-        (botId) => {
-          if (active && current === version && botId !== dialog.botId) setDialog(null);
+        (bot) => {
+          if (active && current === version && bot?.id !== dialog.botId) setDialog(null);
         },
         () => {
           if (active && current === version) setDialog(null);
@@ -110,6 +115,7 @@ export function BotTidyComposer({
         <BotTidyButton
           environmentId={environmentId}
           botId={dialog.botId}
+          botName={dialog.botName}
           initialTab="run"
           request={dialog.request}
           hideButton

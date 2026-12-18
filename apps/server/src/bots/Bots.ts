@@ -474,7 +474,15 @@ const make = Effect.gen(function* () {
       ),
     threadBindings: (input: BotThreadBindingsInput) =>
       safe(readBotThreadBindings(input).pipe(Effect.provideService(SqlClient.SqlClient, sql))),
-    detail: ({ botId }: BotLookupInput) => profiles.detail(botId),
+    detail: Effect.fn("Bots.detail")(function* (
+      { botId }: BotLookupInput,
+      session: string | null = null,
+    ) {
+      const detail = yield* profiles.detail(botId);
+      if (!session || detail.bot.archivedAt) return detail;
+      const tidyStatus = yield* tidy.status(botId, session);
+      return tidyStatus ? { ...detail, tidyStatus } : detail;
+    }),
     create: (input: BotCreateInput) => changed(profiles.create(input)),
     setPolicy: (input: BotPolicyInput) =>
       changed(

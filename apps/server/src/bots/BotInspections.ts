@@ -49,7 +49,7 @@ export const readBotInspections = Effect.fn("BotInspections.read")(function* () 
       CASE WHEN json_valid(b.policy_json) THEN json_extract(b.policy_json, '$.inspections') ELSE 0 END AS policy,
       json_extract(w.data, '$.status') AS status,
       (SELECT max(e.rowid) FROM bot_work_events e WHERE e.work_id = w.id) AS event_id,
-      worker.rowid AS worker_id, worker.state AS worker_state, worker.run_id AS worker_run, worker.message_id AS worker_message,
+      worker.worker_rowid AS worker_id, worker.state AS worker_state, worker.run_id AS worker_run, worker.message_id AS worker_message,
       CASE WHEN length(trim(
         CASE WHEN item.turn_item_id IS NOT NULL THEN
           CASE WHEN json_extract(item.payload_json, '$.textOmitted') = 1 THEN
@@ -69,17 +69,17 @@ export const readBotInspections = Effect.fn("BotInspections.read")(function* () 
       json_extract(latest.payload_json, '$.userMessageId') AS latest_run_message,
       EXISTS (
         SELECT 1 FROM bot_work_workers active WHERE active.work_id = w.id AND (
-          active.state = 'pending'
+          (active.state = 'pending' AND active.invalidated = 0)
           OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = active.thread_id AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
-          OR (NOT (active.state = 'failed' AND active.run_id IS NULL) AND NOT EXISTS (
+          OR (active.invalidated = 0 AND NOT (active.state = 'failed' AND active.run_id IS NULL) AND NOT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = active.thread_id AND json_extract(r.payload_json, '$.userMessageId') = active.message_id
           ))
           OR EXISTS (
-            SELECT 1 FROM bot_worker_instructions i WHERE i.thread_id = active.thread_id AND NOT EXISTS (
+            SELECT 1 FROM bot_worker_instructions i WHERE i.thread_id = active.thread_id AND i.invalidated = 0 AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = active.thread_id AND json_extract(r.payload_json, '$.userMessageId') = i.message_id
             )
           )
-          OR (NOT (active.state = 'failed' AND active.run_id IS NULL) AND EXISTS (
+          OR (active.invalidated = 0 AND NOT (active.state = 'failed' AND active.run_id IS NULL) AND EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = active.thread_id
               AND r.ordinal = (SELECT max(last.ordinal) FROM orchestration_v2_projection_runs last WHERE last.thread_id = active.thread_id)
               AND json_extract(r.payload_json, '$.userMessageId') != COALESCE(
@@ -91,14 +91,14 @@ export const readBotInspections = Effect.fn("BotInspections.read")(function* () 
     JOIN bot_profiles b ON b.id = w.bot_id AND b.paused = 0 AND b.deleted_at IS NULL AND b.archived_at IS NULL
     JOIN bot_project_grants g ON g.bot_id = w.bot_id AND g.project_id = w.project_id
     JOIN projection_projects p ON p.project_id = w.project_id AND p.deleted_at IS NULL AND p.archived_at IS NULL
-    LEFT JOIN bot_work_workers worker ON worker.rowid = COALESCE(
+    LEFT JOIN bot_worker_current worker ON worker.worker_rowid = COALESCE(
       (SELECT failed.rowid FROM bot_work_workers failed
-       WHERE failed.work_id = w.id AND failed.state = 'failed' AND failed.run_id IS NULL
+       WHERE failed.work_id = w.id AND failed.invalidated = 0 AND failed.state = 'failed' AND failed.run_id IS NULL
          AND failed.rowid > COALESCE((SELECT max(prior.rowid) FROM bot_work_workers prior WHERE prior.work_id = w.id AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = prior.thread_id)), 0)
        ORDER BY failed.rowid DESC LIMIT 1),
-      (SELECT candidate.rowid FROM bot_work_workers candidate
+      (SELECT candidate.worker_rowid FROM bot_worker_current candidate
        JOIN orchestration_v2_projection_runs r ON r.thread_id = candidate.thread_id
-       WHERE candidate.work_id = w.id
+       WHERE candidate.work_id = w.id AND candidate.invalidated = 0
        ORDER BY r.requested_at DESC, r.ordinal DESC, r.thread_id DESC LIMIT 1),
       (SELECT max(candidate.rowid) FROM bot_work_workers candidate WHERE candidate.work_id = w.id)
     )
@@ -128,6 +128,7 @@ export const readBotInspections = Effect.fn("BotInspections.read")(function* () 
       ORDER BY (json_extract(i.payload_json, '$.phase') = 'final_answer') DESC, i.ordinal DESC LIMIT 1
     )
     WHERE json_extract(w.data, '$.status') IN ('open', 'waiting-external')
+      AND (worker.worker_rowid IS NULL OR worker.invalidated = 0)
       AND NOT EXISTS (SELECT 1 FROM bot_action_store a WHERE a.queued_work_id = w.id AND a.completed_at IS NULL)
     ORDER BY w.rowid DESC LIMIT 500
   `;

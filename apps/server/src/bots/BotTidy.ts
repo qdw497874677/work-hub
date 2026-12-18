@@ -97,16 +97,34 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
     };
   };
 
-  const snapshot = Effect.fn("BotTidy.snapshot")(function* (input: BotTidyInput, session: string) {
-    const access = accessFor(input.botId, session);
-    yield* access.authorize;
-    const saved = yield* plans.read(input.botId);
+  const strategy = Effect.fn("BotTidy.strategy")(function* (botId: BotId) {
+    const saved = yield* plans.read(botId);
     const config = yield* currentSettings;
     const authorized =
       saved.plan !== null &&
       saved.session !== null &&
       matchesEndpoint(config, saved.plan) &&
       (yield* sources.authorized(saved.session));
+    return { saved, config, authorized };
+  });
+
+  // Settings needs a label, never private memory, sources or endpoint details.
+  const status = Effect.fn("BotTidy.status")(
+    function* (botId: BotId, session: string) {
+      if (!(yield* sources.authorized(session))) return undefined;
+      const { saved, authorized } = yield* strategy(botId);
+      if (!saved.plan) return "off" as const;
+      if (!authorized) return "expired" as const;
+      if (saved.plan.mode !== "manual" && !saved.nextAt) return "paused" as const;
+      return saved.plan.mode;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  const snapshot = Effect.fn("BotTidy.snapshot")(function* (input: BotTidyInput, session: string) {
+    const access = accessFor(input.botId, session);
+    yield* access.authorize;
+    const { saved, config, authorized } = yield* strategy(input.botId);
     const read = input.action === "read" ? input : undefined;
     const view = yield* changes.view(access, read?.before, read?.sourceId);
     const { content, revision } = yield* access.read;
@@ -194,7 +212,9 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
       VALUES (${job.id}, ${botId}, ${revision}, ${plan.mode}, ${at}, 'running')`;
     if (request)
       yield* sql`INSERT INTO bot_tidy_requests VALUES (${botId}, ${request.commandId}, ${job.id})`;
-    yield* sql`UPDATE bot_tidy_plans SET since_ms = ${since}, next_at = ${nextSlot(plan, now)} WHERE bot_id = ${botId}`;
+    // A one-off retry is not consent to resume a schedule paused after failure or recovery.
+    const nextAt = saved.nextAt === null ? null : nextSlot(plan, now);
+    yield* sql`UPDATE bot_tidy_plans SET since_ms = ${since}, next_at = ${nextAt} WHERE bot_id = ${botId}`;
     return job;
   });
 
@@ -363,5 +383,5 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
     if (!session || !(yield* sources.authorized(session))) return [];
     return yield* changes.attention;
   });
-  return { command, attention, record: sources.record, invalidate: revokeTidyPlans(sql) };
+  return { command, attention, status, record: sources.record, invalidate: revokeTidyPlans(sql) };
 });

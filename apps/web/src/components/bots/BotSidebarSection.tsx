@@ -19,6 +19,7 @@ import {
   InboxIcon,
   MessageSquareIcon,
   PlusIcon,
+  SettingsIcon,
   UsersIcon,
   ActivityIcon,
 } from "lucide-react";
@@ -587,6 +588,28 @@ function BotRow({
               <PlusIcon />
               <span>
                 <T>New conversation</T>
+              </span>
+            </SidebarMenuSubButton>
+          </SidebarMenuSubItem>
+          <SidebarMenuSubItem>
+            <SidebarMenuSubButton
+              render={
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMobile();
+                    void navigate({
+                      to: "/bots",
+                      search: { env: environmentId, section: "settings", bot: bot.id },
+                    });
+                  }}
+                />
+              }
+              size="sm"
+            >
+              <SettingsIcon />
+              <span>
+                <T>Bot settings</T>
               </span>
             </SidebarMenuSubButton>
           </SidebarMenuSubItem>

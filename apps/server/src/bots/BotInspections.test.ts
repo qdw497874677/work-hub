@@ -11,6 +11,7 @@ import { queuedActionsMigration } from "../persistence/Migrations/158_BotWorkerQ
 import instructions from "../persistence/Migrations/148_BotWorkerReservations.ts";
 import archive from "../persistence/Migrations/149_BotArchive.ts";
 import operations from "../persistence/Migrations/152_BotOperations.ts";
+import workerResults from "../persistence/Migrations/160_BotWorkerResults.ts";
 import { dismissBotInspection, readBotInspections } from "./BotInspections.ts";
 
 it.effect(
@@ -27,6 +28,7 @@ it.effect(
       yield* operations;
       yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, payload_json TEXT NOT NULL, requested_at TEXT NOT NULL DEFAULT '2026-01-01', provider_thread_id TEXT)`;
+      yield* workerResults;
       yield* sql`CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, provider_thread_id TEXT NOT NULL, node_id TEXT NOT NULL, run_attempt_id TEXT, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, node_id TEXT, provider_thread_id TEXT, provider_turn_id TEXT, parent_item_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, node_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL)`;
@@ -39,7 +41,7 @@ it.effect(
       yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json, provider_thread_id) VALUES ('rr', 'tr', 1, 'completed', '{"userMessageId":"mr","activeAttemptId":"ar"}', 'pr'), ('rb', 'tb', 1, 'completed', '{"userMessageId":"mb","activeAttemptId":"ab"}', 'pb')`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json) VALUES ('ptr', 'tr', 'pr', 'nr', 'ar', 1, 'completed', '{}'), ('ptb', 'tb', 'pb', 'nb', 'ab', 1, 'completed', '{}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, provider_turn_id, ordinal, type, status, updated_at, payload_json) VALUES ('ir', 'tr', 'rr', 'ptr', 1, 'assistant_message', 'completed', 'now', '{"messageId":"reply-r","text":"result","streaming":false}'), ('ib', 'tb', 'rb', 'ptb', 1, 'assistant_message', 'completed', 'now', '{"messageId":"reply-b","text":"old result","streaming":false}')`;
-      yield* sql`INSERT INTO bot_worker_instructions VALUES ('instruction', 'busy', 'tb', 'missing', 'private')`;
+      yield* sql`INSERT INTO bot_worker_instructions (command_id, work_id, thread_id, message_id, text, state) VALUES ('instruction', 'busy', 'tb', 'missing', 'private', 'pending')`;
       const first = yield* readBotInspections();
       expect(first.reviews).toEqual([{ workId: "review", botId: "optout", title: "Review" }]);
       expect(first.inspections.map(({ workId, reason }) => ({ workId, reason }))).toEqual([
@@ -104,6 +106,11 @@ it.effect(
         dismissed: false,
       });
       yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json, provider_thread_id) VALUES ('rb2', 'tb', 2, 'completed', '{"userMessageId":"missing","activeAttemptId":"ab2"}', 'pb')`;
+      yield* sql`UPDATE bot_worker_instructions SET run_id = 'rb2', state = 'completed', delivery_error = 'No reply' WHERE command_id = 'instruction'`;
+      expect(
+        (yield* readBotInspections()).inspections.find((item) => item.workId === "busy")?.reason,
+      ).toBe("failure");
+      yield* sql`UPDATE bot_worker_instructions SET delivery_error = NULL WHERE command_id = 'instruction'`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json) VALUES ('ptb2', 'tb', 'pb', 'nb', 'ab2', 2, 'completed', '{"resultMessageId":"reply-b2"}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, provider_turn_id, ordinal, type, status, updated_at, payload_json) VALUES ('ib2', 'tb', 'rb2', 'ptb2', 2, 'assistant_message', 'completed', 'now', '{"messageId":"reply-b2","text":"   ","streaming":false}')`;
       expect((yield* readBotInspections()).reviews.map(({ workId }) => workId)).not.toContain(

@@ -484,7 +484,10 @@ function BotItemsContent({ environmentId, bot, initialWorkId = null, compact }: 
                   <Badge variant="warning" size="sm">
                     <T>Result ready for review</T>
                   </Badge>
-                ) : !closed && selectedWork.workers.some((worker) => worker.state === "pending") ? (
+                ) : !closed &&
+                  selectedWork.workers.some(
+                    (worker) => worker.state === "pending" && !worker.resultInvalidated,
+                  ) ? (
                   <Badge variant="info" size="sm">
                     <T>Worker active or starting</T>
                   </Badge>
@@ -1288,15 +1291,17 @@ function WorkerRow({
           <div className="flex min-w-0 items-center gap-2">
             <Badge
               variant={
-                worker.state === "completed"
-                  ? "success"
-                  : worker.state === "failed" || worker.state === "stopped"
-                    ? "error"
-                    : "info"
+                worker.resultInvalidated
+                  ? "warning"
+                  : worker.state === "completed"
+                    ? "success"
+                    : worker.state === "failed" || worker.state === "stopped"
+                      ? "error"
+                      : "info"
               }
               size="sm"
             >
-              {worker.state}
+              {worker.resultInvalidated ? gt`Result authorization expired` : worker.state}
             </Badge>
             {shell?.title ? (
               <span className="truncate text-sm font-medium">{shell.title}</span>
@@ -1311,7 +1316,7 @@ function WorkerRow({
             {worker.result}
           </p>
         ) : null}
-        {worker.deliveryError ? (
+        {worker.deliveryError && !worker.resultInvalidated ? (
           <p className="text-sm text-destructive">{worker.deliveryError}</p>
         ) : null}
         {workerPullRequests(worker, shell).map((pr) => {
