@@ -72,9 +72,10 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const native = yield* makeBotThreads;
   const revision = yield* SubscriptionRef.make(0);
-  const notify = SubscriptionRef.update(revision, (value) => value + 1);
+  const publish = SubscriptionRef.update(revision, (value) => value + 1);
+  const messaging = yield* makeBotMessaging(profiles, native, publish);
+  const notify = publish.pipe(Effect.andThen(messaging.wakeAlerts));
   const tidy = yield* makeBotTidy(profiles, notify);
-  const messaging = yield* makeBotMessaging(profiles, native, notify);
   const changed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.tap(() => notify));
 
@@ -115,6 +116,7 @@ const make = Effect.gen(function* () {
     admit: profiles.withAdmission,
   });
   const work = yield* makeBotWork({
+    onLaunchRejected: notify,
     // Settings file reloads bypass WS admission. Serialize the final reservation, not
     // workspace preparation or the launch, with the settings service's write lock.
     withWorkerReservation: <A, E, R>(reserve: Effect.Effect<A, E, R>) =>

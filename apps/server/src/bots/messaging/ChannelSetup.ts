@@ -740,7 +740,9 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
                       candidate.receiver.senderId !== receiver.senderId ||
                       candidate.receiver.group !== receiver.group
                         ? Effect.succeed(false)
-                        : sql`SELECT 1 FROM bot_im_outbox WHERE id=${uuid} AND channel_id=${id} AND revision=${revision} AND route_id IS ${routeId} AND state='sending'`.pipe(
+                        : sql`SELECT 1 FROM bot_im_outbox o JOIN bot_im_sendable d ON d.id=o.id
+                            WHERE o.id=${uuid} AND o.channel_id=${id} AND o.revision=${revision}
+                              AND o.route_id IS ${routeId} AND o.state='sending'`.pipe(
                             Effect.map((rows) => rows.length === 1),
                           ),
                     ),

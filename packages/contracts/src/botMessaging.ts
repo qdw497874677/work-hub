@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { BotId } from "./bot.ts";
+import { BotDraft, BotId } from "./bot.ts";
 import { BotTidyEndpoint } from "./botTidy.ts";
 
 const Id = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
@@ -21,6 +21,48 @@ export const BotMessagingAccess = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
 });
 export type BotMessagingAccess = typeof BotMessagingAccess.Type;
+const Hour = NonNegativeInt.check(Schema.isBetween({ minimum: 0, maximum: 23 }));
+export const BotMessagingAlerts = Schema.Struct({
+  enabled: Schema.Boolean,
+  success: Schema.Boolean,
+  failure: Schema.Boolean,
+  decision: Schema.Boolean,
+  daily: Schema.Boolean,
+  inspection: Schema.Boolean,
+  hour: Hour,
+  quietStart: Schema.NullOr(Hour),
+  quietEnd: Schema.NullOr(Hour),
+});
+export type BotMessagingAlerts = typeof BotMessagingAlerts.Type;
+const PublicRole = TrimmedNonEmptyString.check(Schema.isMaxLength(250));
+const OwnerTarget = { ...Target, ownerRevision: NonNegativeInt };
+export const BotMessagingOwner = Schema.Struct({
+  revision: NonNegativeInt,
+  human: Schema.Boolean,
+  selected: Schema.NullOr(BotId),
+  assistants: Schema.Array(
+    Schema.Struct({
+      botId: BotId,
+      handle: Id,
+      role: PublicRole,
+      threadId: Schema.NullOr(ThreadId),
+    }),
+  ),
+  draft: Schema.NullOr(
+    Schema.Struct({ id: Id, handle: Id, displayName: Id, purpose: TrimmedNonEmptyString }),
+  ),
+  entries: Schema.Array(
+    Schema.Struct({
+      id: Id,
+      kind: Schema.Literals(["received", "note", "reply"]),
+      text: Schema.String,
+      at: IsoDateTime,
+    }),
+  ),
+  deviceRequest: Schema.NullOr(Id),
+  alerts: BotMessagingAlerts,
+});
+export type BotMessagingOwner = typeof BotMessagingOwner.Type;
 export const BotMessagingInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("read") }),
   Schema.Struct({
@@ -56,6 +98,29 @@ export const BotMessagingInput = Schema.Union([
     expectedEnabled: Schema.Boolean,
     enabled: Schema.Boolean,
   }),
+  Schema.Struct({ action: Schema.Literal("takeover"), ...OwnerTarget, enabled: Schema.Boolean }),
+  Schema.Struct({
+    action: Schema.Literal("write"),
+    ...OwnerTarget,
+    commandId: Id,
+    kind: Schema.Literals(["note", "reply"]),
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("assistant"),
+    ...OwnerTarget,
+    botId: BotId,
+    role: Schema.NullOr(PublicRole),
+  }),
+  Schema.Struct({ action: Schema.Literal("dismiss-draft"), ...OwnerTarget, draftId: Id }),
+  Schema.Struct({
+    action: Schema.Literal("approve-draft"),
+    ...OwnerTarget,
+    draftId: Id,
+    profile: BotDraft,
+  }),
+  Schema.Struct({ action: Schema.Literal("dismiss-device"), ...OwnerTarget, requestId: Id }),
+  Schema.Struct({ action: Schema.Literal("alerts"), ...OwnerTarget, alerts: BotMessagingAlerts }),
 ]);
 export type BotMessagingInput = typeof BotMessagingInput.Type;
 
@@ -94,6 +159,7 @@ export const BotMessagingChannel = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   access: Schema.Array(BotMessagingAccess),
   media: Schema.Boolean,
+  owner: BotMessagingOwner,
   activity: Schema.Array(
     Schema.Struct({
       id: Id,

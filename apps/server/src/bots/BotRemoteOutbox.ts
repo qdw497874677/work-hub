@@ -238,6 +238,9 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
     if (changed) yield* deps.notify;
   });
   const send = Effect.fn("BotRemoteOutbox.send")(function* (action: Send) {
+    const fromMessaging = action.commandId.startsWith("im-device:");
+    if (fromMessaging && (action.type !== "send" || action.operation !== "consult"))
+      return yield* conflict;
     const attachment = "attachment" in action ? action.attachment : undefined;
     const origin =
       action.type === "room-consult"
@@ -352,12 +355,19 @@ export const makeRemoteOutbox = Effect.fn("BotRemoteOutbox.make")(function* (dep
         VALUES (${action.commandId}, ${requestId}, ${digest}, ${action.peerId}, ${action.authority}, ${bot.id}, ${bot.displayName},
           ${action.publicationId}, ${listing.bot_id}, ${listing.label}, ${action.operation}, ${action.text}, ${action.acceptance},
           ${action.queueIfOffline ? 1 : 0}, ${now}, 'queued', ${fileJson}, ${staged?.base64 ?? null}, ${attachment?.id ?? null}, ${staged ? nowMillis + REMOTE_FILE_TTL_MS : null}, ${originData})`;
-        if (origin) {
+        if (origin || fromMessaging) {
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
                 yield* insert;
-                if ("originRoomId" in origin)
+                if (!origin) {
+                  // A device picker can stay open past expiry or owner dismissal.
+                  const [live] = yield* sql`SELECT 1 FROM bot_im_channels
+                    WHERE device_request=${action.commandId.slice("im-device:".length)}
+                      AND bot_id=${bot.id} AND enabled=1 AND removed=0 AND human=0
+                      AND device_until>${yield* Clock.currentTimeMillis}`;
+                  if (!live) return yield* conflict;
+                } else if ("originRoomId" in origin)
                   yield* reserveRemoteRoom(sql, requestId, origin.originRoomId);
                 else
                   yield* reserveRemoteHandoff(

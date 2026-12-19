@@ -31,6 +31,7 @@ import { Input } from "../ui/input";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useBotCommands } from "./botCommands";
+import { BotMessagingOwnerPanel } from "./BotMessagingOwnerPanel";
 
 export function MessagingChannelsSettings() {
   const { environment } = useSettingsScope();
@@ -124,6 +125,7 @@ export function BotMessagingPanel({
   );
 
   async function run(input: BotMessagingInput) {
+    if (busyRef.current) return false;
     const generation = setupGeneration.current;
     if (input.action === "begin" || input.action === "test") setVerified(false);
     busyRef.current = true;
@@ -142,7 +144,7 @@ export function BotMessagingPanel({
         ) {
           void command({ action: "cancel", setupId: next.setup.id }).catch(() => {});
         }
-        return;
+        return false;
       }
       setupRef.current =
         next.setup && (!botId || next.setup.botId === botId) ? next.setup.id : null;
@@ -154,8 +156,9 @@ export function BotMessagingPanel({
         setVerified(true);
       }
       if (input.action === "cancel") setupRef.current = null;
+      return true;
     } catch (cause) {
-      if (generation !== setupGeneration.current) return;
+      if (generation !== setupGeneration.current) return false;
       const reason =
         typeof cause === "object" && cause !== null && "reason" in cause ? cause.reason : null;
       if (input.action === "confirm" && reason === "forbidden") {
@@ -169,6 +172,7 @@ export function BotMessagingPanel({
       } else {
         setError(gt`The request could not be completed. Please try again.`);
       }
+      return false;
     } finally {
       if (input.action === "begin") setSecret("");
       busyRef.current = false;
@@ -230,6 +234,8 @@ export function BotMessagingPanel({
                 channel.botId
               }
               endpoints={snapshot.endpoints}
+              bots={bots}
+              commands={commands}
               busy={busy}
               run={run}
               openThread={() =>
@@ -668,6 +674,8 @@ function ChannelCard({
   environmentId,
   botName,
   endpoints,
+  bots,
+  commands,
   busy,
   run,
   openThread,
@@ -676,8 +684,10 @@ function ChannelCard({
   environmentId: EnvironmentId;
   botName: string;
   endpoints: BotMessagingSnapshot["endpoints"];
+  bots: readonly BotProfile[];
+  commands: ReturnType<typeof useBotCommands>;
   busy: boolean;
-  run: (input: BotMessagingInput) => Promise<void>;
+  run: (input: BotMessagingInput) => Promise<boolean>;
   openThread: () => void;
 }) {
   const gt = useGT();
@@ -767,6 +777,32 @@ function ChannelCard({
           <T>Remove</T>
         </Button>
       </div>
+      <details className="rounded-lg border p-3">
+        <summary className="cursor-pointer font-medium">
+          <T>Owner direct messages</T>
+          {channel.owner.deviceRequest ? (
+            <>
+              {" "}
+              · <T>Device request</T>
+            </>
+          ) : null}
+          {channel.owner.draft ? (
+            <>
+              {" "}
+              · <T>Review bot draft</T>
+            </>
+          ) : null}
+        </summary>
+        <BotMessagingOwnerPanel
+          key={`${channel.id}:${channel.revision}:${channel.owner.revision}`}
+          channel={channel}
+          environmentId={environmentId}
+          bots={bots}
+          commands={commands}
+          busy={busy}
+          run={run}
+        />
+      </details>
       <AccessSection channel={channel} environmentId={environmentId} busy={busy} run={run} />
       {channel.platform === "feishu" ? (
         <div className="space-y-2 rounded-lg border p-3 text-xs">
@@ -947,7 +983,7 @@ function AccessSection({
   channel: BotMessagingChannel;
   environmentId: EnvironmentId;
   busy: boolean;
-  run: (input: BotMessagingInput) => Promise<void>;
+  run: (input: BotMessagingInput) => Promise<boolean>;
 }) {
   const rows = [...channel.access].sort(
     (a, b) => Number(b.kind === "group") - Number(a.kind === "group"),
@@ -1030,7 +1066,7 @@ function AccessRow({
   channel: BotMessagingChannel;
   environmentId: EnvironmentId;
   busy: boolean;
-  run: (input: BotMessagingInput) => Promise<void>;
+  run: (input: BotMessagingInput) => Promise<boolean>;
   groupAllowed: boolean;
 }) {
   const gt = useGT();

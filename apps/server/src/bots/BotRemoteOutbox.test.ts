@@ -780,7 +780,21 @@ it.effect(
         (yield* outbox.act({ ...send, commandId: CommandId.make("no-opt-in") }).pipe(Effect.result))
           ._tag,
       ).toBe("Failure");
-      yield* outbox.act({ ...send, commandId: CommandId.make("offline"), queueIfOffline: true });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE bot_im_channels (bot_id TEXT, device_request TEXT, device_until INTEGER,
+        enabled INTEGER, removed INTEGER, human INTEGER)`;
+      yield* sql`INSERT INTO bot_im_channels VALUES ('source','offline',0,1,0,0)`;
+      const confirmed = {
+        ...send,
+        commandId: CommandId.make("im-device:offline"),
+        queueIfOffline: true,
+      };
+      expect((yield* Effect.result(outbox.act(confirmed)))._tag).toBe("Failure");
+      expect((yield* outbox.read).outgoing).toHaveLength(1);
+      yield* sql`UPDATE bot_im_channels SET device_until=9999999999999`;
+      yield* outbox.act(confirmed);
+      yield* sql`UPDATE bot_im_channels SET device_request=NULL`;
+      yield* outbox.act(confirmed);
       yield* outbox.stopAll(sourceBotId);
       const states = (yield* outbox.read).outgoing.map((row) => row.state).sort();
       expect(states).toEqual(["stopped", "stopping"]);

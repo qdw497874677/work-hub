@@ -101,13 +101,9 @@ export const makeChannelDispatch = Effect.fn("ChannelDispatch.make")(function* (
   const eligible = Effect.fn("ChannelDispatch.eligible")(function* (row: Dispatch) {
     const now = yield* Clock.currentTimeMillis;
     const [current] =
-      yield* sql`SELECT 1 FROM bot_im_inbox i JOIN bot_im_channels c ON c.id = i.channel_id
-      WHERE i.id = ${row.id} AND c.enabled = 1 AND c.removed = 0 AND c.revision = i.revision
-      AND ((i.route_id IS NULL AND c.thread_id=i.thread_id AND c.sender_id=i.sender_id AND c.chat_id=i.chat_id
-        AND (i.media_json IS NULL OR c.media=1)) OR (i.media_json IS NULL AND EXISTS(
-        SELECT 1 FROM bot_im_allowed r WHERE r.id=i.route_id AND r.channel_id=c.id AND r.thread_id=i.thread_id
-          AND r.sender_id=i.sender_id AND r.chat_id=i.chat_id AND (r.expires_at=0 OR r.expires_at>${now}))))
-      AND i.stopped = 0 AND i.state = 'running' AND i.expires_at > ${now}`;
+      yield* sql`SELECT 1 FROM bot_im_dispatchable d JOIN bot_im_inbox i ON i.id=d.id
+      WHERE d.id=${row.id} AND d.bot_id=${row.bot_id} AND i.expires_at>${now}
+        AND (d.grant_expires IS NULL OR d.grant_expires=0 OR d.grant_expires>${now})`;
     return !!current;
   });
   const launch = Effect.fn("ChannelDispatch.launch")(function* (row: Dispatch) {
@@ -162,8 +158,9 @@ export const makeChannelDispatch = Effect.fn("ChannelDispatch.make")(function* (
       for (const row of runs) yield* check(row).pipe(Effect.ignore);
       yield* sql`UPDATE bot_im_inbox SET state = 'expired', text = '' WHERE state = 'received' AND expires_at <= ${now}`;
       const [next] =
-        yield* sql<Dispatch>`SELECT i.*,c.bot_id FROM bot_im_inbox i JOIN bot_im_channels c
-      ON c.id = i.channel_id WHERE i.state = 'received' AND i.due_at <= ${now} AND i.revision = c.revision
+        yield* sql<Dispatch>`SELECT i.*,COALESCE(a.bot_id,c.bot_id) AS bot_id FROM bot_im_inbox i JOIN bot_im_channels c
+      ON c.id = i.channel_id LEFT JOIN bot_im_active_assistants a ON a.id=i.assistant_id AND a.channel_id=c.id
+      WHERE i.state = 'received' AND i.due_at <= ${now} AND i.revision = c.revision
       AND c.enabled = 1 AND c.removed = 0 AND NOT EXISTS
         (SELECT 1 FROM bot_im_inbox p WHERE p.channel_id = i.channel_id AND p.state = 'running')
       ORDER BY i.received_at,i.rowid LIMIT 1`;

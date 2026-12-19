@@ -18,15 +18,20 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import profileMigration from "../persistence/Migrations/132_BotProfiles.ts";
 import migration from "../persistence/Migrations/149_BotArchive.ts";
 import memoryMigration from "../persistence/Migrations/151_BotMemory.ts";
 import operationsMigration from "../persistence/Migrations/152_BotOperations.ts";
+import messaging from "../persistence/Migrations/161_BotMessaging.ts";
+import access from "../persistence/Migrations/162_BotMessagingAccess.ts";
+import owner from "../persistence/Migrations/163_BotMessagingOwner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as BotProfiles from "./BotProfiles.ts";
 import * as BotMemory from "./BotMemory.ts";
 import { makeBotEmergencyStop } from "./BotEmergencyStop.ts";
+import { makeChannelOwner } from "./messaging/ChannelOwner.ts";
 
 it.effect(
   "emergency stop snapshots owned runs and replays without pausing or stopping new runs",
@@ -311,6 +316,89 @@ it.effect("scoped memory enforces current grants and rolls back with its transac
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
+const profilesLayer = BotProfiles.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ServerConfig.layerTest(process.cwd(), { prefix: "bot-profiles-test-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+      ServerSettings.layerTest({ botsEnabled: true }),
+      Layer.mock(ProjectService.ProjectService)({}),
+      Layer.mock(WorkspacePaths.WorkspacePaths)({}),
+      Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+      Layer.mock(ThreadManagement.ThreadManagementService)({}),
+      NodeCrypto.layerDigest,
+      NodeServices.layer,
+    ),
+  ),
+);
+
+it.effect("a messaging draft and its approved Bot commit together only once", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* profileMigration;
+    yield* migration;
+    yield* operationsMigration;
+    yield* messaging;
+    yield* access;
+    yield* owner;
+    const profiles = yield* BotProfiles.BotProfiles;
+    const channel = yield* makeChannelOwner;
+    const profile = {
+      handle: "writer",
+      displayName: "Writer",
+      avatar: "",
+      purpose: "Review notes",
+      modelSelection: { instanceId: ProviderInstanceId.make("fixture"), model: "test" },
+      runtimeMode: "approval-required" as const,
+    };
+    const primary = yield* profiles.create({
+      ...profile,
+      handle: "primary",
+      commandId: CommandId.make("initial"),
+    });
+    yield* sql`INSERT INTO bot_im_channels(id,bot_id,platform,app_id,tenant_id,sender_id,chat_id,verified_at)
+      VALUES ('c',${primary.id},'feishu','app','tenant','owner','dm',1)`;
+    const insert = (id: string) =>
+      sql`INSERT INTO bot_im_assistant_drafts VALUES (${id},'c','writer','Writer','Check')`;
+    const target = { channelId: "c", revision: 1, ownerRevision: 0, draftId: "old" };
+    const approve = (draftId: string, ownerRevision: number, handle = profile.handle) =>
+      profiles.withAdmission(
+        channel.approveDraft(
+          {
+            ...target,
+            action: "approve-draft",
+            draftId,
+            ownerRevision,
+            profile: { ...profile, handle },
+          },
+          profiles.createLocked,
+        ),
+      );
+    yield* insert("old");
+    yield* channel.command({ ...target, action: "dismiss-draft" });
+    yield* insert("new");
+    expect((yield* Effect.result(approve("old", 0)))._tag).toBe("Failure");
+    expect((yield* Effect.result(approve("old", 1)))._tag).toBe("Failure");
+    expect((yield* Effect.result(approve("new", 1, "primary")))._tag).toBe("Failure");
+    expect(yield* profiles.list).toHaveLength(1);
+    expect(yield* sql`SELECT id FROM bot_im_assistant_drafts`).toEqual([{ id: "new" }]);
+    yield* approve("new", 1);
+    expect((yield* Effect.result(approve("new", 1)))._tag).toBe("Failure");
+    expect(yield* profiles.list).toHaveLength(2);
+    expect(yield* sql`SELECT id FROM bot_im_assistant_drafts`).toEqual([]);
+    expect(yield* sql`SELECT id FROM bot_im_assistants`).toEqual([]);
+    yield* insert("disabled");
+    yield* sql`UPDATE bot_im_channels SET enabled=0, revision=2`;
+    expect((yield* Effect.result(approve("disabled", 2, "late")))._tag).toBe("Failure");
+    expect(yield* profiles.list).toHaveLength(2);
+  }).pipe(
+    Effect.provide(
+      profilesLayer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+    ),
+  ),
+);
+
 it.effect("archive survives reconstruction, invalidates deliveries, and restores paused", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -335,22 +423,6 @@ it.effect("archive survives reconstruction, invalidates deliveries, and restores
     yield* sql`UPDATE bot_profiles SET home_thread_id = 'other' WHERE id = ${id}`;
     yield* sql`INSERT INTO bot_project_grants VALUES (${id}, 'project', 'direct')`;
     yield* sql`INSERT INTO bot_room_members VALUES (${id}, 1)`;
-    const layer = BotProfiles.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          ServerConfig.layerTest(process.cwd(), { prefix: "bot-profiles-test-" }).pipe(
-            Layer.provide(NodeServices.layer),
-          ),
-          ServerSettings.layerTest({ botsEnabled: true }),
-          Layer.mock(ProjectService.ProjectService)({}),
-          Layer.mock(WorkspacePaths.WorkspacePaths)({}),
-          Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
-          Layer.mock(ThreadManagement.ThreadManagementService)({}),
-          NodeCrypto.layerDigest,
-          NodeServices.layer,
-        ),
-      ),
-    );
     yield* Effect.gen(function* () {
       const profiles = yield* BotProfiles.BotProfiles;
       expect(yield* profiles.list).toHaveLength(1);
@@ -370,7 +442,7 @@ it.effect("archive survives reconstruction, invalidates deliveries, and restores
         "Failure",
       );
       expect((yield* Effect.result(profiles.requireActive(id)))._tag).toBe("Failure");
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(profilesLayer));
     yield* Effect.gen(function* () {
       const profiles = yield* BotProfiles.BotProfiles;
       expect((yield* profiles.archived)[0]?.id).toBe(id);
@@ -384,7 +456,7 @@ it.effect("archive survives reconstruction, invalidates deliveries, and restores
       yield* profiles.withAdmission(sql.withTransaction(profiles.archiveLocked(id, false)));
       expect((yield* profiles.list)[0]?.paused).toBe(true);
       expect(yield* profiles.archived).toHaveLength(0);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(profilesLayer));
     expect(yield* sql`SELECT enabled, next_run_at FROM scheduled_tasks`).toEqual([
       { enabled: 0, next_run_at: null },
     ]);

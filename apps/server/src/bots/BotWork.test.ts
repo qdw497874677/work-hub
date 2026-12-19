@@ -1134,7 +1134,11 @@ it.effect(
         yield* actionMigration;
         yield* queuedActionsMigration;
         const admission = yield* Semaphore.make(1);
+        let rejectedLaunches = 0;
         const service = yield* makeBotWork({
+          onLaunchRejected: Effect.sync(() => {
+            rejectedLaunches++;
+          }),
           requireEnabled: Effect.void,
           requireActive: () =>
             Effect.succeed({
@@ -1234,12 +1238,14 @@ it.effect(
         launchOutcome = "disabled";
         const rejected = { ...input(0), commandId: CommandId.make("disabled") };
         expect((yield* service.dispatch(rejected).pipe(Effect.result))._tag).toBe("Failure");
+        expect(rejectedLaunches).toBe(1);
         expect(
           yield* sql`SELECT state FROM bot_work_workers WHERE command_id = ${rejected.commandId}`,
         ).toEqual([{ state: "failed" }]);
         launchOutcome = "success";
         const attemptsAfterRejection = launchAttempts;
         expect((yield* service.dispatch(rejected).pipe(Effect.result))._tag).toBe("Failure");
+        expect(rejectedLaunches).toBe(1);
         const rejectedWorker = (yield* service.get(work[0]!.id)).workers[0]!;
         expect(
           (yield* service

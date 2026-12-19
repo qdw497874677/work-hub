@@ -21,8 +21,7 @@ export const makeChannelDelivery = Effect.fn("ChannelDelivery.make")(function* (
         AND EXISTS (SELECT 1 FROM bot_im_channels c WHERE c.id = ${input.channelId}
           AND (state='failed' OR c.platform='feishu')
           AND c.enabled = 1 AND c.removed = 0 AND c.revision = ${input.revision})
-        AND (route_id IS NULL OR EXISTS (SELECT 1 FROM bot_im_allowed r WHERE r.channel_id=${input.channelId}
-          AND r.id=bot_im_outbox.route_id AND (r.expires_at=0 OR r.expires_at>${now}))) RETURNING id`;
+        AND EXISTS (SELECT 1 FROM bot_im_sendable d WHERE d.id=bot_im_outbox.id) RETURNING id`;
     if (!changed.length) return yield* stale;
   });
   const deliver = Effect.fn("ChannelDelivery.deliver")(function* () {
@@ -38,11 +37,8 @@ export const makeChannelDelivery = Effect.fn("ChannelDelivery.make")(function* (
       attempts: number;
       route_id: string | null;
     }>`UPDATE bot_im_outbox SET state = 'sending', attempts = attempts + 1 WHERE id = (
-        SELECT o.id FROM bot_im_outbox o JOIN bot_im_channels c ON o.channel_id = c.id
-        WHERE o.state = 'received' AND o.revision = c.revision AND c.enabled = 1 AND c.removed = 0
-          AND ((o.route_id IS NULL AND o.chat_id = c.chat_id)
-            OR EXISTS (SELECT 1 FROM bot_im_allowed r WHERE r.id=o.route_id AND r.channel_id=c.id
-              AND r.chat_id=o.chat_id AND (r.expires_at=0 OR r.expires_at>${now})))
+        SELECT o.id FROM bot_im_outbox o JOIN bot_im_sendable d ON d.id=o.id
+        WHERE o.state = 'received'
           ORDER BY o.created_at,o.rowid LIMIT 1
       ) RETURNING *`;
     if (!row) return null;

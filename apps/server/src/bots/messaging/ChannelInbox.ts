@@ -16,6 +16,8 @@ import type { ChannelMessage } from "./ChannelTransport.ts";
 import { makeChannelAccess } from "./ChannelAccess.ts";
 import { unavailable } from "./ChannelErrors.ts";
 import { makeChannelReview } from "./ChannelReview.ts";
+import { makeChannelOwner } from "./ChannelOwner.ts";
+import { makeChannelAssistants } from "./ChannelAssistants.ts";
 export { stale, unavailable } from "./ChannelErrors.ts";
 
 export type ChannelRow = {
@@ -30,6 +32,12 @@ export type ChannelRow = {
   accept_after: number;
   media: number;
   media_after: number;
+  human: number;
+  selected_id: string | null;
+  owner_revision: number;
+  owner_after: number;
+  device_request: string | null;
+  device_until: number;
   enabled: number;
   revision: number;
   model_json: string | null;
@@ -49,6 +57,7 @@ export type Reservation = {
   run_id: RunId | null;
   stopped: number;
   route_id: string | null;
+  assistant_id: string | null;
   event_id: string;
   media_json: string | null;
   text: string;
@@ -65,6 +74,8 @@ export const makeChannelInbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const access = yield* makeChannelAccess;
   const review = yield* makeChannelReview;
+  const owners = yield* makeChannelOwner;
+  const assistants = yield* makeChannelAssistants;
   const enqueue = Effect.fn("ChannelInbox.enqueue")(function* (
     channel: Pick<ChannelRow, "id" | "revision" | "chat_id">,
     id: string,
@@ -76,14 +87,16 @@ export const makeChannelInbox = Effect.gen(function* () {
       FROM bot_im_channels c JOIN bot_im_inbox i ON i.channel_id = c.id AND i.revision = c.revision
       WHERE i.id = ${id} AND c.id = ${channel.id} AND c.revision = ${channel.revision}
         AND c.enabled = 1 AND c.removed = 0 AND i.chat_id = ${channel.chat_id}
-        AND ((i.route_id IS NULL AND c.chat_id = i.chat_id AND c.sender_id = i.sender_id)
+        AND ((i.route_id IS NULL AND c.human=0 AND c.chat_id = i.chat_id AND c.sender_id = i.sender_id
+          AND (i.assistant_id IS NULL OR EXISTS(SELECT 1 FROM bot_im_active_assistants a
+            WHERE a.channel_id=c.id AND a.id=i.assistant_id)))
           OR EXISTS(SELECT 1 FROM bot_im_allowed r WHERE r.id = i.route_id AND r.channel_id = c.id
             AND r.chat_id = i.chat_id AND r.sender_id = i.sender_id AND (r.expires_at = 0 OR r.expires_at > ${now})))`;
   });
 
   const receive = Effect.fn("ChannelInbox.receive")(
     function* (channelId: string, revision: number, message: ChannelMessage) {
-      const text = message.text.trim();
+      let text = message.text.trim();
       if (
         (!text && !message.media && !message.unsupported) ||
         text.length > 12000 ||
@@ -114,6 +127,7 @@ export const makeChannelInbox = Effect.gen(function* () {
         parent.sender_id === message.senderId &&
         parent.chat_id === message.chatId;
       if (!owner && !message.group && parent.sender_id === message.senderId) return;
+      if (owner && message.sentAt <= parent.owner_after) return;
       if (!owner && !message.group && text.toLowerCase() !== "/request") {
         const [permitted] =
           yield* sql`SELECT 1 FROM bot_im_allowed WHERE channel_id=${channelId} AND is_group=0 AND chat_id=${message.chatId} AND sender_id=${message.senderId}`;
@@ -134,10 +148,33 @@ export const makeChannelInbox = Effect.gen(function* () {
       }
       const routeId = route?.id ?? null;
       if (route) yield* sql`UPDATE bot_im_inbox SET route_id=${route.id} WHERE id=${id}`;
-      const channel = route
-        ? { ...parent, chat_id: message.chatId, thread_id: route.threadId }
+      const respond = (reply: string) =>
+        enqueue({ id: channelId, revision, chat_id: message.chatId }, id, reply);
+      let assistant: { id: string; threadId: ThreadId | null } | null = null;
+      if (owner) {
+        const control = yield* owners.receive(
+          parent,
+          id,
+          message.media || message.unsupported ? "" : text,
+          now,
+        );
+        if (control) return "reply" in control ? yield* respond(control.reply) : undefined;
+        if (message.media && parent.selected_id)
+          return yield* respond("请先发送 /back 返回默认 Bot，再发送附件。");
+        if (!message.media && !message.unsupported) {
+          const result = yield* assistants.resolve(parent, id, text, message.sentAt, now);
+          if ("reply" in result) return yield* respond(result.reply);
+          assistant = result.assistant;
+          text = result.text;
+          if (assistant)
+            yield* sql`UPDATE bot_im_inbox SET assistant_id=${assistant.id} WHERE id=${id}`;
+        }
+      }
+      const assistantId = assistant?.id ?? null;
+      const selected = route ?? assistant;
+      const channel = selected
+        ? { ...parent, chat_id: message.chatId, thread_id: selected.threadId }
         : parent;
-      const respond = (reply: string) => enqueue(channel, id, reply);
       if (message.unsupported) return yield* respond("暂不支持这种消息，请改发文字。");
       if (
         message.media &&
@@ -151,7 +188,8 @@ export const makeChannelInbox = Effect.gen(function* () {
         state: string;
         stopped: number;
       }>`SELECT state,stopped FROM bot_im_inbox
-      WHERE channel_id = ${channelId} AND revision = ${revision} AND route_id IS ${routeId} AND state IN ('received','running')
+      WHERE channel_id = ${channelId} AND revision = ${revision} AND route_id IS ${routeId}
+        AND assistant_id IS ${assistantId} AND state IN ('received','running')
       ORDER BY received_at,rowid LIMIT 1`;
       if (
         !message.media &&
@@ -166,7 +204,11 @@ export const makeChannelInbox = Effect.gen(function* () {
           return yield* respond("已获准在此会话咨询。工具和项目访问未开放。");
         case "/help":
         case "帮助":
-          return yield* respond(help);
+          return yield* respond(
+            owner
+              ? `${help}\n/bots 查看助手，/switch @助手 切换，/back 返回。/devices 申请在 Work Hub 选择设备。`
+              : help,
+          );
         case "/status":
         case "查看进度":
           return yield* respond(
@@ -182,7 +224,8 @@ export const makeChannelInbox = Effect.gen(function* () {
         case "停止":
           if (!active) return yield* respond("当前会话没有进行中的请求。");
           yield* sql`UPDATE bot_im_inbox SET stopped = 1, state = CASE WHEN state = 'received' THEN 'stopped' ELSE state END
-          WHERE channel_id = ${channelId} AND revision = ${revision} AND route_id IS ${routeId} AND state IN ('received','running')`;
+          WHERE channel_id = ${channelId} AND revision = ${revision} AND route_id IS ${routeId}
+            AND assistant_id IS ${assistantId} AND state IN ('received','running')`;
           return yield* respond(
             active.state === "running" ? "已请求停止，等待会话确认。" : "已取消等待中的消息。",
           );
@@ -190,6 +233,7 @@ export const makeChannelInbox = Effect.gen(function* () {
         case "新建会话":
           if (active) return yield* respond("请先等待当前回复完成，或发送 /stop。");
           if (route) yield* access.setThread(route.id, null);
+          else if (assistant) yield* assistants.setThread(assistant.id, null);
           else yield* sql`UPDATE bot_im_channels SET thread_id = NULL WHERE id = ${channelId}`;
           return yield* respond("下一条消息将开启新会话。原会话保留在 Work Hub。");
         case "/model": {
@@ -209,7 +253,7 @@ export const makeChannelInbox = Effect.gen(function* () {
       const [waiting] = yield* sql<{ id: string; size: number; received_at: number }>`
       SELECT id,length(text) AS size,received_at FROM bot_im_inbox
       WHERE channel_id = ${channelId} AND revision = ${revision} AND state = 'received'
-        AND route_id IS ${routeId} AND media_json IS NULL AND review_of IS NULL AND sender_id = ${message.senderId} AND chat_id = ${message.chatId}
+        AND route_id IS ${routeId} AND assistant_id IS ${assistantId} AND media_json IS NULL AND review_of IS NULL AND sender_id = ${message.senderId} AND chat_id = ${message.chatId}
       ORDER BY received_at DESC,rowid DESC LIMIT 1`;
       if (
         !message.media &&
@@ -235,6 +279,7 @@ export const makeChannelInbox = Effect.gen(function* () {
       const thread = channel.thread_id ?? ThreadId.make(`bot-im:${NodeCrypto.randomUUID()}`);
       if (!channel.thread_id) {
         if (route) yield* access.setThread(route.id, thread);
+        else if (assistant) yield* assistants.setThread(assistant.id, thread);
         else yield* sql`UPDATE bot_im_channels SET thread_id = ${thread} WHERE id = ${channelId}`;
       }
       yield* sql`UPDATE bot_im_inbox SET state = 'received', thread_id = ${thread}, message_id = ${`bot-im:${id}`},

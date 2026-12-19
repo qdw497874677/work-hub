@@ -31,6 +31,8 @@ import type { ChannelTransport } from "./ChannelTransport.ts";
 import { feishuTransport } from "./Feishu.ts";
 import { dingTalkTransport } from "./DingTalk.ts";
 import { makeChannelAccess } from "./ChannelAccess.ts";
+import { makeChannelOwner } from "./ChannelOwner.ts";
+import { makeChannelAlerts } from "./ChannelAlerts.ts";
 
 type Activity = BotMessagingChannel["activity"][number];
 const model = Schema.fromJsonString(BotMessagingModel);
@@ -52,7 +54,7 @@ const startLoop = Effect.fn("BotMessaging.startLoop")(function* (
 export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
   profiles: Pick<
     BotProfiles["Service"],
-    "requireActive" | "readEnabled" | "requireEnabled" | "withAdmission"
+    "requireActive" | "readEnabled" | "requireEnabled" | "withAdmission" | "createLocked"
   >,
   native: Effect.Success<typeof makeBotThreads>,
   notify: Effect.Effect<void>,
@@ -66,6 +68,8 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
   const sources = yield* makeTidySources;
   const inbox = yield* makeChannelInbox;
   const access = yield* makeChannelAccess;
+  const owner = yield* makeChannelOwner;
+  const alerts = yield* makeChannelAlerts;
   const received = yield* Queue.sliding<void>(1);
   const setup = yield* makeChannelSetup({
     profiles,
@@ -84,13 +88,14 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
   yield* delivery.resume.pipe(Effect.orDie);
   yield* refresh;
   const deliver = yield* startLoop(delivery.deliver());
+  const wakeAlerts = yield* startLoop(alerts.tick().pipe(Effect.tap(() => deliver)));
   const wake = yield* startLoop(
     reconcile().pipe(
       Effect.tap((delay) => (delay === 0 ? notify : Effect.void)),
       Effect.tap(() => deliver),
     ),
   );
-  const changed = Effect.all([notify, wake, deliver], { discard: true });
+  const changed = Effect.all([notify, wake, wakeAlerts, deliver], { discard: true });
   yield* Queue.take(received).pipe(Effect.andThen(changed), Effect.forever, Effect.forkScoped);
 
   const snapshot = Effect.fn("BotMessaging.snapshot")(function* (session: string) {
@@ -131,6 +136,7 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
           threadId: row.thread_id,
           media: Boolean(row.media),
           access: yield* access.snapshot(row.id),
+          owner: yield* owner.snapshot(row),
           activity: activity.map(({ id, ts, direction, state, revision }) => ({
             id,
             at: DateTime.formatIso(DateTime.makeUnsafe(ts)),
@@ -167,7 +173,11 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
         detail: "Manage messaging channels from a paired owner session.",
       });
     // Revoke under the same lock as native publication; a later turn check cannot undo an attachment.
-    if (input.action === "access") {
+    if (input.action === "approve-draft") {
+      yield* profiles.withAdmission(owner.approveDraft(input, profiles.createLocked));
+    } else if ("ownerRevision" in input) {
+      yield* profiles.withAdmission(owner.command(input));
+    } else if (input.action === "access") {
       yield* profiles.withAdmission(access.decide(input));
     } else if (input.action === "media") {
       const changed = yield* profiles.withAdmission(
@@ -220,5 +230,10 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
     if (input.action !== "read") yield* changed;
     return yield* snapshot(session);
   }, Effect.mapError(safe));
-  return { command, wake, refresh: refresh.pipe(Effect.andThen(wake)) };
+  return {
+    command,
+    wake,
+    wakeAlerts,
+    refresh: refresh.pipe(Effect.andThen(wake), Effect.andThen(wakeAlerts)),
+  };
 });

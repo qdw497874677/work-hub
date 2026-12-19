@@ -748,6 +748,14 @@ export function BotProfileForm(
                   {activeEntry?.displayName ?? gt`No provider`} · {shownModel || gt`No model`} ·{" "}
                   {activePermissionOption?.label}
                 </p>
+                {requireModelChoice ? (
+                  <p className="mt-1">
+                    <T>
+                      You can change this permission. Full access allows commands and edits without
+                      prompts and does not replace environment authorization.
+                    </T>
+                  </p>
+                ) : null}
               </>
             )}
           </div>

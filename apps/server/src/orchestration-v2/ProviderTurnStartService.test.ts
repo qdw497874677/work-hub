@@ -66,6 +66,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChannelTurn from "../bots/messaging/ChannelTurn.ts";
+import { dispatchable } from "../persistence/Migrations/163_BotMessagingOwner.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -3002,6 +3003,10 @@ effectIt.effect(
       yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN media_json TEXT`;
       yield* sql`ALTER TABLE bot_im_channels ADD COLUMN media INTEGER DEFAULT 0`;
       yield* sql`CREATE TABLE bot_im_allowed(id TEXT,channel_id TEXT,thread_id TEXT,sender_id TEXT,chat_id TEXT,expires_at INTEGER)`;
+      yield* sql`ALTER TABLE bot_im_channels ADD COLUMN human INTEGER DEFAULT 0`;
+      yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN assistant_id TEXT`;
+      yield* sql`CREATE TABLE bot_im_active_assistants(id TEXT,channel_id TEXT,thread_id TEXT,bot_id TEXT,role TEXT)`;
+      yield* dispatchable;
       let prompts: string[] = [];
       let writes = 0;
       let revoke = false;

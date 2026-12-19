@@ -54,6 +54,7 @@ type Dependencies = {
   ) => Effect.Effect<A, E | BotError, R>;
   readonly workerLimit?: (botId: BotId) => Effect.Effect<number, BotError>;
   readonly deviceLimit?: Effect.Effect<number, BotError>;
+  readonly onLaunchRejected?: Effect.Effect<void>;
   readonly enqueueAcceptedWork: (work: BotWork) => Effect.Effect<void, BotError>;
   readonly deliverOwnerAnswer?: (input: {
     readonly work: BotWork;
@@ -756,7 +757,12 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
         // Only the first attempt proves there was no earlier uncertain acceptance.
         Effect.tapError((error) =>
           error._tag === "ThreadManagementProviderInstanceDisabledError" && !prior[0]
-            ? sql`UPDATE bot_work_workers SET state = 'failed', delivery_error = 'Worker launch was rejected.' WHERE command_id = ${input.commandId} AND state = 'pending' AND run_id IS NULL`
+            ? sql`UPDATE bot_work_workers SET state = 'failed', delivery_error = 'Worker launch was rejected.'
+                WHERE command_id = ${input.commandId} AND state = 'pending' AND run_id IS NULL RETURNING command_id`.pipe(
+                Effect.tap((rows) =>
+                  rows.length ? (deps.onLaunchRejected ?? Effect.void) : Effect.void,
+                ),
+              )
             : Effect.void,
         ),
         Effect.mapError(unavailable("Launch worker")),
