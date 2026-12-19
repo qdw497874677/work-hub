@@ -50,6 +50,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { cancelQueuedBotActions } from "./bots/BotActionStore.ts";
 import { revokeChangedTidyEndpoints, revokeTidyPlans } from "./bots/BotTidyPlans.ts";
+import { refreshChannelPolicy } from "./bots/messaging/ChannelPolicy.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
@@ -997,6 +998,11 @@ const make = Effect.gen(function* () {
   );
   let lastBotsEnabled: boolean | undefined;
   const emitChange = Effect.fn("serverSettings.emitChange")(function* (settings: ServerSettings) {
+    yield* refreshChannelPolicy(sql, settings).pipe(
+      Effect.mapError(
+        (cause) => new ServerSettingsError({ settingsPath, operation: "write-file", cause }),
+      ),
+    );
     if (!settings.botsEnabled && lastBotsEnabled !== false) yield* invalidateBotQueue;
     if (settings.botsEnabled)
       yield* revokeChangedTidyEndpoints(sql, settings).pipe(

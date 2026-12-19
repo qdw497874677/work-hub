@@ -13,7 +13,15 @@ const sections = [
   "schedules",
 ] as const;
 
-const settingsPanels = ["profile", "soul", "workers", "access", "template", "status"] as const;
+const settingsPanels = [
+  "profile",
+  "soul",
+  "workers",
+  "access",
+  "template",
+  "status",
+  "messaging",
+] as const;
 const memoryTabs = ["settings", "memory", "pending", "history", "run"] as const;
 
 type BotSearch = {

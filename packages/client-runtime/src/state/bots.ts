@@ -65,6 +65,10 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "bots:tidy",
     tag: WS_METHODS.botsTidy,
   });
+  const messaging = createEnvironmentRpcCommand(runtime, {
+    label: "bots:messaging",
+    tag: WS_METHODS.botsMessaging,
+  });
   const dismissInspection = createEnvironmentRpcCommand(runtime, {
     label: "bots:dismiss-inspection",
     tag: WS_METHODS.botsDismissInspection,
@@ -185,6 +189,7 @@ export function createBotEnvironmentAtoms<R, E>(
       emergencyStop,
       remote,
       tidy,
+      messaging,
       dismissInspection,
       acceptWork,
       remove,

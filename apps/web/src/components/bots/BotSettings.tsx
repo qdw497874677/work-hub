@@ -11,6 +11,7 @@ import {
   FolderLockIcon,
   HeartPulseIcon,
   LayersIcon,
+  MessagesSquareIcon,
   ShieldAlertIcon,
   UsersIcon,
 } from "lucide-react";
@@ -24,12 +25,13 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { BotActiveWorkers } from "./BotActiveWorkers";
 import { BotEmergencyStop, BotPolicySettings } from "./BotOperations";
 import { BotProfileForm } from "./BotProfileForm";
+import { BotMessagingPanel } from "./BotMessagingPanel";
 import { BotTemplateActions } from "./BotTemplates";
 import { useBotCommands } from "./botCommands";
 import type { BotTemplate } from "./botTemplateCodec";
 import { useBotTidyLabels } from "./botTidyStatus";
 
-type Panel = "profile" | "soul" | "workers" | "access" | "template" | "status";
+type Panel = "profile" | "soul" | "workers" | "access" | "template" | "status" | "messaging";
 
 function DirectoryRow({
   icon,
@@ -142,6 +144,13 @@ export function BotSettings({
           />
         ) : null}
         {panel === "soul" ? instructions : null}
+        {panel === "messaging" ? (
+          <BotMessagingPanel
+            environmentId={environmentId}
+            botId={bot.id}
+            botName={bot.displayName}
+          />
+        ) : null}
         {panel === "workers" ? (
           <BotPolicySettings
             key={`policy:${bot.id}`}
@@ -397,6 +406,12 @@ export function BotSettings({
         />
       </SettingsSection>
       <SettingsSection title={gt`Work and access`}>
+        <DirectoryRow
+          icon={<MessagesSquareIcon />}
+          title={gt`Messaging channels`}
+          disabled={!commands.canMessaging}
+          onClick={() => openPanel("messaging")}
+        />
         <DirectoryRow
           icon={<UsersIcon />}
           title={gt`Worker settings`}

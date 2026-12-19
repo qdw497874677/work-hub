@@ -1,0 +1,353 @@
+import {
+  BotMessagingChannel,
+  MessageId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+} from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
+
+type Input = {
+  readonly run: OrchestrationV2Run;
+  readonly attempt: OrchestrationV2RunAttempt;
+  readonly rootNode: OrchestrationV2ExecutionNode;
+  readonly providerThread: OrchestrationV2ProviderThread;
+};
+
+type Result = "completed" | "failed" | "superseded";
+
+export const ChannelTurn = Context.Reference<{
+  readonly start: (input: Input) => Effect.Effect<Result>;
+}>("work-hub/bots/messaging/ChannelTurn", {
+  defaultValue: () => ({ start: () => Effect.succeed("failed") }),
+});
+
+const decodeModel = Schema.decodeUnknownOption(
+  Schema.fromJsonString(BotMessagingChannel.fields.model),
+);
+const encodePrompt = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+export const layer = Layer.effect(
+  ChannelTurn,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const generators = yield* TextGenerators.TextGenerators;
+    const sink = yield* EventSink.EventSinkV2;
+    const ids = yield* IdAllocator.IdAllocatorV2;
+
+    const start = Effect.fn("ChannelTurn.start")(function* (input: Input) {
+      const { run, attempt, rootNode, providerThread } = input;
+      const threadId = run.threadId;
+      const requestId = ids.derive.runSignalTurnItem({
+        runId: run.id,
+        signal: "interrupt-request",
+      });
+      const resultId = ids.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-result" });
+      const current = Effect.fn("ChannelTurn.current")(function* (claimed: number) {
+        const now = yield* Clock.currentTimeMillis;
+        return yield* sql<{
+          readonly id: string;
+          readonly channel_id: string;
+          readonly revision: number;
+          readonly sender_id: string;
+          readonly chat_id: string;
+          readonly text: string;
+          readonly model_json: string;
+          readonly received_at: number;
+        }>`SELECT i.id, i.channel_id, i.revision, i.sender_id, i.chat_id, i.text, c.model_json, i.received_at
+        FROM bot_im_inbox i JOIN bot_im_channels c ON c.id = i.channel_id
+        JOIN bot_profiles b ON b.id = c.bot_id
+        JOIN orchestration_v2_projection_runs r ON r.run_id = ${run.id} AND r.thread_id = i.thread_id
+        WHERE i.thread_id = ${threadId} AND i.message_id = ${run.userMessageId}
+          AND i.state = 'running' AND i.claimed = ${claimed} AND i.stopped = 0
+          AND i.expires_at > ${now}
+          AND ((i.claimed = 0 AND (i.run_id IS NULL OR i.run_id = ${run.id}))
+            OR (i.claimed = 1 AND i.run_id = ${run.id}))
+          AND c.revision = i.revision AND c.enabled = 1 AND c.removed = 0
+          AND c.thread_id = i.thread_id AND c.sender_id = i.sender_id AND c.chat_id = i.chat_id
+          AND b.deleted_at IS NULL AND b.archived_at IS NULL AND b.paused = 0
+          AND r.status = 'starting' AND json_extract(r.payload_json, '$.activeAttemptId') = ${attempt.id}
+          AND NOT (EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId} AND turn_item_id = ${requestId})
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId} AND turn_item_id = ${resultId}))
+        LIMIT 1`;
+      });
+
+      const settleInterrupted = Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const common = {
+          threadId,
+          runId: run.id,
+          nodeId: rootNode.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+        };
+        const pendingInterrupt = yield* sql<{
+          readonly id: string;
+        }>`SELECT turn_item_id AS id FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId} AND turn_item_id = ${requestId} AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId} AND turn_item_id = ${resultId})`;
+        const events: Array<OrchestrationV2DomainEvent> = [
+          ...(pendingInterrupt.length === 0
+            ? []
+            : [
+                {
+                  ...common,
+                  id: yield* ids.allocate.event({ threadId }),
+                  type: "turn-item.updated",
+                  payload: {
+                    id: resultId,
+                    threadId,
+                    runId: run.id,
+                    nodeId: rootNode.id,
+                    providerThreadId: providerThread.id,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: requestId,
+                    ordinal: run.ordinal * 100 + 98,
+                    status: "interrupted",
+                    title: "Interrupted",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                    type: "run_interrupt_result",
+                    message: "IM generation interrupted",
+                  },
+                } satisfies OrchestrationV2DomainEvent,
+              ]),
+          {
+            ...common,
+            id: yield* ids.allocate.event({ threadId }),
+            type: "run.updated",
+            payload: { ...run, status: "interrupted", completedAt: now },
+          },
+          {
+            ...common,
+            id: yield* ids.allocate.event({ threadId }),
+            type: "run-attempt.updated",
+            payload: { ...attempt, status: "interrupted", completedAt: now },
+          },
+          {
+            ...common,
+            id: yield* ids.allocate.event({ threadId }),
+            type: "node.updated",
+            payload: { ...rootNode, status: "interrupted", completedAt: now },
+          },
+        ];
+        yield* sink.writeIfRunCurrent({
+          threadId,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          events,
+        });
+      }).pipe(Effect.ignoreCause);
+
+      const waitForRevocation = Effect.gen(function* () {
+        while (true) {
+          yield* Effect.sleep("250 millis");
+          const authorized = yield* settings
+            .withSettingsSnapshot((snapshot) =>
+              snapshot.botsEnabled
+                ? Effect.gen(function* () {
+                    return (yield* current(0)).length > 0 || (yield* current(1)).length > 0;
+                  })
+                : Effect.succeed(false),
+            )
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!authorized) return;
+        }
+      });
+
+      const runSafely = Effect.gen(function* () {
+        const row = (yield* current(0))[0];
+        if (!row || row.model_json == null) return "failed" as const;
+        const model = decodeModel(row.model_json);
+        if (Option.isNone(model) || model.value === null) return "failed" as const;
+        const history = yield* sql<{ readonly text: string; readonly result: string }>`
+          SELECT text, result FROM bot_im_inbox WHERE thread_id = ${threadId}
+          AND channel_id = ${row.channel_id} AND revision = ${row.revision}
+          AND sender_id = ${row.sender_id} AND chat_id = ${row.chat_id}
+          AND state = 'completed' AND result IS NOT NULL AND received_at < ${row.received_at}
+          ORDER BY received_at DESC, id DESC LIMIT 6`;
+        const prompt = yield* encodePrompt({
+          instruction:
+            "Reply directly to the user's message, using the conversation only for context.",
+          history: [...history]
+            .reverse()
+            .map(({ text, result }) => ({ user: text, assistant: result })),
+          user: row.text,
+        });
+        const beforeSend = settings
+          .withSettingsSnapshot((snapshot) =>
+            snapshot.botsEnabled
+              ? sql.withTransaction(
+                  Effect.gen(function* () {
+                    if ((yield* current(0))[0]?.id !== row.id) return false;
+                    const changed = yield* sql<{
+                      readonly id: string;
+                    }>`UPDATE bot_im_inbox SET claimed = 1, run_id = ${run.id}
+                  WHERE id = ${row.id} AND claimed = 0 AND stopped = 0 AND state = 'running'
+                  AND (run_id IS NULL OR run_id = ${run.id}) RETURNING id`;
+                    return changed.length === 1;
+                  }),
+                )
+              : Effect.succeed(false),
+          )
+          .pipe(Effect.orElseSucceed(() => false));
+        const generated = yield* Effect.race(
+          generators.generateDirect(model.value, model.value.model, prompt, beforeSend).pipe(
+            Effect.timeoutOption("2 minutes"),
+            Effect.result,
+            Effect.map((result) => ({ type: "generated" as const, result })),
+          ),
+          waitForRevocation.pipe(Effect.as({ type: "revoked" as const })),
+        ).pipe(Effect.onInterrupt(() => settleInterrupted));
+        if (generated.type === "revoked") {
+          yield* settleInterrupted;
+          return "superseded" as const;
+        }
+        const result = generated.result;
+        if (
+          result._tag === "Failure" ||
+          Option.isNone(result.success) ||
+          result.success.value.trim() === ""
+        )
+          return "failed" as const;
+        const answer = result.success.value;
+        const now = yield* DateTime.now;
+        const messageId = MessageId.make(`bot-im:reply:${run.id}`);
+        const providerTurnId = ids.derive.providerTurn({
+          driver: providerThread.driver,
+          nativeTurnId: `bot-im:${run.id}`,
+        });
+        const common = {
+          threadId,
+          runId: run.id,
+          nodeId: rootNode.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+        };
+        const events: Array<OrchestrationV2DomainEvent> = [];
+        const event = () => ids.allocate.event({ threadId });
+        events.push({
+          ...common,
+          id: yield* event(),
+          type: "provider-turn.updated",
+          payload: {
+            id: providerTurnId,
+            providerThreadId: providerThread.id,
+            nodeId: rootNode.id,
+            runAttemptId: attempt.id,
+            nativeTurnRef: null,
+            ordinal: run.ordinal,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+            resultMessageId: messageId,
+          },
+        });
+        events.push({
+          ...common,
+          id: yield* event(),
+          type: "message.updated",
+          payload: {
+            id: messageId,
+            threadId,
+            runId: run.id,
+            nodeId: rootNode.id,
+            role: "assistant",
+            text: answer,
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "server",
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        events.push({
+          ...common,
+          id: yield* event(),
+          type: "turn-item.updated",
+          payload: {
+            id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "bot-im-answer" }),
+            threadId,
+            runId: run.id,
+            nodeId: rootNode.id,
+            providerThreadId: providerThread.id,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: run.ordinal * 100 + 1,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "assistant_message",
+            phase: "final_answer",
+            messageId,
+            text: answer,
+            streaming: false,
+          },
+        });
+        events.push({
+          ...common,
+          id: yield* event(),
+          type: "run.updated",
+          payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+        });
+        events.push({
+          ...common,
+          id: yield* event(),
+          type: "run-attempt.updated",
+          payload: {
+            ...attempt,
+            status: "completed",
+            providerTurnId,
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        events.push({
+          ...common,
+          id: yield* event(),
+          type: "node.updated",
+          payload: { ...rootNode, status: "completed", startedAt: now, completedAt: now },
+        });
+        const written = yield* settings.withSettingsSnapshot((snapshot) =>
+          snapshot.botsEnabled
+            ? sink.write({
+                events,
+                onlyIf: current(1).pipe(
+                  Effect.map((rows) => rows[0]?.id === row.id),
+                  Effect.orElseSucceed(() => false),
+                ),
+              })
+            : Effect.succeed([]),
+        );
+        return written.length > 0 ? ("completed" as const) : ("failed" as const);
+      });
+      return yield* runSafely.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed("failed" as const),
+        ),
+      );
+    });
+    return { start };
+  }),
+);

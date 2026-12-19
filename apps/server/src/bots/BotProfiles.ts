@@ -484,6 +484,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId | null,
     projectId?: ProjectId,
   ) {
+    if (threadId?.startsWith("bot-im:")) return { kind: "home-project" as const, botId: null };
     if (threadId !== null) {
       const [binding] = yield* database(sql<{
         readonly kind: "chat" | "room" | "worker";

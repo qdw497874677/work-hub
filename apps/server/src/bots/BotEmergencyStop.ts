@@ -129,6 +129,8 @@ export const makeBotEmergencyStop = Effect.fn("BotEmergencyStop.make")(function*
         }>`
           WITH RECURSIVE owned(thread_id) AS (
             SELECT thread_id FROM bot_chats WHERE bot_id = ${input.botId}
+            UNION SELECT i.thread_id FROM bot_im_inbox i JOIN bot_im_channels c ON c.id = i.channel_id
+              WHERE c.bot_id = ${input.botId} AND i.state = 'running'
             UNION SELECT thread_id FROM bot_room_members WHERE bot_id = ${input.botId}
             UNION SELECT w.thread_id FROM bot_work_workers w JOIN bot_work b ON b.id = w.work_id WHERE b.bot_id = ${input.botId}
             UNION SELECT t.thread_id FROM orchestration_v2_projection_threads t JOIN owned p
@@ -143,6 +145,8 @@ export const makeBotEmergencyStop = Effect.fn("BotEmergencyStop.make")(function*
               JOIN bot_work b ON b.id = i.work_id WHERE b.bot_id = ${input.botId}
             UNION SELECT thread_id, message_id FROM bot_room_deliveries
               WHERE bot_id = ${input.botId} AND state IN ('waiting', 'sent')
+            UNION SELECT i.thread_id,i.message_id FROM bot_im_inbox i JOIN bot_im_channels c ON c.id = i.channel_id
+              WHERE c.bot_id = ${input.botId} AND i.state = 'running'
           )
           SELECT r.thread_id AS "threadId", r.run_id AS "runId", NULL AS "messageId"
             FROM orchestration_v2_projection_runs r JOIN owned o ON o.thread_id = r.thread_id

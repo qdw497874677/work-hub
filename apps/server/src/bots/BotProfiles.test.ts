@@ -34,6 +34,8 @@ it.effect(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* operationsMigration;
+      yield* sql`CREATE TABLE bot_im_channels(id TEXT, bot_id TEXT)`;
+      yield* sql`CREATE TABLE bot_im_inbox(channel_id TEXT, thread_id TEXT, message_id TEXT, state TEXT)`;
       yield* sql`CREATE TABLE bot_chats (bot_id TEXT, thread_id TEXT)`;
       yield* sql`CREATE TABLE bot_room_members (bot_id TEXT, thread_id TEXT)`;
       yield* sql`CREATE TABLE bot_work (id TEXT, bot_id TEXT)`;

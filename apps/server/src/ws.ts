@@ -3355,6 +3355,15 @@ export const layerWsRpc = (
                   detail: "Use a paired owner client to manage Bot memory.",
                 }),
               ),
+        [WS_METHODS.botsMessaging]: (input) =>
+          tidyClient
+            ? Effect.flatMap(bots, (service) => service.messaging(input, currentSessionId))
+            : Effect.fail(
+                new BotError({
+                  reason: "forbidden",
+                  detail: "Use a paired owner client to manage messaging channels.",
+                }),
+              ),
         [WS_METHODS.botsDismissInspection]: (input) =>
           Effect.flatMap(bots, (service) => service.dismissInspection(input)),
         [WS_METHODS.botsAcceptWork]: (input) =>

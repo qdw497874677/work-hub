@@ -154,7 +154,13 @@ export const makeBotThreads = Effect.gen(function* () {
                 run.status === "rolled_back"
               ? "stopped"
               : "pending";
-      if (state !== "completed") return { runId: run.id, state, reply: null };
+      if (state !== "completed")
+        return {
+          runId: run.id,
+          state,
+          reply: null,
+          ...(run.status === "queued" && run.queueHeld === true ? { held: true } : {}),
+        };
       const records = yield* threads
         .getThreadRecords(threadId, ["turnItems", "messages", "providerTurns"], {
           turnItemRunId: run.id,
@@ -196,6 +202,8 @@ export const makeBotThreads = Effect.gen(function* () {
           (candidate) => candidate.textOmitted || candidate.text.trim().length > 0,
         );
         const finalAnswers = nonEmpty.filter((candidate) => candidate.phase === "final_answer");
+        if (threadId.startsWith("bot-im:"))
+          return finalAnswers.length === 1 ? finalAnswers[0] : undefined;
         const candidates = finalAnswers.length > 0 ? finalAnswers : nonEmpty;
         return candidates.toSorted((left, right) => right.ordinal - left.ordinal)[0];
       })();
@@ -209,7 +217,9 @@ export const makeBotThreads = Effect.gen(function* () {
                   message.role === "assistant",
               )?.text ?? null)
             : item.text
-          : terminal !== undefined && terminal.resultMessageId === undefined
+          : !threadId.startsWith("bot-im:") &&
+              terminal !== undefined &&
+              terminal.resultMessageId === undefined
             ? (records.messages
                 .filter(
                   (message) =>

@@ -52,6 +52,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotTurnContext from "../bots/BotTurnContext.ts";
+import * as ChannelTurn from "../bots/messaging/ChannelTurn.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -441,6 +442,7 @@ export const layer: Layer.Layer<
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const botTurnContext = yield* BotTurnContext.BotTurnContext;
+    const channelTurn = yield* ChannelTurn.ChannelTurn;
     const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
@@ -620,6 +622,7 @@ export const layer: Layer.Layer<
               "type" | "title" | "input" | "output" | "exitCode"
             >;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
+        readonly respectInterrupt?: boolean;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
@@ -682,6 +685,20 @@ export const layer: Layer.Layer<
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
+          ...(input.respectInterrupt === true
+            ? {
+                unlessInterruptRequested: {
+                  requestId: idAllocator.derive.runSignalTurnItem({
+                    runId,
+                    signal: "interrupt-request",
+                  }),
+                  resultId: idAllocator.derive.runSignalTurnItem({
+                    runId,
+                    signal: "interrupt-result",
+                  }),
+                },
+              }
+            : {}),
           events,
         });
         // A steering restart that cannot start still ends a run whose earlier turns counted.
@@ -723,6 +740,35 @@ export const layer: Layer.Layer<
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
+      if (threadId.startsWith("bot-im:")) {
+        if (rootNode === undefined || attempt === undefined || providerThread === undefined) {
+          return yield* new ProviderTurnStartError({
+            runId,
+            cause: "IM run is missing its execution projection state.",
+          });
+        }
+        const outcome = yield* channelTurn.start({ run, attempt, rootNode, providerThread });
+        if (outcome === "failed") {
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "bot-im-start-failure",
+            status: "failed",
+            respectInterrupt: true,
+            now: yield* DateTime.now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: "IM turn failed",
+              failure: makeProviderFailure({ message: "IM turn could not be completed." }),
+            },
+          });
+        }
+        return;
+      }
       // Older versions also stored subagent replies as history handoffs. Their
       // queued completion messages carry the results without a history budget.
       const subagentResultTransfers = new Set(
@@ -3079,6 +3125,10 @@ export const layer: Layer.Layer<
           startingRun = run;
         };
         return yield* Effect.gen(function* () {
+          if (input.threadId.startsWith("bot-im:")) {
+            yield* start(input, captureStartingRun);
+            return;
+          }
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);

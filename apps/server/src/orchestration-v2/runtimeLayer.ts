@@ -75,6 +75,8 @@ import { makeBotMemoryDrafts } from "../bots/BotMemoryDrafts.ts";
 import { BotThreadOwnership } from "../bots/BotThreadOwnership.ts";
 import { makeBotThreads } from "../bots/BotThreads.ts";
 import * as BotTurnContext from "../bots/BotTurnContext.ts";
+import * as ChannelTurn from "../bots/messaging/ChannelTurn.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -206,6 +208,9 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       layerRuntimePolicyProvided,
+      ChannelTurn.layer.pipe(
+        Layer.provide(Layer.mergeAll(layerEventSink, IdAllocator.layer, TextGenerators.layer)),
+      ),
       BotTurnContext.layer,
       TurnItemPositionStore.layer,
       layerThreadWorktreeRestore,
@@ -431,7 +436,7 @@ const layerBotsProvided = Bots.layer.pipe(
       layerThreadManagementProvided,
       layerManagedProjectFoldersProvided,
       layerEventSink,
-    ).pipe(Layer.provideMerge(layerProjectService)),
+    ).pipe(Layer.provideMerge(layerProjectService), Layer.provideMerge(ServerSecretStore.layer)),
   ),
 );
 const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(

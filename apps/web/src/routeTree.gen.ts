@@ -40,6 +40,7 @@ import { Route as ChatSettingsProvidersRouteImport } from './routes/_chat.settin
 import { Route as ChatSettingsProjectsRouteImport } from './routes/_chat.settings.projects'
 import { Route as ChatSettingsOpenSourceLicensesRouteImport } from './routes/_chat.settings.open-source-licenses'
 import { Route as ChatSettingsMyDevicesRouteImport } from './routes/_chat.settings.my-devices'
+import { Route as ChatSettingsMessagingChannelsRouteImport } from './routes/_chat.settings.messaging-channels'
 import { Route as ChatSettingsMaintenanceRouteImport } from './routes/_chat.settings.maintenance'
 import { Route as ChatSettingsLabsRouteImport } from './routes/_chat.settings.labs'
 import { Route as ChatSettingsKeybindingsRouteImport } from './routes/_chat.settings.keybindings'
@@ -219,6 +220,12 @@ const ChatSettingsMyDevicesRoute = ChatSettingsMyDevicesRouteImport.update({
   path: '/my-devices',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsMessagingChannelsRoute =
+  ChatSettingsMessagingChannelsRouteImport.update({
+    id: '/messaging-channels',
+    path: '/messaging-channels',
+    getParentRoute: () => ChatSettingsRoute,
+  } as any)
 const ChatSettingsMaintenanceRoute = ChatSettingsMaintenanceRouteImport.update({
   id: '/maintenance',
   path: '/maintenance',
@@ -361,6 +368,7 @@ export interface FileRoutesByFullPath {
   '/settings/keybindings': typeof ChatSettingsKeybindingsRoute
   '/settings/labs': typeof ChatSettingsLabsRoute
   '/settings/maintenance': typeof ChatSettingsMaintenanceRoute
+  '/settings/messaging-channels': typeof ChatSettingsMessagingChannelsRoute
   '/settings/my-devices': typeof ChatSettingsMyDevicesRoute
   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/settings/projects': typeof ChatSettingsProjectsRoute
@@ -413,6 +421,7 @@ export interface FileRoutesByTo {
   '/settings/keybindings': typeof ChatSettingsKeybindingsRoute
   '/settings/labs': typeof ChatSettingsLabsRoute
   '/settings/maintenance': typeof ChatSettingsMaintenanceRoute
+  '/settings/messaging-channels': typeof ChatSettingsMessagingChannelsRoute
   '/settings/my-devices': typeof ChatSettingsMyDevicesRoute
   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/settings/projects': typeof ChatSettingsProjectsRoute
@@ -467,6 +476,7 @@ export interface FileRoutesById {
   '/_chat/settings/keybindings': typeof ChatSettingsKeybindingsRoute
   '/_chat/settings/labs': typeof ChatSettingsLabsRoute
   '/_chat/settings/maintenance': typeof ChatSettingsMaintenanceRoute
+  '/_chat/settings/messaging-channels': typeof ChatSettingsMessagingChannelsRoute
   '/_chat/settings/my-devices': typeof ChatSettingsMyDevicesRoute
   '/_chat/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/_chat/settings/projects': typeof ChatSettingsProjectsRoute
@@ -521,6 +531,7 @@ export interface FileRouteTypes {
     | '/settings/keybindings'
     | '/settings/labs'
     | '/settings/maintenance'
+    | '/settings/messaging-channels'
     | '/settings/my-devices'
     | '/settings/open-source-licenses'
     | '/settings/projects'
@@ -573,6 +584,7 @@ export interface FileRouteTypes {
     | '/settings/keybindings'
     | '/settings/labs'
     | '/settings/maintenance'
+    | '/settings/messaging-channels'
     | '/settings/my-devices'
     | '/settings/open-source-licenses'
     | '/settings/projects'
@@ -626,6 +638,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/keybindings'
     | '/_chat/settings/labs'
     | '/_chat/settings/maintenance'
+    | '/_chat/settings/messaging-channels'
     | '/_chat/settings/my-devices'
     | '/_chat/settings/open-source-licenses'
     | '/_chat/settings/projects'
@@ -875,6 +888,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsMyDevicesRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/messaging-channels': {
+      id: '/_chat/settings/messaging-channels'
+      path: '/messaging-channels'
+      fullPath: '/settings/messaging-channels'
+      preLoaderRoute: typeof ChatSettingsMessagingChannelsRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/maintenance': {
       id: '/_chat/settings/maintenance'
       path: '/maintenance'
@@ -1035,6 +1055,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsKeybindingsRoute: typeof ChatSettingsKeybindingsRoute
   ChatSettingsLabsRoute: typeof ChatSettingsLabsRoute
   ChatSettingsMaintenanceRoute: typeof ChatSettingsMaintenanceRoute
+  ChatSettingsMessagingChannelsRoute: typeof ChatSettingsMessagingChannelsRoute
   ChatSettingsMyDevicesRoute: typeof ChatSettingsMyDevicesRoute
   ChatSettingsOpenSourceLicensesRoute: typeof ChatSettingsOpenSourceLicensesRoute
   ChatSettingsProjectsRoute: typeof ChatSettingsProjectsRoute
@@ -1068,6 +1089,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsKeybindingsRoute: ChatSettingsKeybindingsRoute,
   ChatSettingsLabsRoute: ChatSettingsLabsRoute,
   ChatSettingsMaintenanceRoute: ChatSettingsMaintenanceRoute,
+  ChatSettingsMessagingChannelsRoute: ChatSettingsMessagingChannelsRoute,
   ChatSettingsMyDevicesRoute: ChatSettingsMyDevicesRoute,
   ChatSettingsOpenSourceLicensesRoute: ChatSettingsOpenSourceLicensesRoute,
   ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,

@@ -48,6 +48,7 @@ import { decideMissedRun, readMissedRuns } from "./BotScheduleReviews.ts";
 import { readBotThreadBindings } from "./BotThreadBindings.ts";
 import { makeBotThreads } from "./BotThreads.ts";
 import { makeBotTidy } from "./BotTidy.ts";
+import { makeBotMessaging } from "./messaging/BotMessaging.ts";
 import { makeBotWork } from "./BotWork.ts";
 import { enqueueAcceptedWork, invalidateDisabledBotWorkSchedules } from "./BotWorkSchedules.ts";
 
@@ -73,6 +74,7 @@ const make = Effect.gen(function* () {
   const revision = yield* SubscriptionRef.make(0);
   const notify = SubscriptionRef.update(revision, (value) => value + 1);
   const tidy = yield* makeBotTidy(profiles, notify);
+  const messaging = yield* makeBotMessaging(profiles, native, notify);
   const changed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.tap(() => notify));
 
@@ -314,6 +316,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((error) => (isBotError(error) ? error : storageError())));
   });
   const settle = Effect.fn("Bots.settle")(function* (threadId?: ThreadId) {
+    if (threadId?.startsWith("bot-im:")) return yield* messaging.wake;
     const workerThread =
       threadId === undefined ||
       (yield* sql<{ found: number }>`
@@ -372,7 +375,8 @@ const make = Effect.gen(function* () {
       (previous, next) =>
         previous.botsEnabled === next.botsEnabled &&
         previous.botWorkerLimit === next.botWorkerLimit &&
-        previous.botDeviceWorkerLimit === next.botDeviceWorkerLimit,
+        previous.botDeviceWorkerLimit === next.botDeviceWorkerLimit &&
+        previous.textGenerators === next.textGenerators,
     ),
     Stream.runForEach(({ botsEnabled: enabled }) =>
       (enabled
@@ -383,7 +387,7 @@ const make = Effect.gen(function* () {
               Effect.tap(() => remote.wakeOutbox),
             ),
           )
-      ).pipe(Effect.andThen(notify), Effect.catch(report)),
+      ).pipe(Effect.andThen(messaging.refresh), Effect.andThen(notify), Effect.catch(report)),
     ),
     Effect.forkScoped,
   );
@@ -432,10 +436,12 @@ const make = Effect.gen(function* () {
     stageAction: actions.stage,
     list: profiles.list,
     archived: profiles.archived,
-    archive: (input: BotArchiveInput) => changed(safe(archive(input))),
+    archive: (input: BotArchiveInput) =>
+      changed(safe(archive(input)).pipe(Effect.tap(() => messaging.refresh))),
     coordination: coordination.read,
     coordinate: (input: BotCoordinateInput) => changedLinked(coordination.assign(input)),
     tidy: tidy.command,
+    messaging: messaging.command,
     recordTidySource: tidy.record,
     attentionFailures: (session: string | null) =>
       safe(
@@ -490,12 +496,19 @@ const make = Effect.gen(function* () {
       ),
     emergencyStop: (input: BotEmergencyStopInput) =>
       safe(emergencyStop(input)).pipe(
-        Effect.ensuring(notify.pipe(Effect.andThen(remote.wakeOutbox))),
+        Effect.ensuring(
+          notify.pipe(Effect.andThen(remote.wakeOutbox), Effect.andThen(messaging.refresh)),
+        ),
       ),
     remote: remote.remote,
     update: (input: Parameters<typeof profiles.updateLocked>[0]) =>
-      changed(update(input).pipe(Effect.tap(() => deliverOwnerAnswers()))),
-    remove: (input: BotLookupInput) => safe(remove(input)),
+      changed(
+        update(input).pipe(
+          Effect.tap(() => messaging.refresh),
+          Effect.tap(() => deliverOwnerAnswers()),
+        ),
+      ),
+    remove: (input: BotLookupInput) => safe(remove(input)).pipe(Effect.ensuring(messaging.refresh)),
     chat: (input: Parameters<typeof profiles.openChat>[0]) => changed(profiles.openChat(input)),
     readHome: profiles.readHome,
     saveHome: (input: Parameters<typeof profiles.saveHome>[0]) => changed(profiles.saveHome(input)),
