@@ -1,6 +1,7 @@
 import type {
   BotId,
   BotMessagingChannel,
+  BotMessagingAccess,
   BotMessagingInput,
   BotMessagingSnapshot,
   BotProfile,
@@ -18,7 +19,14 @@ import { useSettingsScope } from "../settings/SettingsScopeContext";
 import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -59,6 +67,7 @@ export function BotMessagingPanel({
   const [selectedBot, setSelectedBot] = useState<BotId | "">(botId ?? "");
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"create" | "update" | "manual">("create");
+  const [platform, setPlatform] = useState<"feishu" | "dingtalk">("feishu");
   const [appId, setAppId] = useState("");
   const [secret, setSecret] = useState("");
   const [code, setCode] = useState("");
@@ -256,286 +265,346 @@ export function BotMessagingPanel({
               <T>Connect a messaging channel</T>
             </DialogTitle>
             <DialogDescription>
-              <T>Choose a bot, connect Feishu, then verify your account in a direct message.</T>
+              <T>Choose a bot and channel, then verify your account in a direct message.</T>
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 text-sm">
-            <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-              <T>Environment</T>: {environmentName} · <T>Bot</T>:{" "}
-              {currentBot?.displayName ?? (setup ? setup.botId : (botName ?? gt`Not selected`))}
-              {setup && currentBot ? ` · ${setup.botId}` : null}
-            </div>
-            {!setup ? (
-              <>
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-lg border border-primary bg-accent p-3 font-medium">
-                    <T>Feishu</T>
-                  </div>
-                  <div className="rounded-lg border p-3 text-muted-foreground">
-                    <T>DingTalk</T>
-                    <br />
-                    <span className="text-xs">
-                      <T>Unavailable</T>
-                    </span>
-                  </div>
-                  <div className="rounded-lg border p-3 text-muted-foreground">
-                    <T>Weixin</T>
-                    <br />
-                    <span className="text-xs">
-                      <T>Unavailable</T>
-                    </span>
-                  </div>
-                </div>
-                {!botId ? (
-                  <label className="block space-y-1">
-                    <span>
-                      <T>Bot</T>
-                    </span>
-                    <Select<BotId>
-                      value={selectedBot || null}
-                      items={bots.map((bot) => ({ value: bot.id, label: bot.displayName }))}
-                      onValueChange={(value) => {
-                        const bot = bots.find((item) => item.id === value);
-                        if (bot) setSelectedBot(bot.id);
+          <DialogPanel>
+            <div className="space-y-4 text-sm">
+              <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+                <T>Environment</T>: {environmentName} · <T>Bot</T>:{" "}
+                {currentBot?.displayName ?? (setup ? setup.botId : (botName ?? gt`Not selected`))}
+                {setup && currentBot ? ` · ${setup.botId}` : null}
+              </div>
+              {!setup ? (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={platform === "feishu"}
+                      className={`rounded-lg border p-3 text-left font-medium ${platform === "feishu" ? "border-primary bg-accent" : "hover:bg-accent"}`}
+                      onClick={() => {
+                        setPlatform("feishu");
+                        setMethod("create");
+                        setAppId("");
+                        setSecret("");
                       }}
                     >
-                      <SelectTrigger>
-                        <SelectValue placeholder={gt`Select a bot`} />
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {bots.map((bot) => (
-                          <SelectItem key={bot.id} value={bot.id}>
-                            {bot.displayName}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  </label>
-                ) : null}
-                <label className="block space-y-1">
-                  <span>
-                    <T>Connection method</T>
-                  </span>
-                  <Select
-                    value={method}
-                    items={{
-                      create: gt`Create with QR code`,
-                      update: gt`Update an app with QR code`,
-                      manual: gt`Enter app credentials`,
-                    }}
-                    onValueChange={(value) => {
-                      if (value === "create" || value === "update" || value === "manual") {
-                        setMethod(value);
+                      <T>Feishu</T>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={platform === "dingtalk"}
+                      className={`rounded-lg border p-3 text-left font-medium ${platform === "dingtalk" ? "border-primary bg-accent" : "hover:bg-accent"}`}
+                      onClick={() => {
+                        setPlatform("dingtalk");
+                        setMethod("manual");
+                        setAppId("");
                         setSecret("");
-                      }
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPopup>
-                      <SelectItem value="create">
-                        <T>Create with QR code</T>
-                      </SelectItem>
-                      <SelectItem value="update">
-                        <T>Update an app with QR code</T>
-                      </SelectItem>
-                      <SelectItem value="manual">
-                        <T>Enter app credentials</T>
-                      </SelectItem>
-                    </SelectPopup>
-                  </Select>
-                </label>
-                {method !== "create" ? (
-                  <label className="block space-y-1">
-                    <span>
-                      <T>App ID</T>
-                    </span>
-                    <Input value={appId} onChange={(event) => setAppId(event.target.value)} />
-                  </label>
-                ) : null}
-                {method === "manual" ? (
-                  <label className="block space-y-1">
-                    <span>
-                      <T>App secret</T>
-                    </span>
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      value={secret}
-                      onChange={(event) => setSecret(event.target.value)}
-                    />
-                  </label>
-                ) : null}
-                {!selectedBot ||
-                (method !== "create" && !appId.trim()) ||
-                (method === "manual" && !secret.trim()) ? (
+                      }}
+                    >
+                      <T>DingTalk</T>
+                    </button>
+                    <div className="rounded-lg border p-3 text-muted-foreground">
+                      <T>Weixin</T>
+                      <br />
+                      <span className="text-xs">
+                        <T>Unavailable</T>
+                      </span>
+                    </div>
+                  </div>
                   <p className="text-xs text-muted-foreground">
-                    <T>Choose a bot and fill in the required fields to continue.</T>
+                    <T>
+                      Personal Weixin is unavailable because independent access is not established.
+                    </T>
                   </p>
-                ) : null}
-                <Button
-                  disabled={
-                    busy ||
-                    !selectedBot ||
-                    (method !== "create" && !appId.trim()) ||
-                    (method === "manual" && !secret.trim())
-                  }
-                  onClick={() => {
-                    if (!selectedBot) return;
-                    void run({
-                      action: "begin",
-                      platform: "feishu",
-                      botId: selectedBot,
-                      ...(method !== "create" ? { appId: appId.trim() } : {}),
-                      ...(method === "manual" ? { secret: secret.trim() } : {}),
-                    });
-                  }}
-                >
-                  <T>Continue</T>
-                </Button>
-              </>
-            ) : (
-              <>
-                <p>
-                  <T>Setup status</T>: <SetupStatus status={setup.status} />
-                </p>
-                {setup.appId ? (
-                  <p className="break-all">
-                    <T>Feishu App ID</T>: {setup.appId}
-                  </p>
-                ) : null}
-                {setup.url && setup.status === "authorizing" ? (
-                  <div className="flex flex-wrap items-center gap-4 rounded-lg border p-3">
-                    <QRCodeSvg
-                      value={setup.url}
-                      size={112}
-                      marginSize={2}
-                      title={gt`Feishu authorization QR code`}
-                    />
-                    <div>
-                      <p className="font-medium">
-                        <T>Scan to authorize</T>
-                      </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        <T>Use Feishu to scan this code and authorize the app.</T>
+                  {!botId ? (
+                    <label className="block space-y-1">
+                      <span>
+                        <T>Bot</T>
+                      </span>
+                      <Select<BotId>
+                        value={selectedBot || null}
+                        items={bots.map((bot) => ({ value: bot.id, label: bot.displayName }))}
+                        onValueChange={(value) => {
+                          const bot = bots.find((item) => item.id === value);
+                          if (bot) setSelectedBot(bot.id);
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder={gt`Select a bot`} />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {bots.map((bot) => (
+                            <SelectItem key={bot.id} value={bot.id}>
+                              {bot.displayName}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </label>
+                  ) : null}
+                  {platform === "feishu" ? (
+                    <label className="block space-y-1">
+                      <span>
+                        <T>Connection method</T>
+                      </span>
+                      <Select
+                        value={method}
+                        items={{
+                          create: gt`Create with QR code`,
+                          update: gt`Update an app with QR code`,
+                          manual: gt`Enter app credentials`,
+                        }}
+                        onValueChange={(value) => {
+                          if (value === "create" || value === "update" || value === "manual") {
+                            setMethod(value);
+                            setSecret("");
+                          }
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="create">
+                            <T>Create with QR code</T>
+                          </SelectItem>
+                          <SelectItem value="update">
+                            <T>Update an app with QR code</T>
+                          </SelectItem>
+                          <SelectItem value="manual">
+                            <T>Enter app credentials</T>
+                          </SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </label>
+                  ) : (
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      <p>
+                        <T>
+                          Use a published internal DingTalk app with Stream mode enabled. Enter its
+                          Client ID and Client Secret.
+                        </T>
                       </p>
                       <a
-                        className="mt-2 inline-block underline"
-                        href={setup.url}
+                        className="inline-block underline"
+                        href="https://open-dev.dingtalk.com/"
                         target="_blank"
                         rel="noreferrer"
                       >
-                        <T>Open authorization</T>
+                        <T>Open DingTalk developer platform</T>
                       </a>
                     </div>
-                  </div>
-                ) : null}
-                {setup.status === "waiting" || setup.status === "confirm" ? (
-                  <div className="space-y-3 rounded-lg border p-4">
-                    {setup.status === "waiting" ? (
-                      <>
-                        <p>
-                          <T>Send this exact text to the bot in a Feishu direct message:</T>
-                        </p>
-                        <code className="block rounded bg-muted p-3 break-all select-all">
-                          {setup.challenge}
-                        </code>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => copyToClipboard(setup.challenge, undefined)}
-                        >
-                          {isCopied ? <T>Copied</T> : <T>Copy text</T>}
-                        </Button>
-                      </>
-                    ) : null}
-                    {setup.sender ? (
-                      <p>
-                        <T>Account detected</T>: {setup.sender}
-                      </p>
-                    ) : (
-                      <p className="text-muted-foreground">
-                        <T>Waiting for your message.</T>
-                      </p>
-                    )}
-                    {setup.status === "confirm" ? (
-                      <>
-                        <label className="block space-y-1">
-                          <span>
-                            <T>Enter the code from the bot's reply</T>
-                          </span>
-                          <Input
-                            value={code}
-                            onChange={(event) => setCode(event.target.value)}
-                            autoComplete="off"
-                          />
-                        </label>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            disabled={busy || !code.trim()}
-                            onClick={() =>
-                              void run({ action: "confirm", setupId: setup.id, code: code.trim() })
-                            }
-                          >
-                            <T>Confirm account</T>
-                          </Button>
-                          <Button
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => {
-                              setCode("");
-                              void run({ action: "reset", setupId: setup.id });
-                            }}
-                          >
-                            <T>Wrong account? Start again</T>
-                          </Button>
-                        </div>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-                {setup.status === "conflict" ? (
-                  <p className="text-muted-foreground">
-                    <T>This app is already connected. Manage its existing channel instead.</T>
-                  </p>
-                ) : setup.status === "expired" ? (
-                  <p className="text-muted-foreground">
-                    <T>This setup expired. Cancel and start again.</T>
-                  </p>
-                ) : setup.status === "failed" ? (
-                  <div className="space-y-2">
-                    <p className="text-muted-foreground">
-                      <T>
-                        Check that the Feishu app is published and has direct-message permissions,
-                        then try again.
-                      </T>
+                  )}
+                  {method !== "create" ? (
+                    <label className="block space-y-1">
+                      <span>{platform === "feishu" ? <T>App ID</T> : <T>Client ID</T>}</span>
+                      <Input value={appId} onChange={(event) => setAppId(event.target.value)} />
+                    </label>
+                  ) : null}
+                  {method === "manual" ? (
+                    <label className="block space-y-1">
+                      <span>
+                        {platform === "feishu" ? <T>App secret</T> : <T>Client Secret</T>}
+                      </span>
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        value={secret}
+                        onChange={(event) => setSecret(event.target.value)}
+                      />
+                    </label>
+                  ) : null}
+                  {!selectedBot ||
+                  (method !== "create" && !appId.trim()) ||
+                  (method === "manual" && !secret.trim()) ? (
+                    <p className="text-xs text-muted-foreground">
+                      <T>Choose a bot and fill in the required fields to continue.</T>
                     </p>
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void run({ action: "reset", setupId: setup.id })}
-                    >
-                      <T>Try again</T>
-                    </Button>
-                  </div>
-                ) : null}
-                <Button variant="outline" disabled={busy} onClick={refresh}>
-                  <T>Refresh status</T>
+                  ) : null}
+                  <Button
+                    disabled={
+                      busy ||
+                      !selectedBot ||
+                      (method !== "create" && !appId.trim()) ||
+                      (method === "manual" && !secret.trim())
+                    }
+                    onClick={() => {
+                      if (!selectedBot) return;
+                      void run({
+                        action: "begin",
+                        platform,
+                        botId: selectedBot,
+                        ...(method !== "create" ? { appId: appId.trim() } : {}),
+                        ...(method === "manual" ? { secret: secret.trim() } : {}),
+                      });
+                    }}
+                  >
+                    <T>Continue</T>
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <p>
+                    <T>Setup status</T>: <SetupStatus status={setup.status} />
+                  </p>
+                  {setup.appId ? (
+                    <p className="break-all">
+                      {setup.platform === "dingtalk" ? (
+                        <T>DingTalk Client ID</T>
+                      ) : (
+                        <T>Feishu App ID</T>
+                      )}
+                      : {setup.appId}
+                    </p>
+                  ) : null}
+                  {setup.url && setup.status === "authorizing" ? (
+                    <div className="flex flex-wrap items-center gap-4 rounded-lg border p-3">
+                      <QRCodeSvg
+                        value={setup.url}
+                        size={112}
+                        marginSize={2}
+                        title={gt`Feishu authorization QR code`}
+                      />
+                      <div>
+                        <p className="font-medium">
+                          <T>Scan to authorize</T>
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          <T>Use Feishu to scan this code and authorize the app.</T>
+                        </p>
+                        <a
+                          className="mt-2 inline-block underline"
+                          href={setup.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <T>Open authorization</T>
+                        </a>
+                      </div>
+                    </div>
+                  ) : null}
+                  {setup.status === "waiting" || setup.status === "confirm" ? (
+                    <div className="space-y-3 rounded-lg border p-4">
+                      {setup.status === "waiting" ? (
+                        <>
+                          <p>
+                            {setup.platform === "dingtalk" ? (
+                              <T>Send this exact text to the bot in a DingTalk direct message:</T>
+                            ) : (
+                              <T>Send this exact text to the bot in a Feishu direct message:</T>
+                            )}
+                          </p>
+                          <code className="block rounded bg-muted p-3 break-all select-all">
+                            {setup.challenge}
+                          </code>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => copyToClipboard(setup.challenge, undefined)}
+                          >
+                            {isCopied ? <T>Copied</T> : <T>Copy text</T>}
+                          </Button>
+                        </>
+                      ) : null}
+                      {setup.sender ? (
+                        <p>
+                          <T>Account detected</T>: {setup.sender}
+                        </p>
+                      ) : (
+                        <p className="text-muted-foreground">
+                          <T>Waiting for your message.</T>
+                        </p>
+                      )}
+                      {setup.status === "confirm" ? (
+                        <>
+                          <label className="block space-y-1">
+                            <span>
+                              <T>Enter the code from the bot's reply</T>
+                            </span>
+                            <Input
+                              value={code}
+                              onChange={(event) => setCode(event.target.value)}
+                              autoComplete="off"
+                            />
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              disabled={busy || !code.trim()}
+                              onClick={() =>
+                                void run({
+                                  action: "confirm",
+                                  setupId: setup.id,
+                                  code: code.trim(),
+                                })
+                              }
+                            >
+                              <T>Confirm account</T>
+                            </Button>
+                            <Button
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => {
+                                setCode("");
+                                void run({ action: "reset", setupId: setup.id });
+                              }}
+                            >
+                              <T>Wrong account? Start again</T>
+                            </Button>
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {setup.status === "conflict" ? (
+                    <p className="text-muted-foreground">
+                      <T>This app is already connected. Manage its existing channel instead.</T>
+                    </p>
+                  ) : setup.status === "expired" ? (
+                    <p className="text-muted-foreground">
+                      <T>This setup expired. Cancel and start again.</T>
+                    </p>
+                  ) : setup.status === "failed" ? (
+                    <div className="space-y-2">
+                      <p className="text-muted-foreground">
+                        {setup.platform === "dingtalk" ? (
+                          <T>
+                            Check that the DingTalk internal app is published and Stream mode is
+                            enabled, then try again.
+                          </T>
+                        ) : (
+                          <T>
+                            Check that the Feishu app is published and has direct-message
+                            permissions, then try again.
+                          </T>
+                        )}
+                      </p>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void run({ action: "reset", setupId: setup.id })}
+                      >
+                        <T>Try again</T>
+                      </Button>
+                    </div>
+                  ) : null}
+                  <Button variant="outline" disabled={busy} onClick={refresh}>
+                    <T>Refresh status</T>
+                  </Button>
+                </>
+              )}
+              {error ? (
+                <p role="alert" className="text-destructive">
+                  {error}
+                </p>
+              ) : null}
+              <div className="flex justify-end">
+                <Button variant="ghost" onClick={close}>
+                  <T>Cancel</T>
                 </Button>
-              </>
-            )}
-            {error ? (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            ) : null}
-            <div className="flex justify-end">
-              <Button variant="ghost" onClick={close}>
-                <T>Cancel</T>
-              </Button>
+              </div>
             </div>
-          </div>
+          </DialogPanel>
         </DialogPopup>
       </Dialog>
     </div>
@@ -630,7 +699,14 @@ function ChannelCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="font-medium">
-            <T>Feishu</T> · {botName}
+            {channel.platform === "dingtalk" ? (
+              <T>DingTalk</T>
+            ) : channel.platform === "feishu" ? (
+              <T>Feishu</T>
+            ) : (
+              <T>Weixin</T>
+            )}{" "}
+            · {botName}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
             {channel.appId} · {channel.sender}
@@ -691,6 +767,35 @@ function ChannelCard({
           <T>Remove</T>
         </Button>
       </div>
+      <AccessSection channel={channel} environmentId={environmentId} busy={busy} run={run} />
+      {channel.platform === "feishu" ? (
+        <div className="space-y-2 rounded-lg border p-3 text-xs">
+          <label className="flex items-start gap-2">
+            <Checkbox
+              checked={channel.media}
+              disabled={busy}
+              onCheckedChange={(checked) =>
+                void run({
+                  action: "media",
+                  ...target,
+                  expectedEnabled: channel.media,
+                  enabled: checked === true,
+                })
+              }
+            />
+            <span>
+              <T>Allow private Feishu images and files</T>
+            </span>
+          </label>
+          <p className="text-muted-foreground">
+            <T>
+              Off by default. An administrator must grant im:message:readonly for media. Images and
+              files up to 2 MiB appear in the thread only. Audio is not processed; send text
+              instead.
+            </T>
+          </p>
+        </div>
+      ) : null}
       <details className="rounded-lg border p-3">
         <summary className="cursor-pointer font-medium">
           <T>AI replies</T> · {channel.model ? <T>On</T> : <T>Off</T>}
@@ -831,4 +936,301 @@ function ChannelCard({
       ) : null}
     </div>
   );
+}
+
+function AccessSection({
+  channel,
+  environmentId,
+  busy,
+  run,
+}: {
+  channel: BotMessagingChannel;
+  environmentId: EnvironmentId;
+  busy: boolean;
+  run: (input: BotMessagingInput) => Promise<void>;
+}) {
+  const rows = [...channel.access].sort(
+    (a, b) => Number(b.kind === "group") - Number(a.kind === "group"),
+  );
+  const pending = rows.filter((item) => item.state === "pending");
+  const other = rows.filter((item) => item.state !== "pending");
+  const renderRow = (item: BotMessagingAccess) => (
+    <AccessRow
+      key={`${item.id}:${item.revision}`}
+      item={item}
+      channel={channel}
+      environmentId={environmentId}
+      busy={busy}
+      run={run}
+      groupAllowed={
+        item.kind !== "member" ||
+        channel.access.some(
+          (group) =>
+            group.kind === "group" && group.chatId === item.chatId && group.state === "allowed",
+        )
+      }
+    />
+  );
+  return (
+    <div className="space-y-3 rounded-lg border p-3">
+      <div>
+        <h4 className="font-medium">
+          <T>Access requests</T> ·{" "}
+          {channel.access.filter((item) => item.state === "pending").length}
+        </h4>
+        <p className="mt-1 text-xs text-muted-foreground">
+          <T>
+            Approve a group first, then each member. Non-owners must mention the bot in a group or
+            send /request in a direct message. Replies are text-only, without tools. High-risk
+            approvals cannot be made through messaging.
+          </T>
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          <T>
+            These are platform IDs; names are not verified. Confirm identities independently before
+            granting access.
+          </T>
+        </p>
+        {channel.platform === "feishu" ? (
+          <p className="mt-1 text-xs text-muted-foreground">
+            <T>For group mentions, an administrator must grant im:message.group_at_msg:readonly.</T>
+          </p>
+        ) : null}
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          <T>No access requests.</T>
+        </p>
+      ) : (
+        <>
+          <div className="divide-y">{pending.map(renderRow)}</div>
+          {other.length ? (
+            <details>
+              <summary className="cursor-pointer text-xs font-medium">
+                <T>Other access</T> · {other.length}
+              </summary>
+              <div className="mt-2 divide-y">{other.map(renderRow)}</div>
+            </details>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function AccessRow({
+  item,
+  channel,
+  environmentId,
+  busy,
+  run,
+  groupAllowed,
+}: {
+  item: BotMessagingAccess;
+  channel: BotMessagingChannel;
+  environmentId: EnvironmentId;
+  busy: boolean;
+  run: (input: BotMessagingInput) => Promise<void>;
+  groupAllowed: boolean;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const [duration, setDuration] = useState<"once" | "day" | "week" | "always">("once");
+  const [limit, setLimit] = useState("1");
+  const dailyLimit = Number(limit);
+  const validLimit = Number.isInteger(dailyLimit) && dailyLimit >= 1 && dailyLimit <= 100;
+  function decide(decision: "once" | "day" | "week" | "always" | "deny" | "block" | "unblock") {
+    void run({
+      action: "access",
+      channelId: channel.id,
+      revision: channel.revision,
+      accessId: item.id,
+      accessRevision: item.revision,
+      decision,
+      dailyLimit: decision === "once" ? 1 : validLimit ? dailyLimit : 1,
+    });
+  }
+  return (
+    <div className="space-y-2 py-3 text-xs first:pt-0 last:pb-0">
+      <div className="flex flex-wrap justify-between gap-2 font-medium">
+        <span>
+          {item.kind === "group" ? (
+            <T>Group</T>
+          ) : item.kind === "member" ? (
+            <T>Group member</T>
+          ) : (
+            <T>Direct message</T>
+          )}{" "}
+          · <AccessState state={item.state} />
+        </span>
+        {item.state === "allowed" && item.kind !== "group" ? (
+          <span>
+            {item.duration === "once" ? (
+              <T>Requests remaining</T>
+            ) : (
+              <T>Requests remaining today (UTC)</T>
+            )}
+            : {item.remaining}
+          </span>
+        ) : null}
+      </div>
+      <p className="break-all text-muted-foreground">
+        <T>Chat ID</T>: {item.chatId}
+        {item.senderId ? (
+          <>
+            {" "}
+            · <T>Sender ID</T>: {item.senderId}
+          </>
+        ) : null}
+      </p>
+      {item.state === "allowed" && item.duration ? (
+        <p className="text-muted-foreground">
+          <T>Access duration</T>: <AccessDuration duration={item.duration} />
+        </p>
+      ) : null}
+      {!groupAllowed && item.state !== "blocked" ? (
+        <p className="text-muted-foreground">
+          <T>Approve this group before its members.</T>
+        </p>
+      ) : null}
+      {item.state !== "blocked" && item.state !== "allowed" ? (
+        item.kind === "group" ? (
+          <div className="space-y-2">
+            <p className="text-muted-foreground">
+              <T>
+                Group access is always on until revoked. Each member must be approved separately.
+                Revoking the group resets member access and stops their existing work.
+              </T>
+            </p>
+            <Button size="sm" disabled={busy} onClick={() => decide("always")}>
+              <T>Approve group</T>
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="space-y-1">
+              <span className="block">
+                <T>Access duration</T>
+              </span>
+              <Select
+                value={duration}
+                items={{
+                  once: gt`One request`,
+                  day: gt`One day`,
+                  week: gt`One week`,
+                  always: gt`Always`,
+                }}
+                onValueChange={(value) => {
+                  if (value === "once" || value === "day" || value === "week" || value === "always")
+                    setDuration(value);
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="once">
+                    <T>One request</T>
+                  </SelectItem>
+                  <SelectItem value="day">
+                    <T>One day</T>
+                  </SelectItem>
+                  <SelectItem value="week">
+                    <T>One week</T>
+                  </SelectItem>
+                  <SelectItem value="always">
+                    <T>Always</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+            </label>
+            {duration !== "once" ? (
+              <label className="w-36 space-y-1">
+                <span className="block">
+                  <T>Requests per UTC day</T>
+                </span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={limit}
+                  onChange={(event) => setLimit(event.target.value)}
+                />
+              </label>
+            ) : null}
+            <Button
+              size="sm"
+              disabled={busy || !groupAllowed || (duration !== "once" && !validLimit)}
+              onClick={() => decide(duration)}
+            >
+              <T>Approve</T>
+            </Button>
+          </div>
+        )
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {item.threadId ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              if (item.threadId)
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: { environmentId, threadId: item.threadId },
+                });
+            }}
+          >
+            <T>Open original thread</T>
+          </Button>
+        ) : null}
+        {item.state === "allowed" ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => decide("deny")}>
+            <T>Revoke</T>
+          </Button>
+        ) : item.state === "pending" ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => decide("deny")}>
+            <T>Deny</T>
+          </Button>
+        ) : null}
+        {item.kind !== "group" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => decide(item.state === "blocked" ? "unblock" : "block")}
+          >
+            {item.state === "blocked" ? <T>Unblock</T> : <T>Block</T>}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function AccessState({ state }: { state: BotMessagingAccess["state"] }) {
+  switch (state) {
+    case "pending":
+      return <T>Pending</T>;
+    case "allowed":
+      return <T>Allowed</T>;
+    case "denied":
+      return <T>Denied</T>;
+    case "blocked":
+      return <T>Blocked</T>;
+    case "expired":
+      return <T>Expired</T>;
+  }
+}
+function AccessDuration({ duration }: { duration: NonNullable<BotMessagingAccess["duration"]> }) {
+  switch (duration) {
+    case "once":
+      return <T>One request</T>;
+    case "day":
+      return <T>One day</T>;
+    case "week":
+      return <T>One week</T>;
+    case "always":
+      return <T>Always</T>;
+  }
 }

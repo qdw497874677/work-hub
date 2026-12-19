@@ -70,7 +70,9 @@ export const layer = Layer.effect(
           readonly text: string;
           readonly model_json: string;
           readonly received_at: number;
-        }>`SELECT i.id, i.channel_id, i.revision, i.sender_id, i.chat_id, i.text, c.model_json, i.received_at
+          readonly media_json: string | null;
+          readonly route_id: string | null;
+        }>`SELECT i.id, i.channel_id, i.revision, i.sender_id, i.chat_id, i.text, c.model_json, i.received_at,i.media_json,i.route_id
         FROM bot_im_inbox i JOIN bot_im_channels c ON c.id = i.channel_id
         JOIN bot_profiles b ON b.id = c.bot_id
         JOIN orchestration_v2_projection_runs r ON r.run_id = ${run.id} AND r.thread_id = i.thread_id
@@ -80,7 +82,9 @@ export const layer = Layer.effect(
           AND ((i.claimed = 0 AND (i.run_id IS NULL OR i.run_id = ${run.id}))
             OR (i.claimed = 1 AND i.run_id = ${run.id}))
           AND c.revision = i.revision AND c.enabled = 1 AND c.removed = 0
-          AND c.thread_id = i.thread_id AND c.sender_id = i.sender_id AND c.chat_id = i.chat_id
+          AND ((i.route_id IS NULL AND c.thread_id = i.thread_id AND c.sender_id = i.sender_id AND c.chat_id = i.chat_id AND (i.media_json IS NULL OR c.media=1))
+            OR (i.media_json IS NULL AND EXISTS(SELECT 1 FROM bot_im_allowed a WHERE a.id=i.route_id AND a.channel_id=c.id AND a.thread_id=i.thread_id
+              AND a.sender_id=i.sender_id AND a.chat_id=i.chat_id AND (a.expires_at=0 OR a.expires_at>${now}))))
           AND b.deleted_at IS NULL AND b.archived_at IS NULL AND b.paused = 0
           AND r.status = 'starting' AND json_extract(r.payload_json, '$.activeAttemptId') = ${attempt.id}
           AND NOT (EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId} AND turn_item_id = ${requestId})
@@ -174,13 +178,15 @@ export const layer = Layer.effect(
 
       const runSafely = Effect.gen(function* () {
         const row = (yield* current(0))[0];
-        if (!row || row.model_json == null) return "failed" as const;
-        const model = decodeModel(row.model_json);
-        if (Option.isNone(model) || model.value === null) return "failed" as const;
+        if (!row) return "failed" as const;
+        const model = decodeModel(row.model_json ?? "null");
+        if (Option.isNone(model) || (model.value === null && !row.media_json))
+          return "failed" as const;
         const history = yield* sql<{ readonly text: string; readonly result: string }>`
           SELECT text, result FROM bot_im_inbox WHERE thread_id = ${threadId}
           AND channel_id = ${row.channel_id} AND revision = ${row.revision}
           AND sender_id = ${row.sender_id} AND chat_id = ${row.chat_id}
+          AND route_id IS ${row.route_id} AND media_json IS NULL
           AND state = 'completed' AND result IS NOT NULL AND received_at < ${row.received_at}
           ORDER BY received_at DESC, id DESC LIMIT 6`;
         const prompt = yield* encodePrompt({
@@ -208,8 +214,16 @@ export const layer = Layer.effect(
               : Effect.succeed(false),
           )
           .pipe(Effect.orElseSucceed(() => false));
+        const reply =
+          row.media_json || !model.value
+            ? beforeSend.pipe(
+                Effect.map((allowed) =>
+                  allowed ? "附件已保存在 Work Hub 原会话，未交给模型读取。" : "",
+                ),
+              )
+            : generators.generateDirect(model.value, model.value.model, prompt, beforeSend);
         const generated = yield* Effect.race(
-          generators.generateDirect(model.value, model.value.model, prompt, beforeSend).pipe(
+          reply.pipe(
             Effect.timeoutOption("2 minutes"),
             Effect.result,
             Effect.map((result) => ({ type: "generated" as const, result })),

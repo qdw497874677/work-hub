@@ -211,6 +211,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
             NodeCrypto.randomUUID(),
             {
               signal,
+              receiver: { senderId: message.senderId, group: false },
               authorize: () =>
                 run(
                   lock.withPermit(
@@ -385,11 +386,8 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
           if (
             active.get(row.id) !== a ||
             a.abort.signal.aborted ||
-            message.group ||
             message.topicId ||
-            message.tenantId !== row.tenant_id ||
-            message.senderId !== row.sender_id ||
-            message.chatId !== row.chat_id
+            message.tenantId !== row.tenant_id
           )
             return;
           const [latest] = yield* currentRow(row.id);
@@ -686,7 +684,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
         }),
       )
       .pipe(Effect.orElseSucceed(() => null));
-  const connectionFor = (id: string, revision: number, chatId: string) =>
+  const connectionFor = (id: string, revision: number, chatId: string, routeId: string | null) =>
     lock.withPermit(
       Effect.gen(function* () {
         const [row] = yield* currentRow(id);
@@ -695,7 +693,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
           !row ||
           !row.enabled ||
           row.revision !== revision ||
-          row.chat_id !== chatId ||
+          (!routeId && row.chat_id !== chatId) ||
           !a ||
           a.revision !== revision ||
           !a.connection ||
@@ -705,20 +703,47 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
           return yield* forbidden;
         yield* options.profiles.requireActive(row.bot_id);
         if (active.get(id) !== a || a.abort.signal.aborted) return yield* forbidden;
-        return a.connection;
+        if (!routeId)
+          return { connection: a.connection, receiver: { senderId: row.sender_id, group: false } };
+        const now = yield* Clock.currentTimeMillis;
+        const [route] = yield* sql<{
+          sender_id: string;
+          is_group: number;
+        }>`SELECT sender_id,is_group FROM bot_im_allowed WHERE id=${routeId} AND channel_id=${id} AND chat_id=${chatId} AND (expires_at=0 OR expires_at>${now})`;
+        if (!route) return yield* forbidden;
+        return {
+          connection: a.connection,
+          receiver: { senderId: route.sender_id, group: Boolean(route.is_group) },
+        };
       }),
     );
-  const send = (id: string, revision: number, chatId: string, text: string, uuid: string) =>
-    connectionFor(id, revision, chatId).pipe(
-      Effect.flatMap((connection) =>
+  const send = (
+    id: string,
+    revision: number,
+    chatId: string,
+    text: string,
+    uuid: string,
+    routeId: string | null = null,
+  ) =>
+    connectionFor(id, revision, chatId, routeId).pipe(
+      Effect.flatMap(({ connection, receiver }) =>
         Effect.tryPromise({
           try: (signal) =>
             connection.send(chatId, text, uuid, {
               signal,
+              receiver,
               authorize: () =>
                 run(
-                  connectionFor(id, revision, chatId).pipe(
-                    Effect.map((candidate) => candidate === connection),
+                  connectionFor(id, revision, chatId, routeId).pipe(
+                    Effect.flatMap((candidate) =>
+                      candidate.connection !== connection ||
+                      candidate.receiver.senderId !== receiver.senderId ||
+                      candidate.receiver.group !== receiver.group
+                        ? Effect.succeed(false)
+                        : sql`SELECT 1 FROM bot_im_outbox WHERE id=${uuid} AND channel_id=${id} AND revision=${revision} AND route_id IS ${routeId} AND state='sending'`.pipe(
+                            Effect.map((rows) => rows.length === 1),
+                          ),
+                    ),
                     Effect.orElseSucceed(() => false),
                   ),
                 ),
@@ -728,7 +753,23 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
       ),
       Effect.mapError(sanitize),
     );
+  const download = Effect.fn("ChannelSetup.download")(function* (
+    id: string,
+    revision: number,
+    chatId: string,
+    messageId: string,
+    media: NonNullable<ChannelMessage["media"]>,
+  ) {
+    const { connection } = yield* connectionFor(id, revision, chatId, null);
+    const download = connection.download;
+    if (!download) return yield* forbidden;
+    return yield* Effect.tryPromise({
+      try: (signal) => download(messageId, media, signal),
+      catch: () => unavailable,
+    }).pipe(Effect.timeout("12 seconds"));
+  }, Effect.mapError(sanitize));
   return {
+    download,
     command,
     snapshot,
     status: (id: string) => active.get(id)?.status ?? "failed",

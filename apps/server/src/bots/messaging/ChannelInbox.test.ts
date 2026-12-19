@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import migration from "../../persistence/Migrations/161_BotMessaging.ts";
+import access from "../../persistence/Migrations/162_BotMessagingAccess.ts";
 import { makeChannelDelivery } from "./ChannelDelivery.ts";
 import { makeChannelInbox, type Reservation, unavailable } from "./ChannelInbox.ts";
 
@@ -14,6 +15,7 @@ it.live(
       const sql = yield* SqlClient.SqlClient;
       yield* sql`CREATE TABLE bot_profiles (id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT, paused INTEGER)`;
       yield* migration;
+      yield* access;
       yield* sql`INSERT INTO bot_profiles VALUES ('bot', NULL, NULL, 0)`;
       yield* sql`INSERT INTO bot_im_channels
       (id,bot_id,platform,app_id,tenant_id,sender_id,chat_id,verified_at,model_json)
@@ -61,6 +63,17 @@ it.live(
       yield* delivery.resend(retry);
       yield* delivery.deliver();
       expect(attempts).toEqual([retry.deliveryId, retry.deliveryId]);
+      const key = reservations[0]!.id.slice(0, 8);
+      yield* receive("revise", `/revise ${key} change tone`);
+      const [proposal] = yield* sql<{
+        id: string;
+      }>`SELECT id FROM bot_im_inbox WHERE review='pending'`;
+      const approve = `/approve ${proposal!.id.slice(0, 8)}`;
+      yield* receive("approve", approve);
+      yield* receive("again", approve);
+      expect(yield* sql`SELECT text FROM bot_im_inbox WHERE state='received'`).toEqual([
+        { text: "change tone" },
+      ]);
       yield* receive("c", "queued");
       yield* sql`UPDATE bot_im_channels SET revision = 2, enabled = 0`;
       yield* sql`UPDATE bot_im_channels SET revision = 3, enabled = 1`;
@@ -77,6 +90,6 @@ it.live(
       expect(
         yield* sql`SELECT event_id FROM bot_im_inbox WHERE state IN ('received','running')`,
       ).toEqual([]);
-      expect(yield* sql`SELECT state FROM bot_im_outbox`).toEqual([{ state: "expired" }]);
+      expect(yield* sql`SELECT DISTINCT state FROM bot_im_outbox`).toEqual([{ state: "expired" }]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

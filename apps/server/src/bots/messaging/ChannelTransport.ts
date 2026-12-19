@@ -12,6 +12,8 @@ export interface ChannelMessage {
   readonly text: string;
   readonly group?: boolean;
   readonly topicId?: string;
+  readonly media?: { readonly kind: "image" | "file"; readonly key: string; readonly name: string };
+  readonly unsupported?: boolean;
 }
 
 export interface ChannelConnection {
@@ -19,8 +21,17 @@ export interface ChannelConnection {
     chatId: string,
     text: string,
     uuid: string,
-    options?: { readonly signal: AbortSignal; readonly authorize: () => Promise<boolean> },
+    options?: {
+      readonly signal: AbortSignal;
+      readonly authorize: () => Promise<boolean>;
+      readonly receiver?: { readonly senderId: string; readonly group: boolean };
+    },
   ) => Promise<void>;
+  readonly download?: (
+    messageId: string,
+    media: NonNullable<ChannelMessage["media"]>,
+    signal: AbortSignal,
+  ) => Promise<Uint8Array>;
   readonly close: () => void;
 }
 

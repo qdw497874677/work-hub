@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
         close: ReturnType<typeof vi.fn>;
       },
   token: vi.fn<() => Promise<string>>(),
+  identity: vi.fn(),
   register: vi.fn<(options: RegistrationOptions) => Promise<RegistrationResult>>(),
   started: () => {},
 }));
@@ -21,6 +22,7 @@ vi.mock("@larksuiteoapi/node-sdk", () => ({
   Domain: { Feishu: 0 },
   Client: class {
     tokenManager = { getTenantAccessToken: mocks.token };
+    request = mocks.identity;
   },
   EventDispatcher: class {
     handlers = {};
@@ -71,6 +73,8 @@ describe("Feishu transport", () => {
     mocks.ws = undefined;
     mocks.token.mockReset();
     mocks.token.mockResolvedValue("tenant-token");
+    mocks.identity.mockReset();
+    mocks.identity.mockResolvedValue({ code: 0, bot: { open_id: "ou_bot" } });
     mocks.register.mockReset();
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -208,6 +212,220 @@ describe("Feishu transport", () => {
     abort.abort();
     await expect(pending).rejects.toThrow("Feishu connection failed");
     expect(mocks.ws?.close).toHaveBeenCalledWith({ force: true });
+  });
+
+  it("accepts only actual bot mentions in non-topic groups and normalizes DM media", async () => {
+    const started = waitForStart();
+    const receive = vi.fn(async () => {});
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive,
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const handle = mocks.ws!.dispatcher!.handlers["im.message.receive_v1"]!;
+    const group = {
+      ...event,
+      message: {
+        ...event.message,
+        chat_type: "group",
+        content: JSON.stringify({ text: "@_user_1 hello" }),
+        mentions: [{ key: "@_user_1", id: { open_id: "ou_bot" }, name: "bot" }],
+      },
+    };
+    await handle(group);
+    expect(receive).toHaveBeenCalledWith(expect.objectContaining({ group: true, text: "hello" }));
+    await handle({
+      ...group,
+      message: { ...group.message, mentions: [{ key: "@_all", id: { open_id: "ou_bot" } }] },
+    });
+    await handle({
+      ...group,
+      message: {
+        ...group.message,
+        mentions: [
+          ...group.message.mentions,
+          { key: "@_all", id: { open_id: "ou_bot" }, name: "all" },
+        ],
+      },
+    });
+    await handle({
+      ...group,
+      message: { ...group.message, mentions: [{ key: "@_user_1", id: { open_id: "ou_other" } }] },
+    });
+    await handle({ ...group, message: { ...group.message, parent_id: "om_parent" } });
+    for (const field of ["root_id", "parent_id", "thread_id"]) {
+      await handle({
+        ...event,
+        message: {
+          ...event.message,
+          [field]: "om_topic",
+          content: JSON.stringify({ text: "/new" }),
+        },
+      });
+      await handle({ ...event, message: { ...event.message, [field]: "om_topic" } });
+    }
+    expect(receive).toHaveBeenCalledTimes(1);
+    await handle({
+      ...event,
+      message: {
+        ...event.message,
+        message_type: "image",
+        content: JSON.stringify({ image_key: "img_123" }),
+      },
+    });
+    expect(receive).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: "",
+        media: { kind: "image", key: "img_123", name: "image" },
+      }),
+    );
+    await handle({
+      ...event,
+      message: {
+        ...event.message,
+        message_type: "file",
+        content: JSON.stringify({ file_key: "file_1", file_name: "report.pdf" }),
+      },
+    });
+    expect(receive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ media: { kind: "file", key: "file_1", name: "report.pdf" } }),
+    );
+    await handle({ ...event, message: { ...event.message, message_type: "audio", content: "{}" } });
+    expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ unsupported: true }));
+    connection.close();
+  });
+
+  it("downloads only bounded resources and rejects opaque path injection", async () => {
+    const started = waitForStart();
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive: async () => {},
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const media = { kind: "image" as const, key: "img_123", name: "image" };
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("hello", { headers: { "content-type": "image/png" } }));
+    vi.stubGlobal("fetch", request);
+    const call = new AbortController();
+    expect(Buffer.from(await connection.download!("om_msg", media, call.signal)).toString()).toBe(
+      "hello",
+    );
+    expect(request).toHaveBeenCalledWith(
+      "https://open.feishu.cn/open-apis/im/v1/messages/om_msg/resources/img_123?type=image",
+      expect.objectContaining({
+        method: "GET",
+        redirect: "error",
+        headers: { Authorization: "Bearer tenant-token" },
+      }),
+    );
+    await expect(connection.download!("../invalid", media, call.signal)).rejects.toThrow(
+      "Feishu download failed",
+    );
+    request.mockResolvedValueOnce(new Response(Buffer.alloc(2 * 1024 * 1024 + 1)));
+    await expect(connection.download!("om_msg", media, call.signal)).rejects.toThrow(
+      "Feishu download failed",
+    );
+    request.mockResolvedValueOnce(
+      new Response("{}", { headers: { "content-type": "application/json" } }),
+    );
+    await expect(connection.download!("om_msg", media, call.signal)).rejects.toThrow(
+      "Feishu download failed",
+    );
+    connection.close();
+  });
+
+  it("cancels resource requests before headers and while reading on timeout or close", async () => {
+    const media = { kind: "file" as const, key: "file_1", name: "test.txt" };
+    for (const phase of ["headers", "body"] as const) {
+      for (const cause of ["call", "close"] as const) {
+        const started = waitForStart();
+        const connecting = feishuTransport.connect({
+          credentials: { appId, secret: "secret" },
+          signal: new AbortController().signal,
+          status: () => {},
+          receive: async () => {},
+        });
+        await started;
+        mocks.ws?.options.onReady?.();
+        const connection = await connecting;
+        const call = new AbortController();
+        let requestStarted: () => void = () => {};
+        const startedRequest = new Promise<void>((resolve) => {
+          requestStarted = resolve;
+        });
+        const cancel = vi.fn();
+        const request = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
+          if (phase === "headers") {
+            requestStarted();
+            return new Promise((_resolve, reject) =>
+              init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+                once: true,
+              }),
+            );
+          }
+          const body = new ReadableStream<Uint8Array>({
+            pull() {
+              requestStarted();
+            },
+            cancel,
+          });
+          return Promise.resolve(new Response(body));
+        });
+        vi.stubGlobal("fetch", request);
+        const pending = connection.download!("om_message", media, call.signal);
+        await startedRequest;
+        const failure = expect(pending).rejects.toThrow("Feishu download failed");
+        if (cause === "call") call.abort();
+        else connection.close();
+        await failure;
+        expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+        if (phase === "body") expect(cancel).toHaveBeenCalledOnce();
+        connection.close();
+      }
+    }
+  });
+
+  it("stops waiting for a resource token on cancellation without issuing a resource GET", async () => {
+    const started = waitForStart();
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive: async () => {},
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const request = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", request);
+    let resolveToken: (token: string) => void = () => {};
+    mocks.token.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveToken = resolve;
+        }),
+    );
+    const call = new AbortController();
+    const pending = connection.download!(
+      "om_message",
+      { kind: "image", key: "img_1", name: "image" },
+      call.signal,
+    );
+    const failure = expect(pending).rejects.toThrow("Feishu download failed");
+    call.abort();
+    await failure;
+    resolveToken("tenant-token");
+    expect(request).not.toHaveBeenCalled();
+    connection.close();
   });
 
   it("fails a connection that never becomes ready", async () => {

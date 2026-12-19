@@ -4,13 +4,25 @@ import * as NodePath from "node:path";
 import { BotId, CommandId, type BotError, type BotProfile } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerConfig } from "../../config.ts";
 import type { BotProfiles } from "../BotProfiles.ts";
 import type { makeBotThreads } from "../BotThreads.ts";
 import { type Reservation, type makeChannelInbox, unavailable } from "./ChannelInbox.ts";
+import type { makeChannelSetup } from "./ChannelSetup.ts";
+import { makeChannelMedia } from "./ChannelMedia.ts";
 
 type Dispatch = Reservation & { bot_id: BotId };
+const decodeMedia = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      kind: Schema.Literals(["file", "image"]),
+      name: Schema.String,
+      key: Schema.String,
+    }),
+  ),
+);
 
 async function privateRoot(stateDir: string, thread: string) {
   if (!/^bot-im:[a-f0-9-]{36}$/u.test(thread)) throw new Error("Invalid channel thread");
@@ -28,9 +40,11 @@ export const makeChannelDispatch = Effect.fn("ChannelDispatch.make")(function* (
   profiles: Pick<BotProfiles["Service"], "requireActive" | "withAdmission">,
   native: Effect.Success<typeof makeBotThreads>,
   inbox: Effect.Success<typeof makeChannelInbox>,
+  download?: Effect.Success<ReturnType<typeof makeChannelSetup>>["download"],
 ) {
   const sql = yield* SqlClient.SqlClient;
   const config = yield* ServerConfig;
+  const files = yield* makeChannelMedia;
   const open = Effect.fn("ChannelDispatch.open")(function* (row: Dispatch, bot: BotProfile) {
     const cwd = yield* Effect.tryPromise({
       try: () => privateRoot(config.stateDir, row.thread_id),
@@ -84,24 +98,60 @@ export const makeChannelDispatch = Effect.fn("ChannelDispatch.make")(function* (
     }
   }, Effect.mapError(unavailable));
 
-  const launch = Effect.fn("ChannelDispatch.launch")(function* (row: Dispatch) {
-    const bot = yield* profiles.requireActive(row.bot_id);
-    yield* open(row, bot);
+  const eligible = Effect.fn("ChannelDispatch.eligible")(function* (row: Dispatch) {
+    const now = yield* Clock.currentTimeMillis;
     const [current] =
       yield* sql`SELECT 1 FROM bot_im_inbox i JOIN bot_im_channels c ON c.id = i.channel_id
       WHERE i.id = ${row.id} AND c.enabled = 1 AND c.removed = 0 AND c.revision = i.revision
-      AND c.thread_id = i.thread_id AND i.stopped = 0 AND i.state = 'running' AND i.expires_at > ${yield* Clock.currentTimeMillis}`;
-    if (!current) return yield* inbox.finish(row, "failed", null);
-    const run = yield* native.send({
-      threadId: row.thread_id,
-      messageId: row.message_id,
-      commandId: CommandId.make(`bot-im-send:${row.id}`),
-      text: row.text,
-      attachments: [],
-      createdBy: "user",
-    });
-    yield* sql`UPDATE bot_im_inbox SET run_id = ${run} WHERE id = ${row.id} AND run_id IS NULL`;
-  }, profiles.withAdmission);
+      AND ((i.route_id IS NULL AND c.thread_id=i.thread_id AND c.sender_id=i.sender_id AND c.chat_id=i.chat_id
+        AND (i.media_json IS NULL OR c.media=1)) OR (i.media_json IS NULL AND EXISTS(
+        SELECT 1 FROM bot_im_allowed r WHERE r.id=i.route_id AND r.channel_id=c.id AND r.thread_id=i.thread_id
+          AND r.sender_id=i.sender_id AND r.chat_id=i.chat_id AND (r.expires_at=0 OR r.expires_at>${now}))))
+      AND i.stopped = 0 AND i.state = 'running' AND i.expires_at > ${now}`;
+    return !!current;
+  });
+  const launch = Effect.fn("ChannelDispatch.launch")(function* (row: Dispatch) {
+    if (!(yield* eligible(row))) return yield* inbox.finish(row, "failed", null);
+    const media = row.media_json ? yield* decodeMedia(row.media_json) : null;
+    const bytes =
+      media && download
+        ? yield* download(row.channel_id, row.revision, row.chat_id, row.event_id, media)
+        : null;
+    if (media && !bytes) return yield* inbox.finish(row, "failed", null);
+    yield* profiles.withAdmission(
+      Effect.gen(function* () {
+        const bot = yield* profiles.requireActive(row.bot_id);
+        if (!(yield* eligible(row))) return yield* inbox.finish(row, "failed", null);
+        yield* open(row, bot);
+        const attachment =
+          media && bytes ? yield* files.publish(row.thread_id, row.id, media, bytes) : null;
+        if (!(yield* eligible(row))) {
+          if (attachment) yield* files.discard(attachment);
+          return yield* inbox.finish(row, "failed", null);
+        }
+        const run = yield* native
+          .send({
+            threadId: row.thread_id,
+            messageId: row.message_id,
+            commandId: CommandId.make(`bot-im-send:${row.id}`),
+            text: row.text,
+            attachments: attachment ? [attachment] : [],
+            createdBy: "user",
+          })
+          .pipe(
+            Effect.tapError(() =>
+              Effect.gen(function* () {
+                if (!attachment) return;
+                const [receipt] =
+                  yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id=${`bot-im-send:${row.id}`} AND status='rejected'`;
+                if (receipt) yield* files.discard(attachment);
+              }),
+            ),
+          );
+        yield* sql`UPDATE bot_im_inbox SET run_id = ${run} WHERE id = ${row.id} AND run_id IS NULL`;
+      }),
+    );
+  });
 
   const reconcile = Effect.fn("ChannelDispatch.reconcile")(
     function* () {

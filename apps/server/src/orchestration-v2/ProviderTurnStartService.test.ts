@@ -2998,6 +2998,10 @@ effectIt.effect(
       ('old','channel',1,'sender','chat','old question','old answer',1,9999999999999,'bot-im:test','old-message',NULL,'completed',1,0),
       ('other','channel',1,'other','chat','private other','private answer',2,9999999999999,'bot-im:test','other-message',NULL,'completed',1,0),
       ('new','channel',1,'sender','chat','new question',NULL,3,9999999999999,'bot-im:test','message',NULL,'running',0,0)`;
+      yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN route_id TEXT`;
+      yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN media_json TEXT`;
+      yield* sql`ALTER TABLE bot_im_channels ADD COLUMN media INTEGER DEFAULT 0`;
+      yield* sql`CREATE TABLE bot_im_allowed(id TEXT,channel_id TEXT,thread_id TEXT,sender_id TEXT,chat_id TEXT,expires_at INTEGER)`;
       let prompts: string[] = [];
       let writes = 0;
       let revoke = false;

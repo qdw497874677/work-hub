@@ -8,6 +8,19 @@ const Platform = Schema.Literals(["feishu", "dingtalk", "weixin"]);
 export const BotMessagingModel = Schema.Struct({ ...BotTidyEndpoint.fields, model: Id });
 export type BotMessagingModel = typeof BotMessagingModel.Type;
 const Target = { channelId: Id, revision: NonNegativeInt };
+const Duration = Schema.Literals(["once", "day", "week", "always"]);
+export const BotMessagingAccess = Schema.Struct({
+  id: Id,
+  revision: NonNegativeInt,
+  kind: Schema.Literals(["group", "member", "dm"]),
+  chatId: Id,
+  senderId: Schema.NullOr(Id),
+  state: Schema.Literals(["pending", "allowed", "denied", "blocked", "expired"]),
+  duration: Schema.NullOr(Duration),
+  remaining: NonNegativeInt,
+  threadId: Schema.NullOr(ThreadId),
+});
+export type BotMessagingAccess = typeof BotMessagingAccess.Type;
 export const BotMessagingInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("read") }),
   Schema.Struct({
@@ -29,6 +42,20 @@ export const BotMessagingInput = Schema.Union([
     model: Schema.NullOr(BotMessagingModel),
   }),
   Schema.Struct({ action: Schema.Literal("resend"), ...Target, deliveryId: Id }),
+  Schema.Struct({
+    action: Schema.Literal("access"),
+    ...Target,
+    accessId: Id,
+    accessRevision: NonNegativeInt,
+    decision: Schema.Literals(["once", "day", "week", "always", "deny", "block", "unblock"]),
+    dailyLimit: NonNegativeInt.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("media"),
+    ...Target,
+    expectedEnabled: Schema.Boolean,
+    enabled: Schema.Boolean,
+  }),
 ]);
 export type BotMessagingInput = typeof BotMessagingInput.Type;
 
@@ -65,6 +92,8 @@ export const BotMessagingChannel = Schema.Struct({
   verifiedAt: IsoDateTime,
   model: Schema.NullOr(BotMessagingModel),
   threadId: Schema.NullOr(ThreadId),
+  access: Schema.Array(BotMessagingAccess),
+  media: Schema.Boolean,
   activity: Schema.Array(
     Schema.Struct({
       id: Id,
