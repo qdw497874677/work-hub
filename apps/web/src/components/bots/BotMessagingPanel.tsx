@@ -176,61 +176,63 @@ export function BotMessagingPanel({
     ++sequence.current;
     setBusy(true);
     setError(null);
-    try {
-      const next = await command(input);
-      if (generation !== setupGeneration.current) {
-        if (
-          (input.action === "begin" ||
-            input.action === "test" ||
-            input.action === "authorize-reactions") &&
-          next.setup &&
-          (input.action === "begin"
-            ? next.setup.botId === input.botId
-            : next.setup.channelId === input.channelId)
-        ) {
-          void command({ action: "cancel", setupId: next.setup.id }).then(refresh, refresh);
+    return (async () => {
+      try {
+        const next = await command(input);
+        if (generation !== setupGeneration.current) {
+          if (
+            (input.action === "begin" ||
+              input.action === "test" ||
+              input.action === "authorize-reactions") &&
+            next.setup &&
+            (input.action === "begin"
+              ? next.setup.botId === input.botId
+              : next.setup.channelId === input.channelId)
+          ) {
+            void command({ action: "cancel", setupId: next.setup.id }).then(refresh, refresh);
+          }
+          return false;
+        }
+        setupRef.current =
+          next.setup && (!botId || next.setup.botId === botId) ? next.setup.id : null;
+        acceptSnapshot(next);
+        if (input.action === "confirm" && !next.setup) {
+          setupRef.current = null;
+          setOpen(false);
+          setCode("");
+          setVerified(true);
+        }
+        if (input.action === "cancel") setupRef.current = null;
+        return true;
+      } catch (cause) {
+        if (generation !== setupGeneration.current) return false;
+        if (input.action === "begin") quickAttempt.current = null;
+        if (input.action === "authorize-reactions") {
+          reactionAttempt.current = null;
+          setReactionStarting(false);
+          setOpen(false);
+        }
+        const reason =
+          typeof cause === "object" && cause !== null && "reason" in cause ? cause.reason : null;
+        if (input.action === "confirm" && reason === "forbidden") {
+          setError(
+            gt`The code may be incorrect, or this setup may have expired or lost authorization. Check the code and refresh status.`,
+          );
+        } else if (reason === "conflict") {
+          setError(
+            gt`This app may already be connected, or the setup or channel has changed. Refresh status before continuing.`,
+          );
+        } else {
+          setError(gt`The request could not be completed. Please try again.`);
         }
         return false;
       }
-      setupRef.current =
-        next.setup && (!botId || next.setup.botId === botId) ? next.setup.id : null;
-      acceptSnapshot(next);
-      if (input.action === "confirm" && !next.setup) {
-        setupRef.current = null;
-        setOpen(false);
-        setCode("");
-        setVerified(true);
-      }
-      if (input.action === "cancel") setupRef.current = null;
-      return true;
-    } catch (cause) {
-      if (generation !== setupGeneration.current) return false;
-      if (input.action === "begin") quickAttempt.current = null;
-      if (input.action === "authorize-reactions") {
-        reactionAttempt.current = null;
-        setReactionStarting(false);
-        setOpen(false);
-      }
-      const reason =
-        typeof cause === "object" && cause !== null && "reason" in cause ? cause.reason : null;
-      if (input.action === "confirm" && reason === "forbidden") {
-        setError(
-          gt`The code may be incorrect, or this setup may have expired or lost authorization. Check the code and refresh status.`,
-        );
-      } else if (reason === "conflict") {
-        setError(
-          gt`This app may already be connected, or the setup or channel has changed. Refresh status before continuing.`,
-        );
-      } else {
-        setError(gt`The request could not be completed. Please try again.`);
-      }
-      return false;
-    } finally {
+    })().finally(() => {
       if (input.action === "begin") setSecret("");
       busyRef.current = false;
       setBusy(false);
       if (generation === setupGeneration.current) refresh();
-    }
+    });
   }
   function close() {
     setupGeneration.current++;
@@ -825,14 +827,15 @@ function ChannelCardWithDrafts(
     if (input.action === "write" && attempts.current[input.kind]?.text !== input.text) {
       delete attempts.current[input.kind];
     }
-    const attempt =
-      input.action === "write"
-        ? (attempts.current[input.kind] ??= {
-            text: input.text,
-            commandId: input.commandId,
-            revision: input.revision,
-          })
-        : null;
+    let attempt = null;
+    if (input.action === "write") {
+      attempt = attempts.current[input.kind] ?? {
+        text: input.text,
+        commandId: input.commandId,
+        revision: input.revision,
+      };
+      attempts.current[input.kind] = attempt;
+    }
     const saved = await props.run(
       input.action === "write" && attempt
         ? { ...input, commandId: attempt.commandId, revision: attempt.revision }

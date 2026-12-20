@@ -83,7 +83,7 @@ export function BotMessagingOwnerPanel({
   async function write() {
     if (disabled || !text.trim() || writeLock.current) return;
     writeLock.current = true;
-    try {
+    await (async () => {
       if (kind === "reply") {
         const prompt =
           gt`Send this reply to the verified owner?` +
@@ -101,9 +101,9 @@ export function BotMessagingOwnerPanel({
       if (saved && alive.current) {
         setKind("note");
       }
-    } finally {
+    })().finally(() => {
       writeLock.current = false;
-    }
+    });
   }
 
   return (
@@ -494,42 +494,44 @@ function DeviceRequest({
       return;
     lock.current = true;
     setSending(true);
-    try {
-      const prompt =
-        gt`Send this consultation? A standing grant may allow the remote bot to execute it.` +
-        `\n${target.peerId} / ${target.authority}\n${target.label} · ${target.botId} / ${target.publicationId}\n${target.connected ? gt`Connected` : gt`Offline`}${!target.connected && queue ? `\n${gt`Send when this device reconnects`}` : ""}\n\n${text.trim()}`;
-      if (!(await (requestConfirmDialog(prompt) ?? Promise.resolve(false))) || !alive.current)
-        return;
-      setAttempted(true);
-      setError(false);
-      await commands.remote({
-        type: "send",
-        commandId: CommandId.make(`im-device:${requestId}`),
-        sourceBotId: channel.botId,
-        peerId: target.peerId,
-        authority: target.authority,
-        publicationId: target.publicationId,
-        text: text.trim(),
-        operation: "consult",
-        acceptance: null,
-        queueIfOffline: queue,
-      });
-      if (alive.current) {
-        setSent(true);
-        await run({
-          action: "dismiss-device",
-          channelId: channel.id,
-          revision: channel.revision,
-          ownerRevision: channel.owner.revision,
-          requestId,
+    await (async () => {
+      try {
+        const prompt =
+          gt`Send this consultation? A standing grant may allow the remote bot to execute it.` +
+          `\n${target.peerId} / ${target.authority}\n${target.label} · ${target.botId} / ${target.publicationId}\n${target.connected ? gt`Connected` : gt`Offline`}${!target.connected && queue ? `\n${gt`Send when this device reconnects`}` : ""}\n\n${text.trim()}`;
+        if (!(await (requestConfirmDialog(prompt) ?? Promise.resolve(false))) || !alive.current)
+          return;
+        setAttempted(true);
+        setError(false);
+        await commands.remote({
+          type: "send",
+          commandId: CommandId.make(`im-device:${requestId}`),
+          sourceBotId: channel.botId,
+          peerId: target.peerId,
+          authority: target.authority,
+          publicationId: target.publicationId,
+          text: text.trim(),
+          operation: "consult",
+          acceptance: null,
+          queueIfOffline: queue,
         });
+        if (alive.current) {
+          setSent(true);
+          await run({
+            action: "dismiss-device",
+            channelId: channel.id,
+            revision: channel.revision,
+            ownerRevision: channel.owner.revision,
+            requestId,
+          });
+        }
+      } catch {
+        if (alive.current) setError(true);
       }
-    } catch {
-      if (alive.current) setError(true);
-    } finally {
+    })().finally(() => {
       lock.current = false;
       if (alive.current) setSending(false);
-    }
+    });
   }
   return (
     <div className="space-y-2 rounded border p-2">
