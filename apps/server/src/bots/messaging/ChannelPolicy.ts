@@ -18,7 +18,7 @@ export const refreshChannelPolicy = Effect.fn("ChannelPolicy.refresh")(function*
       value.enabled ? [{ id, kind: value.kind, url: value.baseUrl }] : [],
     ),
   );
-  yield* sql`UPDATE bot_im_channels SET model_json = NULL, revision = revision + 1
+  yield* sql`UPDATE bot_im_channels SET model_json = NULL
     WHERE model_json IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM json_each(${endpoints}) e WHERE json_extract(e.value,'$.id') = json_extract(model_json,'$.instanceId')
         AND json_extract(e.value,'$.kind') = json_extract(model_json,'$.kind')

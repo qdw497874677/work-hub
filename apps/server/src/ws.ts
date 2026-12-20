@@ -2648,6 +2648,17 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      const dispatchClientCommand = (command: OrchestrationV2Command) =>
+        (command.type === "prepared-run.retry"
+          ? threadLaunch.retryPreparation(command)
+          : ThreadMessageIntake.dispatchCommand(
+              ThreadManagementService.withCreationProvenance(command, {
+                createdBy: "user",
+                creationSource: "creationSource" in command ? command.creationSource : "web",
+              }),
+              { managesProviders: currentSession.scopes.includes(AuthProvidersManageScope) },
+            )
+        ).pipe(Effect.provide(intakeContext));
       const admitCommand = <A extends { readonly replayed?: true }, E, R>(
         command: OrchestrationV2Command,
         effect: Effect.Effect<A, E, R>,
@@ -2733,6 +2744,17 @@ export const layerWsRpc = (
         }
         return effect;
       };
+
+      const admitClientCommand = Effect.fn("ws.admitClientCommand")(
+        (command: OrchestrationV2Command) =>
+          command.type === "message.dispatch" &&
+          command.threadId.startsWith("bot-im:") &&
+          tidyClient
+            ? Effect.flatMap(bots, (service) =>
+                service.dispatchChannelMessage(command, currentSessionId, dispatchClientCommand),
+              )
+            : admitCommand(command, dispatchClientCommand(command)),
+      );
 
       const admitLaunch = <A, E, R>(
         input: {
@@ -2836,43 +2858,23 @@ export const layerWsRpc = (
               : {}),
           }).pipe(
             Effect.andThen(
-              startup
-                .enqueueCommand(
-                  admitCommand(
-                    command,
-                    (command.type === "prepared-run.retry"
-                      ? threadLaunch.retryPreparation(command)
-                      : ThreadMessageIntake.dispatchCommand(
-                          ThreadManagementService.withCreationProvenance(command, {
-                            createdBy: "user",
-                            creationSource:
-                              "creationSource" in command ? command.creationSource : "web",
-                          }),
-                          {
-                            managesProviders:
-                              currentSession.scopes.includes(AuthProvidersManageScope),
-                          },
-                        )
-                    ).pipe(Effect.provide(intakeContext)),
-                  ),
-                )
-                .pipe(
-                  Effect.tap((result) =>
-                    result.replayed ? Effect.void : recordClientCommandAnalytics(command),
-                  ),
-                  Effect.map((result) => ({ sequence: result.sequence })),
-                  Effect.mapError((cause) => {
-                    if (cause._tag === "EnvironmentAuthorizationError") return cause;
-                    const detail = userFacingDispatchErrorMessage(cause);
-                    return new OrchestrationV2DispatchCommandError({
-                      commandId: command.commandId,
-                      commandType: command.type,
-                      message: detail ?? "Failed to dispatch orchestration V2 command",
-                      ...(detail === undefined ? {} : { detail }),
-                      cause,
-                    });
-                  }),
+              startup.enqueueCommand(admitClientCommand(command)).pipe(
+                Effect.tap((result) =>
+                  result.replayed ? Effect.void : recordClientCommandAnalytics(command),
                 ),
+                Effect.map((result) => ({ sequence: result.sequence })),
+                Effect.mapError((cause) => {
+                  if (cause._tag === "EnvironmentAuthorizationError") return cause;
+                  const detail = userFacingDispatchErrorMessage(cause);
+                  return new OrchestrationV2DispatchCommandError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    message: detail ?? "Failed to dispatch orchestration V2 command",
+                    ...(detail === undefined ? {} : { detail }),
+                    cause,
+                  });
+                }),
+              ),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),

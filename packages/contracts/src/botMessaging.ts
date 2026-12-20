@@ -69,11 +69,14 @@ export const BotMessagingInput = Schema.Union([
     action: Schema.Literal("begin"),
     platform: Platform,
     botId: BotId,
+    quickConnect: Schema.optionalKey(Schema.Literal(true)),
+    ownerAgent: Schema.optionalKey(Schema.Literal(true)),
     appId: Schema.optionalKey(Id),
     secret: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   }),
   Schema.Struct({ action: Schema.Literals(["cancel", "reset"]), setupId: Id }),
   Schema.Struct({ action: Schema.Literal("confirm"), setupId: Id, code: Id }),
+  Schema.Struct({ action: Schema.Literal("authorize-reactions"), ...Target }),
   Schema.Struct({
     action: Schema.Literals(["enable", "disable", "remove", "reconnect", "test"]),
     ...Target,
@@ -81,9 +84,11 @@ export const BotMessagingInput = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("configure"),
     ...Target,
+    modelRevision: Schema.optionalKey(NonNegativeInt),
     model: Schema.NullOr(BotMessagingModel),
   }),
   Schema.Struct({ action: Schema.Literal("resend"), ...Target, deliveryId: Id }),
+  Schema.Struct({ action: Schema.Literal("owner-agent"), ...OwnerTarget, enabled: Schema.Boolean }),
   Schema.Struct({
     action: Schema.Literal("access"),
     ...Target,
@@ -143,18 +148,23 @@ export const BotMessagingSetup = Schema.Struct({
   challenge: Id,
   sender: Schema.NullOr(Id),
   channelId: Schema.NullOr(Id),
+  reactionsOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type BotMessagingSetup = typeof BotMessagingSetup.Type;
 
 export const BotMessagingChannel = Schema.Struct({
   id: Id,
   revision: NonNegativeInt,
+  modelRevision: Schema.optionalKey(NonNegativeInt),
   botId: BotId,
   platform: Platform,
   appId: Id,
   sender: Id,
   status: Schema.Literals(["connecting", "online", "failed", "disabled", "paused"]),
   verifiedAt: IsoDateTime,
+  awaitingFirstMessage: Schema.optionalKey(Schema.Literal(true)),
+  reactionPermissionMissing: Schema.optionalKey(Schema.Literal(true)),
+  ownerAgent: Schema.optionalKey(Schema.Literal(true)),
   model: Schema.NullOr(BotMessagingModel),
   threadId: Schema.NullOr(ThreadId),
   access: Schema.Array(BotMessagingAccess),

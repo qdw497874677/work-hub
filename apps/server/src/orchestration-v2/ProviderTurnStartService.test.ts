@@ -100,13 +100,16 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  stateDir = "/tmp/provider-turn-start-state",
+) =>
   Layer.mergeAll(
     Path.layer,
     NodeCrypto.layer,
     Layer.mock(ServerConfig.ServerConfig)({
       worktreesDir,
-      stateDir: "/tmp/provider-turn-start-state",
+      stateDir,
     } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(),
   );
@@ -555,6 +558,20 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly revokeWorkerOnOpen?: boolean;
+  readonly im?: {
+    readonly claim: () => Effect.Effect<{
+      authorized: Effect.Effect<boolean>;
+      homeBotId?: string;
+    }>;
+    readonly injectHistory: () => Effect.Effect<boolean>;
+    readonly stateDir: string;
+    readonly threadId?: string;
+    readonly messageId?: string;
+    readonly runtimeMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
+    readonly runtimeCwd?: string;
+    readonly creationSource?: "server" | "web";
+    readonly onNativeTurnKept?: () => Effect.Effect<void>;
+  };
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -615,7 +632,11 @@ function makeLocalCommandHarness(input: {
   const settledRuns: Array<string> = [];
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
   const threadId = ThreadId.make(
-    input.revokeWorkerOnOpen ? "bot-worker:remote" : "thread-native-account-command",
+    input.im
+      ? (input.im.threadId ?? "bot-im:00000000-0000-0000-0000-000000000001")
+      : input.revokeWorkerOnOpen
+        ? "bot-worker:remote"
+        : "thread-native-account-command",
   );
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
@@ -626,7 +647,7 @@ function makeLocalCommandHarness(input: {
   const oldInstanceId = ProviderInstanceId.make("antigravity-personal");
   const newInstanceId = ProviderInstanceId.make("codex-personal");
   const checkpointScopeId = CheckpointScopeId.make("scope-native-account-command");
-  const messageId = MessageId.make("message-native-account-command");
+  const messageId = MessageId.make(input.im?.messageId ?? "message-native-account-command");
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
     ...(input.manualContinuation ? { manualContinuationOfRunId: RunId.make("stopped-run") } : {}),
     id: runId,
@@ -674,7 +695,7 @@ function makeLocalCommandHarness(input: {
     attachments: [],
     streaming: false,
     createdBy: input.createdBy ?? "user",
-    creationSource: input.createdBy === undefined ? "web" : "mcp",
+    creationSource: input.im?.creationSource ?? (input.createdBy === undefined ? "web" : "mcp"),
     ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
     createdAt: now,
     updatedAt: now,
@@ -684,7 +705,7 @@ function makeLocalCommandHarness(input: {
       id: threadId,
       activeProviderThreadId: providerThreadId,
       projectId: ProjectId.make("project-native-account-command"),
-      runtimeMode: "full-access",
+      runtimeMode: input.im?.runtimeMode ?? (input.im ? "approval-required" : "full-access"),
       interactionMode: "default",
       branch: input.worktreePath === undefined ? null : "feature/restore",
       worktreePath: input.worktreePath ?? null,
@@ -1304,6 +1325,11 @@ function makeLocalCommandHarness(input: {
                     driver: providerThread.driver,
                     providerSession,
                     startTurn,
+                    ...(input.im && {
+                      nativeTurnKept: () =>
+                        (input.im?.onNativeTurnKept?.() ?? Effect.void).pipe(Effect.as(false)),
+                      injectHistory: input.im.injectHistory,
+                    }),
                     ensureThread: () => Effect.succeed(providerThread),
                     resumeThread: () => Effect.succeed(projection.providerThreads[0]),
                   } as never)
@@ -1375,7 +1401,10 @@ function makeLocalCommandHarness(input: {
   const resolveRuntimePolicy = vi.fn(
     ({ thread }: Parameters<RuntimePolicy.RuntimePolicyV2Shape["resolve"]>[0]) =>
       Effect.succeed({
-        cwd: thread.worktreePath ?? "/tmp/native-account-command",
+        cwd:
+          input.im?.runtimeCwd ??
+          thread.worktreePath ??
+          (input.im ? input.workspaceRoot : "/tmp/native-account-command"),
         runtimeMode: thread.runtimeMode,
       } as never),
   );
@@ -1457,6 +1486,7 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.im ? Layer.succeed(ChannelTurn.ChannelTurn, { start: input.im.claim }) : Layer.empty,
         input.revokeWorkerOnOpen
           ? Layer.succeed(BotTurnContext, {
               read: () => Effect.succeed(""),
@@ -1499,7 +1529,7 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(input.worktreesDir, input.im?.stateDir),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -1516,6 +1546,7 @@ function makeLocalCommandHarness(input: {
           getById: () =>
             Effect.succeedSome({
               workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
+              deletedAt: null,
             } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -2149,6 +2180,343 @@ effectIt.effect("refuses a worker prompt if permission was revoked during sessio
     });
     expect(harness.startTurn).not.toHaveBeenCalled();
   }),
+);
+
+effectIt.effect(
+  "keeps one IM claim across cut-turn settlement and checks it at history injection",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-im-root-" });
+      const workspaceRoot = path.join(
+        stateDir,
+        "bot-channels",
+        "00000000-0000-0000-0000-000000000001",
+      );
+      yield* fs.makeDirectory(workspaceRoot, { recursive: true });
+      let allowed = true;
+      const claim = vi.fn(() => Effect.succeed({ authorized: Effect.sync(() => allowed) }));
+      const injectHistory = vi.fn(() => Effect.succeed(true));
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        im: { claim, injectHistory, stateDir },
+        workspaceRoot,
+        fileSystem: fs,
+        previousTurn: { runStatus: "interrupted", turnStatus: "interrupted" },
+      });
+      const before = harness.projection();
+      harness.setProjection({
+        ...before,
+        runs: before.runs.map((run) =>
+          run.status === "interrupted" ? { ...run, startedAt: run.requestedAt } : run,
+        ),
+        providerTurns: before.providerTurns.map((turn) => ({
+          ...turn,
+          nativeTurnRef: {
+            driver: before.providerThreads[0]!.driver,
+            nativeId: "cut-turn",
+            strength: "strong" as const,
+          },
+        })),
+      });
+      yield* harness.start;
+      expect(harness.projection().providerTurns[0]?.promptDropped).toBe(true);
+      expect(claim).toHaveBeenCalledOnce();
+      expect(harness.startRootRun).toHaveBeenCalledOnce();
+      const [input] = harness.startRootRun.mock.calls[0]!;
+      const delivery = input.session.injectHistory!({
+        providerThread: input.providerThread,
+        messages: [],
+        context: "prior conversation",
+      });
+      allowed = false;
+      expect(yield* Effect.result(delivery)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ProviderAdapterTurnStartError" },
+      });
+      expect(injectHistory).not.toHaveBeenCalled();
+      allowed = true;
+      yield* fs.remove(workspaceRoot);
+      yield* fs.makeDirectory(path.join(stateDir, "outside"));
+      yield* fs.symlink(path.join(stateDir, "outside"), workspaceRoot);
+      expect(
+        yield* Effect.result(
+          input.session.ensureThread({
+            threadId: input.appThread.id,
+            title: input.appThread.title,
+            modelSelection: input.modelSelection,
+            runtimePolicy: input.runtimePolicy,
+            providerSessionId: input.providerSessionId,
+            existingProviderThread: input.providerThread,
+          }),
+        ),
+      ).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderAdapterTurnStartError" } });
+      expect(
+        yield* Effect.result(
+          input.session.startTurn({
+            appThread: input.appThread,
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            runOrdinal: input.run.ordinal,
+            providerTurnOrdinal: input.providerTurnOrdinal,
+            attemptId: input.attemptId,
+            rootNodeId: input.rootNode.id,
+            providerThread: input.providerThread,
+            message: input.message,
+            modelSelection: input.modelSelection,
+            runtimePolicy: input.runtimePolicy,
+          }),
+        ),
+      ).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderAdapterTurnStartError" } });
+      expect(harness.startTurn).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+effectIt.effect("IM native root guard rejects relocated and symlinked workspaces", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-im-root-" });
+    const channels = path.join(stateDir, "bot-channels");
+    const root = path.join(channels, "00000000-0000-0000-0000-000000000001");
+    const outside = path.join(stateDir, "outside");
+    yield* fs.makeDirectory(root, { recursive: true });
+    yield* fs.makeDirectory(outside);
+    for (const creationSource of ["server", "web"] as const) {
+      const allowed = makeLocalCommandHarness({
+        text: "Continue",
+        workspaceRoot: root,
+        fileSystem: fs,
+        im: {
+          stateDir,
+          claim: () => Effect.succeed({ authorized: Effect.succeed(true) }),
+          injectHistory: () => Effect.succeed(true),
+          creationSource,
+        },
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      });
+      yield* allowed.start;
+      expect(allowed.open).toHaveBeenCalledOnce();
+      expect(allowed.startRootRun).toHaveBeenCalledOnce();
+    }
+    for (const [workspaceRoot, creationSource] of [
+      [outside, "server"],
+      [root, "web"],
+    ] as const) {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        workspaceRoot,
+        fileSystem: fs,
+        im: {
+          stateDir,
+          claim: () => Effect.succeed({ authorized: Effect.succeed(true) }),
+          injectHistory: () => Effect.succeed(true),
+          creationSource,
+          ...(workspaceRoot === root ? { runtimeCwd: outside } : {}),
+        },
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      });
+      yield* harness.start;
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    }
+    yield* fs.remove(root);
+    yield* fs.symlink(outside, root);
+    const symlinked = makeLocalCommandHarness({
+      text: "Continue",
+      workspaceRoot: root,
+      fileSystem: fs,
+      im: {
+        stateDir,
+        claim: () => Effect.succeed({ authorized: Effect.succeed(true) }),
+        injectHistory: () => Effect.succeed(true),
+      },
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    yield* symlinked.start;
+    expect(symlinked.open).not.toHaveBeenCalled();
+    expect(symlinked.startRootRun).not.toHaveBeenCalled();
+    expect(symlinked.projection().runs.at(-1)?.status).toBe("failed");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+effectIt.effect("IM Home turns use the authorized physical Bot home and restricted policy", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-im-home-" });
+    const root = path.join(stateDir, "bots", "bot-1");
+    const outside = path.join(stateDir, "outside");
+    yield* fs.makeDirectory(root, { recursive: true });
+    yield* fs.makeDirectory(outside);
+    const claim = vi.fn(() =>
+      Effect.succeed({ authorized: Effect.succeed(true), homeBotId: "bot-1" }),
+    );
+    const im = {
+      stateDir,
+      threadId: `bot-chat-${"a".repeat(64)}`,
+      messageId: "bot-im:message",
+      runtimeMode: "full-access" as const,
+      claim,
+      injectHistory: () => Effect.succeed(true),
+    };
+    const allowed = makeLocalCommandHarness({
+      text: "Continue",
+      workspaceRoot: root,
+      fileSystem: fs,
+      im,
+      previousTurn: { runStatus: "interrupted", turnStatus: "interrupted" },
+    });
+    const before = allowed.projection();
+    allowed.setProjection({
+      ...before,
+      runs: before.runs.map((run) =>
+        run.status === "interrupted" ? { ...run, startedAt: run.requestedAt } : run,
+      ),
+      providerTurns: before.providerTurns.map((turn) => ({
+        ...turn,
+        nativeTurnRef: {
+          driver: before.providerThreads[0]!.driver,
+          nativeId: "cut-turn",
+          strength: "strong" as const,
+        },
+      })),
+    });
+    yield* allowed.start;
+    expect(claim).toHaveBeenCalledOnce();
+    expect(allowed.resolveRuntimePolicy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
+    expect(allowed.startRootRun).toHaveBeenCalledOnce();
+    const [started] = allowed.startRootRun.mock.calls[0]!;
+    expect(started.runtimePolicy).toMatchObject({ cwd: root, runtimeMode: "approval-required" });
+    expect(allowed.projection().thread.runtimeMode).toBe("full-access");
+    expect(allowed.projection().attempts.at(-1)?.startedModes?.runtimeMode).toBe(
+      "approval-required",
+    );
+
+    const changed = allowed.projection();
+    allowed.setProjection({
+      ...changed,
+      thread: { ...changed.thread, projectId: ProjectId.make("other-project") },
+    });
+    expect(
+      yield* Effect.result(
+        started.session.ensureThread({
+          threadId: started.appThread.id,
+          title: started.appThread.title,
+          modelSelection: started.modelSelection,
+          runtimePolicy: started.runtimePolicy,
+          providerSessionId: started.providerSessionId,
+          existingProviderThread: started.providerThread,
+        }),
+      ),
+    ).toMatchObject({ _tag: "Failure" });
+
+    const retry = makeLocalCommandHarness({
+      text: "Continue",
+      workspaceRoot: root,
+      fileSystem: fs,
+      im: {
+        ...im,
+        onNativeTurnKept: () =>
+          Effect.gen(function* () {
+            yield* fs.remove(root);
+            yield* fs.symlink(outside, root);
+          }).pipe(Effect.orDie),
+      },
+      previousTurn: { runStatus: "interrupted", turnStatus: "interrupted" },
+    });
+    const retryBefore = retry.projection();
+    retry.setProjection({
+      ...retryBefore,
+      runs: retryBefore.runs.map((run) =>
+        run.status === "interrupted" ? { ...run, startedAt: run.requestedAt } : run,
+      ),
+      providerTurns: retryBefore.providerTurns.map((turn) => ({
+        ...turn,
+        nativeTurnRef: {
+          driver: retryBefore.providerThreads[0]!.driver,
+          nativeId: "cut-turn",
+          strength: "strong" as const,
+        },
+      })),
+    });
+    yield* retry.start;
+    expect(retry.open).toHaveBeenCalledOnce();
+    expect(retry.startRootRun).not.toHaveBeenCalled();
+    expect(retry.projection().runs.at(-1)?.status).toBe("failed");
+    yield* fs.remove(root);
+    yield* fs.makeDirectory(root);
+
+    for (const variant of [
+      { workspaceRoot: outside, im },
+      { workspaceRoot: root, im: { ...im, runtimeCwd: outside } },
+      { workspaceRoot: root, im: { ...im, threadId: "ordinary-thread" } },
+      {
+        workspaceRoot: root,
+        im: { ...im, threadId: "bot-im:00000000-0000-0000-0000-000000000001" },
+      },
+      {
+        workspaceRoot: root,
+        im: {
+          ...im,
+          claim: () => Effect.succeed({ authorized: Effect.succeed(true), homeBotId: "../bot-1" }),
+        },
+      },
+      {
+        workspaceRoot: root,
+        im: { ...im, claim: () => Effect.succeed({ authorized: Effect.succeed(true) }) },
+      },
+      {
+        workspaceRoot: root,
+        im: {
+          ...im,
+          claim: () => Effect.succeed({ authorized: Effect.succeed(false), homeBotId: "bot-1" }),
+        },
+      },
+    ]) {
+      const denied = makeLocalCommandHarness({
+        text: "Continue",
+        fileSystem: fs,
+        ...variant,
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      });
+      yield* denied.start;
+      expect(denied.open).not.toHaveBeenCalled();
+      expect(denied.startRootRun).not.toHaveBeenCalled();
+      expect(denied.projection().runs.at(-1)?.status).toBe("failed");
+    }
+    yield* fs.remove(root);
+    yield* fs.symlink(outside, root);
+    const symlinked = makeLocalCommandHarness({
+      text: "Continue",
+      workspaceRoot: root,
+      fileSystem: fs,
+      im,
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    yield* symlinked.start;
+    expect(symlinked.open).not.toHaveBeenCalled();
+
+    const localClaim = vi.fn(() =>
+      Effect.succeed({ authorized: Effect.succeed(true), homeBotId: "bot-1" }),
+    );
+    const local = makeLocalCommandHarness({
+      text: "Continue",
+      workspaceRoot: outside,
+      fileSystem: fs,
+      im: { ...im, messageId: "local-message", claim: localClaim },
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    yield* local.start;
+    expect(localClaim).not.toHaveBeenCalled();
+    expect(local.startRootRun.mock.calls[0]?.[0].runtimePolicy.runtimeMode).toBe("full-access");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 effectIt.effect("recovers an abandoned failed turn before continuing its native conversation", () =>
@@ -3000,10 +3368,12 @@ effectIt.effect(
       ('other','channel',1,'other','chat','private other','private answer',2,9999999999999,'bot-im:test','other-message',NULL,'completed',1,0),
       ('new','channel',1,'sender','chat','new question',NULL,3,9999999999999,'bot-im:test','message',NULL,'running',0,0)`;
       yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN route_id TEXT`;
+      yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN model_revision INTEGER DEFAULT 0`;
       yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN media_json TEXT`;
       yield* sql`ALTER TABLE bot_im_channels ADD COLUMN media INTEGER DEFAULT 0`;
       yield* sql`CREATE TABLE bot_im_allowed(id TEXT,channel_id TEXT,thread_id TEXT,sender_id TEXT,chat_id TEXT,expires_at INTEGER)`;
       yield* sql`ALTER TABLE bot_im_channels ADD COLUMN human INTEGER DEFAULT 0`;
+      yield* sql`ALTER TABLE bot_im_channels ADD COLUMN owner_agent INTEGER DEFAULT 0`;
       yield* sql`ALTER TABLE bot_im_inbox ADD COLUMN assistant_id TEXT`;
       yield* sql`CREATE TABLE bot_im_active_assistants(id TEXT,channel_id TEXT,thread_id TEXT,bot_id TEXT,role TEXT)`;
       yield* dispatchable;

@@ -131,6 +131,8 @@ export const makeBotEmergencyStop = Effect.fn("BotEmergencyStop.make")(function*
             SELECT thread_id FROM bot_chats WHERE bot_id = ${input.botId}
             UNION SELECT i.thread_id FROM bot_im_inbox i JOIN bot_im_channels c ON c.id = i.channel_id
               WHERE c.bot_id = ${input.botId} AND i.state = 'running'
+            UNION SELECT l.thread_id FROM bot_im_local_turns l JOIN bot_im_channels c ON c.id = l.channel_id
+              WHERE c.bot_id = ${input.botId}
             UNION SELECT thread_id FROM bot_room_members WHERE bot_id = ${input.botId}
             UNION SELECT w.thread_id FROM bot_work_workers w JOIN bot_work b ON b.id = w.work_id WHERE b.bot_id = ${input.botId}
             UNION SELECT t.thread_id FROM orchestration_v2_projection_threads t JOIN owned p

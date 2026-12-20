@@ -120,6 +120,7 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
       return yield* actionError("The source run does not allow Bot actions.");
     const message = yield* decodeMessage(record.payload);
     if (
+      message.id.startsWith("bot-im:") ||
       message.createdBy !== "user" ||
       message.context?.guest != null ||
       (message.creationSource !== "web" && message.creationSource !== "mobile") ||
@@ -305,6 +306,18 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
         .withTransaction(
           Effect.gen(function* () {
             yield* profiles.requireEnabled;
+            if (input.threadId.startsWith("bot-im:"))
+              return yield* actionError("Bot actions are unavailable for IM messages.");
+            const [imRun] = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_runs r
+              WHERE r.thread_id = ${input.threadId}
+                AND substr(json_extract(r.payload_json, '$.userMessageId'), 1, 7) = 'bot-im:'
+                AND (r.run_id = ${input.stagedRunId ?? null} OR
+                  (r.status IN ('preparing', 'starting', 'running', 'waiting')))
+              LIMIT 1
+            `;
+            if (imRun !== undefined)
+              return yield* actionError("Bot actions are unavailable for IM messages.");
             const binding = yield* profiles.ownership.lookup(input.threadId);
             const request = yield* decodeRequest(input.request);
             if (binding === null && request.type !== "ask_bot" && request.type !== "propose_bot")
@@ -402,6 +415,16 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
     yield* profiles.requireEnabled;
     const threadId = ThreadId.make(action.threadId);
     const runId = RunId.make(action.runId);
+    if (threadId.startsWith("bot-im:"))
+      return yield* actionError("Bot actions are unavailable for IM messages.");
+    const [sourceRun] = yield* sql<{ readonly message_id: string | null }>`
+      SELECT json_extract(payload_json, '$.userMessageId') AS message_id
+      FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND run_id = ${runId}
+    `;
+    if (sourceRun === undefined || typeof sourceRun.message_id !== "string")
+      return yield* actionError("The source run is no longer available.");
+    if (sourceRun.message_id.startsWith("bot-im:"))
+      return yield* actionError("Bot actions are unavailable for IM messages.");
     const commandId = CommandId.make(action.receipt);
     const request = yield* decodeRequest(action.request);
     const binding = yield* profiles.ownership.lookup(threadId);

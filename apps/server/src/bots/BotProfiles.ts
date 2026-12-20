@@ -38,6 +38,7 @@ import { makeBotThreads } from "./BotThreads.ts";
 import { recordTidyHomeEdit } from "./BotTidyChanges.ts";
 
 const fail = (reason: BotError["reason"], detail: string) => new BotError({ reason, detail });
+const isBotError = Schema.is(BotError);
 const unavailable = fail("unavailable", "Bot storage is unavailable.");
 const missing = fail("not-found", "Bot not found.");
 const changedHome = fail(
@@ -242,13 +243,16 @@ const make = Effect.gen(function* () {
     return { bot, homeProjectId, chats, grants };
   });
 
-  const createLocked = Effect.fn("BotProfiles.createLocked")(function* (input: BotCreateInput) {
+  const createLocked = Effect.fn("BotProfiles.createLocked")(function* (
+    input: BotCreateInput,
+    options?: { readonly beforeInsert: Effect.Effect<void, BotError> },
+  ) {
     yield* requireEnabled;
     const [prior] = yield* database(sql<ProfileRow & { readonly deleted_at: string | null }>`
         SELECT * FROM bot_profiles WHERE command_id = ${input.commandId}
       `);
     if (prior !== undefined) {
-      if (prior.deleted_at !== null || prior.handle !== input.handle) {
+      if (options !== undefined || prior.deleted_at !== null || prior.handle !== input.handle) {
         return yield* fail("conflict", "This command has already been used.");
       }
       return yield* decode(prior);
@@ -258,11 +262,19 @@ const make = Effect.gen(function* () {
       `);
     if (collision !== undefined)
       return yield* fail("conflict", "This handle has already been used.");
-    const id = yield* stableKey("bot", input.commandId);
+    // A failed draft insert can leave its Home behind; a changed purpose needs a fresh Home.
+    const id =
+      options === undefined
+        ? yield* stableKey("bot", input.commandId)
+        : yield* stableKey("bot", input.commandId, input.purpose);
     yield* home.ensure(id, input.purpose).pipe(Effect.mapError(mapHomeError));
     const createdAt = yield* now;
     const modelSelection = yield* database(encodeModelSelection(input.modelSelection));
-    const [row] = yield* database(sql<ProfileRow>`
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (options !== undefined) yield* options.beforeInsert;
+          const [inserted] = yield* database(sql<ProfileRow>`
         INSERT INTO bot_profiles (
           id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at
         ) VALUES (
@@ -270,7 +282,10 @@ const make = Effect.gen(function* () {
           ${input.purpose}, ${modelSelection}, ${input.runtimeMode}, ${createdAt}
         ) RETURNING *
       `);
-    return row === undefined ? yield* unavailable : yield* decode(row);
+          return inserted === undefined ? yield* unavailable : yield* decode(inserted);
+        }),
+      )
+      .pipe(Effect.mapError((error) => (isBotError(error) ? error : unavailable)));
   });
   const create = (input: BotCreateInput) => withAdmission(createLocked(input));
   const updateLocked = Effect.fn("BotProfiles.update")(function* (input: BotUpdateInput) {

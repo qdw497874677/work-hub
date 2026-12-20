@@ -36,7 +36,9 @@ it.effect("reads only the exact native result and cancels that run", () =>
     const providerTurnId = ProviderTurnId.make("native-turn");
     const activeAttemptId = RunAttemptId.make("attempt");
     const answerId = MessageId.make("answer");
+    let sourceMessageId = messageId;
     let hasNativeResult = true;
+    let imItems: unknown[] | undefined;
     const threads = {
       getThreadShell: () => Effect.succeed({ projectId, deletedAt: null }),
       getThreadRecords: (_threadId: ThreadId, fields: ReadonlyArray<string>) =>
@@ -51,7 +53,7 @@ it.effect("reads only the exact native result and cancels that run", () =>
                   },
                   {
                     id: runId,
-                    userMessageId: messageId,
+                    userMessageId: sourceMessageId,
                     status: "completed",
                     activeAttemptId,
                     providerThreadId,
@@ -69,7 +71,7 @@ it.effect("reads only the exact native result and cancels that run", () =>
                     ...(hasNativeResult ? { resultMessageId: answerId } : {}),
                   },
                 ],
-                turnItems: [
+                turnItems: imItems ?? [
                   {
                     type: "assistant_message",
                     runId,
@@ -132,6 +134,62 @@ it.effect("reads only the exact native result and cancels that run", () =>
       state: "completed",
       reply: "display heuristic, not certified",
     });
+    const imThread = ThreadId.make("bot-im:test");
+    const item = {
+      type: "assistant_message",
+      runId,
+      providerTurnId,
+      messageId: answerId,
+      status: "completed",
+      ordinal: 1,
+      streaming: false,
+      text: "answer",
+    };
+    imItems = [
+      { ...item, phase: "final_answer" },
+      { ...item, messageId: MessageId.make("other"), phase: "commentary" },
+    ];
+    hasNativeResult = true;
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBe("answer");
+    hasNativeResult = false;
+    imItems = [item, { ...item, messageId: MessageId.make("other"), phase: "commentary" }];
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBeNull();
+    imItems = [item];
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBe("answer");
+    imItems = [{ ...item, phase: null }];
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBe("answer");
+    imItems = [{ ...item, phase: "commentary" }];
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBeNull();
+    imItems = [
+      { ...item, phase: "commentary" },
+      { ...item, messageId: MessageId.make("final"), phase: "final_answer", text: "final" },
+    ];
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBe("final");
+    imItems.push({ ...item, messageId: MessageId.make("final-2"), phase: "final_answer" });
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBeNull();
+    imItems = [
+      { ...item, phase: "commentary" },
+      { ...item, delivery: "async" },
+    ];
+    expect((yield* bots.findRun(imThread, messageId))?.reply).toBeNull();
+    sourceMessageId = MessageId.make("bot-im:home-message");
+    imItems = [
+      { ...item, phase: "commentary" },
+      { ...item, messageId: MessageId.make("final"), phase: "final_answer", text: "final" },
+    ];
+    hasNativeResult = true;
+    expect((yield* bots.findRun(threadId, sourceMessageId))?.reply).toBeNull();
+    imItems = [item, { ...item, messageId: MessageId.make("other"), phase: "commentary" }];
+    expect((yield* bots.findRun(threadId, sourceMessageId))?.reply).toBeNull();
+    imItems = [{ ...item, phase: "final_answer" }];
+    expect((yield* bots.findRun(threadId, sourceMessageId))?.reply).toBe("answer");
+    hasNativeResult = false;
+    imItems = [item, { ...item, messageId: MessageId.make("other"), phase: "commentary" }];
+    expect((yield* bots.findRun(threadId, sourceMessageId))?.reply).toBeNull();
+    imItems = [{ ...item, phase: "commentary" }];
+    expect((yield* bots.findRun(threadId, sourceMessageId))?.reply).toBeNull();
+    imItems = [item];
+    expect((yield* bots.findRun(threadId, sourceMessageId))?.reply).toBe("answer");
     expect(yield* bots.findRun(threadId, MessageId.make("missing"))).toBeNull();
     const commandId = CommandId.make("cancel");
     yield* bots.cancel({ threadId, runId, commandId });
@@ -216,6 +274,7 @@ it.effect("queues sends with native provenance and preserves the returned run id
       commandId: CommandId.make("sent"),
       text: "hello",
       attachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "selected" },
       senderThreadId: ThreadId.make("sender"),
       createdBy: "agent" as const,
     };

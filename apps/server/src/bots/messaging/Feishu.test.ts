@@ -47,7 +47,7 @@ vi.mock("@larksuiteoapi/node-sdk", () => ({
   registerApp: mocks.register,
 }));
 
-import { feishuTransport } from "./Feishu.ts";
+import { FeishuReactionError, feishuTransport } from "./Feishu.ts";
 
 const appId = "cli_0123456789abcdef";
 const waitForStart = () =>
@@ -557,6 +557,330 @@ describe("Feishu transport", () => {
     await expect(sending).rejects.toThrow("Feishu send failed");
   });
 
+  it("classifies missing reaction scope without exposing upstream details", async () => {
+    const started = waitForStart();
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive: async () => {},
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          code: 99991672,
+          msg: "Access denied. One of the following scopes is required: im:message.reactions:write_only",
+          error: { log_id: "private-log-id" },
+        }),
+        { status: 403 },
+      ),
+    );
+    vi.stubGlobal("fetch", request);
+    const options = { signal: new AbortController().signal, authorize: async () => true };
+    const error = await connection.react!("om_message", { emoji: "Typing" }, options).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(FeishuReactionError);
+    expect(error).toMatchObject({
+      message: "Feishu reaction failed",
+      reason: "permission",
+      code: 99991672,
+    });
+    expect(JSON.stringify(error)).not.toContain("private-log-id");
+    expect(JSON.stringify(error)).not.toContain("Access denied");
+    for (const [response, reason, code] of [
+      [
+        new Response(JSON.stringify({ code: 1234, msg: "sensitive" }), { status: 400 }),
+        "rejected",
+        1234,
+      ],
+      [new Response("not json"), "invalid-response", undefined],
+      [
+        new Response(JSON.stringify({ code: "99991672", msg: "sensitive" })),
+        "invalid-response",
+        undefined,
+      ],
+      [new Response(JSON.stringify({ code: -1 })), "invalid-response", undefined],
+      [
+        new Response(JSON.stringify({ code: Number.MAX_SAFE_INTEGER + 1 })),
+        "invalid-response",
+        undefined,
+      ],
+      [new Response(JSON.stringify({ code: 0 })), "invalid-response", undefined],
+    ] as const) {
+      request.mockResolvedValueOnce(response);
+      const failure = await connection.react!("om_message", { emoji: "Typing" }, options).catch(
+        (e: unknown) => e,
+      );
+      expect(failure).toBeInstanceOf(FeishuReactionError);
+      expect(failure).toMatchObject({ message: "Feishu reaction failed", reason });
+      expect(failure).toHaveProperty("code", code);
+      expect(JSON.stringify(failure)).not.toContain("sensitive");
+    }
+    request.mockRejectedValueOnce(new Error("private network detail"));
+    await expect(
+      connection.react!("om_message", { remove: "reaction" }, options),
+    ).rejects.toMatchObject({ message: "Feishu reaction failed", reason: "transport" });
+    connection.close();
+  });
+
+  it("creates and removes reactions using validated, encoded ids", async () => {
+    const started = waitForStart();
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive: async () => {},
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 0, data: { reaction_id: "reaction==" } })),
+      )
+      .mockResolvedValueOnce(new Response('{"code":0}'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 0, data: { reaction_id: "cross" } })),
+      );
+    vi.stubGlobal("fetch", request);
+    const options = { signal: new AbortController().signal, authorize: async () => true };
+    await expect(connection.react!("om_message", { emoji: "Typing" }, options)).resolves.toBe(
+      "reaction==",
+    );
+    await expect(
+      connection.react!("om_message", { remove: "reaction==" }, options),
+    ).resolves.toBeUndefined();
+    await expect(connection.react!("om_message", { emoji: "CrossMark" }, options)).resolves.toBe(
+      "cross",
+    );
+    expect(request.mock.calls[0]?.[0]).toBe(
+      "https://open.feishu.cn/open-apis/im/v1/messages/om_message/reactions",
+    );
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      method: "POST",
+      redirect: "error",
+      body: JSON.stringify({ reaction_type: { emoji_type: "Typing" } }),
+    });
+    expect(request.mock.calls[1]?.[0]).toBe(
+      "https://open.feishu.cn/open-apis/im/v1/messages/om_message/reactions/reaction%3D%3D",
+    );
+    expect(request.mock.calls[1]?.[1]).toMatchObject({ method: "DELETE", redirect: "error" });
+    expect(JSON.parse(String(request.mock.calls[2]?.[1]?.body))).toEqual({
+      reaction_type: { emoji_type: "CrossMark" },
+    });
+    const count = request.mock.calls.length;
+    await expect(connection.react!("../message", { emoji: "Typing" }, options)).rejects.toThrow(
+      "Feishu reaction failed",
+    );
+    await expect(connection.react!("om_message", { remove: "../bad" }, options)).rejects.toThrow(
+      "Feishu reaction failed",
+    );
+    expect(request).toHaveBeenCalledTimes(count);
+    for (const result of [
+      { code: 4, msg: "secret" },
+      { code: 0 },
+      { code: 0, data: { reaction_id: "../bad" } },
+    ]) {
+      request.mockResolvedValueOnce(new Response(JSON.stringify(result)));
+      await expect(connection.react!("om_message", { emoji: "Typing" }, options)).rejects.toThrow(
+        "Feishu reaction failed",
+      );
+    }
+    request.mockRejectedValueOnce(new Error("secret"));
+    await expect(connection.react!("om_message", { remove: "id" }, options)).rejects.toThrow(
+      "Feishu reaction failed",
+    );
+    connection.close();
+  });
+
+  it("fences reactions after token acquisition and aborts in-flight requests", async () => {
+    const started = waitForStart();
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive: async () => {},
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const request = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", request);
+    let finishToken: (token: string) => void = () => {};
+    mocks.token.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishToken = resolve;
+        }),
+    );
+    let allowed = true;
+    const options = { signal: new AbortController().signal, authorize: async () => allowed };
+    const pending = connection.react!("om_message", { emoji: "Typing" }, options);
+    allowed = false;
+    finishToken("tenant-token");
+    await expect(pending).rejects.toThrow("Feishu reaction failed");
+    expect(request).not.toHaveBeenCalled();
+    mocks.token.mockResolvedValue("tenant-token");
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      connection.react!(
+        "om_message",
+        { remove: "id" },
+        { signal: aborted.signal, authorize: async () => true },
+      ),
+    ).rejects.toThrow("Feishu reaction failed");
+    let requested: () => void = () => {};
+    const requestStarted = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    request.mockImplementation((_url, init) => {
+      requested();
+      return new Promise((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(new Error("secret")), { once: true }),
+      );
+    });
+    const inflight = connection.react!(
+      "om_message",
+      { remove: "id" },
+      { signal: new AbortController().signal, authorize: async () => true },
+    );
+    await requestStarted;
+    connection.close();
+    await expect(inflight).rejects.toThrow("Feishu reaction failed");
+    await expect(connection.react!("om_message", { emoji: "Typing" }, options)).rejects.toThrow(
+      "Feishu reaction failed",
+    );
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("welcomes only the scanner and validates the official receipt", async () => {
+    const started = waitForStart();
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive: async () => {},
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const request = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: 0,
+          data: { chat_id: "oc_receipt", sender: { tenant_key: "tenant_1" } },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", request);
+    const options = { signal: new AbortController().signal, authorize: async () => true };
+    await expect(
+      connection.welcome!("ou_scanner", "hello <all>", "uuid", options),
+    ).resolves.toEqual({ chatId: "oc_receipt", tenantId: "tenant_1" });
+    expect(request).toHaveBeenCalledOnce();
+    const [url, init] = request.mock.calls[0]!;
+    expect(url).toBe("https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id");
+    expect(init).toMatchObject({ method: "POST", redirect: "error" });
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      receive_id: "ou_scanner",
+      uuid: "uuid",
+      msg_type: "text",
+      content: JSON.stringify({ text: "hello ＜all＞" }),
+    });
+    request.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          code: 0,
+          data: { chat_id: "oc_chat", sender: { tenant_key: "bad tenant" } },
+        }),
+      ),
+    );
+    await expect(connection.welcome!("ou_scanner", "hi", "uuid", options)).resolves.toEqual({
+      chatId: "oc_chat",
+    });
+    for (const result of [
+      { code: 1, data: { chat_id: "oc_chat" } },
+      { code: 0 },
+      { code: 0, data: { chat_id: "oc_" } },
+      { code: 0, data: { chat_id: "ou_wrong" } },
+    ]) {
+      request.mockResolvedValueOnce(new Response(JSON.stringify(result)));
+      await expect(connection.welcome!("ou_scanner", "hi", "uuid", options)).rejects.toThrow(
+        "Feishu send failed",
+      );
+    }
+    const count = request.mock.calls.length;
+    for (const invalid of ["ou_", "ou_bad/id", "oc_chat"]) {
+      await expect(connection.welcome!(invalid, "hi", "uuid", options)).rejects.toThrow(
+        "Feishu send failed",
+      );
+    }
+    expect(request).toHaveBeenCalledTimes(count);
+    connection.close();
+  });
+
+  it("fences welcome on token, authorization and connection cancellation", async () => {
+    const started = waitForStart();
+    const connecting = feishuTransport.connect({
+      credentials: { appId, secret: "secret" },
+      signal: new AbortController().signal,
+      status: () => {},
+      receive: async () => {},
+    });
+    await started;
+    mocks.ws?.options.onReady?.();
+    const connection = await connecting;
+    const request = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", request);
+    let finishToken: (token: string) => void = () => {};
+    mocks.token.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishToken = resolve;
+        }),
+    );
+    const call = new AbortController();
+    const pending = connection.welcome!("ou_scanner", "hi", "uuid", {
+      signal: call.signal,
+      authorize: async () => true,
+    });
+    call.abort();
+    finishToken("tenant-token");
+    await expect(pending).rejects.toThrow("Feishu send failed");
+    mocks.token.mockResolvedValue("tenant-token");
+    await expect(
+      connection.welcome!("ou_scanner", "hi", "uuid", {
+        signal: new AbortController().signal,
+        authorize: async () => false,
+      }),
+    ).rejects.toThrow("Feishu send failed");
+    expect(request).not.toHaveBeenCalled();
+    let requested: () => void = () => {};
+    const requestStarted = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    request.mockImplementation((_url, init) => {
+      requested();
+      return new Promise((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+      );
+    });
+    const inFlight = connection.welcome!("ou_scanner", "hi", "uuid", {
+      signal: new AbortController().signal,
+      authorize: async () => true,
+    });
+    await requestStarted;
+    connection.close();
+    await expect(inFlight).rejects.toThrow("Feishu send failed");
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it("requests minimal registration and rejects untrusted URLs or mismatched apps", async () => {
     mocks.register.mockImplementation(async (options) => {
       options.onQRCodeReady({
@@ -572,10 +896,92 @@ describe("Feishu transport", () => {
       secret: "secret",
     });
     expect(mocks.register.mock.calls[0]?.[0]).toMatchObject({
-      createOnly: true,
-      addons: { preset: false },
+      addons: {
+        preset: false,
+        scopes: {
+          tenant: ["im:message.p2p_msg:readonly", "im:message:send_as_bot"],
+        },
+        events: { items: { tenant: ["im.message.receive_v1"] } },
+      },
     });
+    expect(mocks.register.mock.calls[0]?.[0]).toHaveProperty("createOnly", true);
+    expect(mocks.register.mock.calls[0]?.[0]).not.toHaveProperty("appId");
     expect(onCode).toHaveBeenCalledOnce();
+    mocks.register.mockResolvedValue({
+      client_id: appId,
+      client_secret: "secret",
+      user_info: { open_id: "ou_scanner" },
+    });
+    await expect(feishuTransport.register!({ appId, signal, onCode })).resolves.toEqual({
+      appId,
+      secret: "secret",
+      scannerId: "ou_scanner",
+    });
+    expect(mocks.register.mock.calls.at(-1)?.[0]).toMatchObject({ appId });
+    expect(mocks.register.mock.calls.at(-1)?.[0]).not.toHaveProperty("createOnly");
+    expect(mocks.register.mock.calls.at(-1)?.[0].addons).toEqual({
+      preset: false,
+      scopes: { tenant: ["im:message.p2p_msg:readonly", "im:message:send_as_bot"] },
+      events: { items: { tenant: ["im.message.receive_v1"] } },
+    });
+    await expect(
+      feishuTransport.register!({ quickConnect: true, signal, onCode }),
+    ).resolves.toEqual({
+      appId,
+      secret: "secret",
+      scannerId: "ou_scanner",
+    });
+    const quickOptions = mocks.register.mock.calls.at(-1)?.[0];
+    expect(quickOptions).not.toHaveProperty("appId");
+    expect(quickOptions).not.toHaveProperty("createOnly");
+    expect(quickOptions?.addons).toEqual({
+      preset: false,
+      scopes: {
+        tenant: [
+          "im:message.p2p_msg:readonly",
+          "im:message:send_as_bot",
+          "im:message.reactions:write_only",
+        ],
+      },
+      events: { items: { tenant: ["im.message.receive_v1"] } },
+    });
+    await expect(
+      feishuTransport.register!({ appId, reactionsOnly: true, signal, onCode }),
+    ).resolves.toEqual({
+      appId,
+      secret: "secret",
+      scannerId: "ou_scanner",
+    });
+    const reactionOptions = mocks.register.mock.calls.at(-1)?.[0];
+    expect(reactionOptions).toMatchObject({ appId });
+    expect(reactionOptions).not.toHaveProperty("createOnly");
+    expect(reactionOptions?.addons).toEqual({
+      preset: false,
+      scopes: { tenant: ["im:message.reactions:write_only"] },
+    });
+    const count = mocks.register.mock.calls.length;
+    for (const input of [
+      { reactionsOnly: true },
+      { reactionsOnly: true, appId: "invalid" },
+      { reactionsOnly: true, appId, quickConnect: true },
+      { reactionsOnly: true, quickConnect: true },
+    ]) {
+      await expect(feishuTransport.register!({ ...input, signal, onCode })).rejects.toThrow(
+        "Feishu registration failed",
+      );
+    }
+    expect(mocks.register).toHaveBeenCalledTimes(count);
+    for (const open_id of ["", "ou_", "ou_bad/other", "oc_chat", `ou_${"x".repeat(254)}`]) {
+      mocks.register.mockResolvedValue({
+        client_id: appId,
+        client_secret: "secret",
+        user_info: { open_id },
+      });
+      await expect(feishuTransport.register!({ signal, onCode })).resolves.toEqual({
+        appId,
+        secret: "secret",
+      });
+    }
     mocks.register.mockImplementation(async (options) => {
       options.onQRCodeReady({ url: "https://evil.example/page/launcher", expireIn: 600 });
       throw new Error("Invalid URL");
@@ -583,6 +989,9 @@ describe("Feishu transport", () => {
     await expect(feishuTransport.register!({ appId, signal, onCode })).rejects.toThrow(
       "Feishu registration failed",
     );
+    await expect(
+      feishuTransport.register!({ appId, reactionsOnly: true, signal, onCode }),
+    ).rejects.toThrow("Feishu registration failed");
     mocks.register.mockResolvedValue({
       client_id: "cli_aaaaaaaaaaaaaaaa",
       client_secret: "secret",
@@ -590,5 +999,8 @@ describe("Feishu transport", () => {
     await expect(feishuTransport.register!({ appId, signal, onCode })).rejects.toThrow(
       "Feishu registration failed",
     );
+    await expect(
+      feishuTransport.register!({ appId, reactionsOnly: true, signal, onCode }),
+    ).rejects.toThrow("Feishu registration failed");
   });
 });

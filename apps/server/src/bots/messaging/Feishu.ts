@@ -1,8 +1,31 @@
 import type { EventHandles } from "@larksuiteoapi/node-sdk";
+import { Schema } from "effect";
 
 import type { ChannelMessage, ChannelTransport } from "./ChannelTransport.ts";
 
 type MessageEvent = Parameters<NonNullable<EventHandles["im.message.receive_v1"]>>[0];
+
+export class FeishuReactionError extends Schema.TaggedError<FeishuReactionError>()(
+  "FeishuReactionError",
+  {
+    reason: Schema.Literals(["permission", "rejected", "transport", "invalid-response"]),
+    code: Schema.UndefinedOr(Schema.Number),
+  },
+) {
+  override get message(): string {
+    return "Feishu reaction failed";
+  }
+}
+
+const isFeishuReactionError = Schema.is(FeishuReactionError);
+const reactionError = (
+  reason: "permission" | "rejected" | "transport" | "invalid-response",
+  code?: number,
+) =>
+  new FeishuReactionError({
+    reason,
+    code: typeof code === "number" && Number.isSafeInteger(code) && code > 0 ? code : undefined,
+  });
 
 const logger = { error() {}, warn() {}, info() {}, debug() {}, trace() {} };
 const appIdPattern = /^cli_[0-9a-fA-F]{16}$/;
@@ -10,6 +33,12 @@ const identifier = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 256 && !/\s/.test(value);
 const resourceId = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(value);
+const reactionId = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-zA-Z0-9_+=-]{1,256}$/.test(value);
+const openId = (value: unknown): value is string =>
+  typeof value === "string" && /^ou_[a-zA-Z0-9_-]{1,253}$/.test(value);
+const chatId = (value: unknown): value is string =>
+  typeof value === "string" && /^oc_[a-zA-Z0-9_-]{1,253}$/.test(value);
 
 function normalize(
   data: MessageEvent,
@@ -98,8 +127,12 @@ function normalize(
 }
 
 export const feishuTransport: ChannelTransport = {
-  async register({ appId, signal, onCode }) {
-    if (signal.aborted || (appId !== undefined && !appIdPattern.test(appId))) {
+  async register({ appId, quickConnect, reactionsOnly, signal, onCode }) {
+    if (
+      signal.aborted ||
+      (appId !== undefined && !appIdPattern.test(appId)) ||
+      (reactionsOnly && (!appId || quickConnect))
+    ) {
       throw new Error("Feishu registration failed");
     }
     const controller = new AbortController();
@@ -113,12 +146,21 @@ export const feishuTransport: ChannelTransport = {
         domain: "accounts.feishu.cn",
         larkDomain: "accounts.feishu.cn",
         signal: controller.signal,
-        ...(appId ? { appId } : { createOnly: true }),
-        addons: {
-          preset: false,
-          scopes: { tenant: ["im:message.p2p_msg:readonly", "im:message:send_as_bot"] },
-          events: { items: { tenant: ["im.message.receive_v1"] } },
-        },
+        ...(appId ? { appId } : {}),
+        ...(!appId && !quickConnect ? { createOnly: true } : {}),
+        addons: reactionsOnly
+          ? { preset: false, scopes: { tenant: ["im:message.reactions:write_only"] } }
+          : {
+              preset: false,
+              scopes: {
+                tenant: [
+                  "im:message.p2p_msg:readonly",
+                  "im:message:send_as_bot",
+                  ...(quickConnect ? ["im:message.reactions:write_only"] : []),
+                ],
+              },
+              events: { items: { tenant: ["im.message.receive_v1"] } },
+            },
         onStatusChange: ({ status }) => {
           if (status === "domain_switched") controller.abort();
         },
@@ -147,7 +189,12 @@ export const feishuTransport: ChannelTransport = {
         result.user_info?.tenant_brand === "lark"
       )
         throw new Error("Invalid registration result");
-      return { appId: result.client_id, secret: result.client_secret };
+      const scannerId = result.user_info?.open_id;
+      return {
+        appId: result.client_id,
+        secret: result.client_secret,
+        ...(openId(scannerId) ? { scannerId } : {}),
+      };
     } catch {
       throw new Error("Feishu registration failed");
     } finally {
@@ -305,8 +352,168 @@ export const feishuTransport: ChannelTransport = {
       close();
       throw new Error("Feishu connection failed");
     }
+    const authorizedRequest = async (
+      path: string,
+      method: "POST" | "DELETE",
+      body: unknown,
+      options: { signal: AbortSignal; authorize: () => Promise<boolean> } | undefined,
+      kind: "send" | "reaction",
+    ): Promise<unknown> => {
+      const reaction = kind === "reaction";
+      const errorMessage = reaction ? "Feishu reaction failed" : "Feishu send failed";
+      if (closed || signal.aborted || !options || options.signal.aborted)
+        throw reaction ? reactionError("transport") : new Error(errorMessage);
+      try {
+        const requestSignal = AbortSignal.any([signal, lifetime.signal, options.signal]);
+        const token: unknown = await client.tokenManager.getTenantAccessToken();
+        if (
+          requestSignal.aborted ||
+          typeof token !== "string" ||
+          !token ||
+          token.length > 8192 ||
+          /\s/.test(token) ||
+          !(await options.authorize())
+        ) {
+          throw new Error(errorMessage);
+        }
+        if (requestSignal.aborted) throw new Error(errorMessage);
+        // @effect-diagnostics-next-line globalFetch:off -- Fence the SDK callback request after token acquisition and combine abort signals.
+        const response = await fetch(`https://open.feishu.cn${path}`, {
+          method,
+          redirect: "error",
+          signal: requestSignal,
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        let result: unknown;
+        try {
+          result = await response.json();
+        } catch {
+          if (reaction && !requestSignal.aborted) throw reactionError("invalid-response");
+          throw new Error(errorMessage);
+        }
+        if (reaction && !requestSignal.aborted) {
+          if (!result || typeof result !== "object" || !("code" in result))
+            throw reactionError("invalid-response");
+          if (
+            typeof result.code === "number" &&
+            Number.isSafeInteger(result.code) &&
+            result.code > 0
+          )
+            throw reactionError(result.code === 99991672 ? "permission" : "rejected", result.code);
+          if (result.code !== 0 || !response.ok) throw reactionError("invalid-response");
+        }
+        if (
+          requestSignal.aborted ||
+          !response.ok ||
+          !result ||
+          typeof result !== "object" ||
+          !("code" in result) ||
+          result.code !== 0
+        ) {
+          throw new Error(errorMessage);
+        }
+        return result;
+      } catch (error) {
+        if (reaction) {
+          if (isFeishuReactionError(error)) throw error;
+          throw reactionError("transport");
+        }
+        // eslint-disable-next-line preserve-caught-error -- Upstream errors can contain credentials or message content.
+        throw new Error(errorMessage);
+      }
+    };
+    const sendMessage = async (
+      target: string,
+      receiveIdType: "chat_id" | "open_id",
+      text: string,
+      uuid: string,
+      options?: { signal: AbortSignal; authorize: () => Promise<boolean> },
+    ): Promise<unknown> => {
+      if (
+        !(receiveIdType === "open_id" ? openId(target) : identifier(target)) ||
+        !identifier(uuid) ||
+        !text ||
+        text.length > 20_000
+      )
+        throw new Error("Feishu send failed");
+      return authorizedRequest(
+        `/open-apis/im/v1/messages?receive_id_type=${receiveIdType}`,
+        "POST",
+        {
+          receive_id: target,
+          msg_type: "text",
+          content: JSON.stringify({ text: text.replaceAll("<", "＜").replaceAll(">", "＞") }),
+          uuid,
+        },
+        options,
+        "send",
+      );
+    };
     return {
       close,
+      async react(
+        messageId: string,
+        change: { readonly emoji: "Typing" | "CrossMark" } | { readonly remove: string },
+        options: { readonly signal: AbortSignal; readonly authorize: () => Promise<boolean> },
+      ) {
+        if (
+          !resourceId(messageId) ||
+          !change ||
+          !("emoji" in change
+            ? change.emoji === "Typing" || change.emoji === "CrossMark"
+            : "remove" in change && reactionId(change.remove))
+        )
+          throw reactionError("invalid-response");
+        const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`;
+        if ("remove" in change) {
+          await authorizedRequest(
+            `${path}/${encodeURIComponent(change.remove)}`,
+            "DELETE",
+            undefined,
+            options,
+            "reaction",
+          );
+          return undefined;
+        }
+        const result = await authorizedRequest(
+          path,
+          "POST",
+          { reaction_type: { emoji_type: change.emoji } },
+          options,
+          "reaction",
+        );
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("data" in result) ||
+          !result.data ||
+          typeof result.data !== "object" ||
+          !("reaction_id" in result.data) ||
+          !reactionId(result.data.reaction_id)
+        )
+          throw reactionError("invalid-response");
+        return result.data.reaction_id;
+      },
+      async welcome(senderId, text, uuid, options) {
+        const result = await sendMessage(senderId, "open_id", text, uuid, options);
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("data" in result) ||
+          !result.data ||
+          typeof result.data !== "object" ||
+          !("chat_id" in result.data) ||
+          !chatId(result.data.chat_id)
+        )
+          throw new Error("Feishu send failed");
+        const sender = "sender" in result.data ? result.data.sender : undefined;
+        const tenantId =
+          sender && typeof sender === "object" && "tenant_key" in sender
+            ? sender.tenant_key
+            : undefined;
+        return { chatId: result.data.chat_id, ...(resourceId(tenantId) ? { tenantId } : {}) };
+      },
       async download(messageId, media, downloadSignal: AbortSignal) {
         if (
           closed ||
@@ -393,61 +600,7 @@ export const feishuTransport: ChannelTransport = {
         uuid,
         options?: { signal: AbortSignal; authorize: () => Promise<boolean> },
       ) {
-        if (
-          closed ||
-          signal.aborted ||
-          !options ||
-          options.signal.aborted ||
-          !identifier(chatId) ||
-          !identifier(uuid) ||
-          !text ||
-          text.length > 20_000
-        ) {
-          throw new Error("Feishu send failed");
-        }
-        try {
-          const requestSignal = AbortSignal.any([signal, lifetime.signal, options.signal]);
-          const token: unknown = await client.tokenManager.getTenantAccessToken();
-          if (
-            requestSignal.aborted ||
-            typeof token !== "string" ||
-            !token ||
-            token.length > 8192 ||
-            /\s/.test(token) ||
-            !(await options.authorize())
-          ) {
-            throw new Error("Feishu send failed");
-          }
-          if (requestSignal.aborted) throw new Error("Feishu send failed");
-          // @effect-diagnostics-next-line globalFetch:off -- The SDK callback must fence this POST after token acquisition and combine both abort signals.
-          const response = await fetch(
-            "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id",
-            {
-              method: "POST",
-              redirect: "error",
-              signal: requestSignal,
-              headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-              body: JSON.stringify({
-                receive_id: chatId,
-                msg_type: "text",
-                content: JSON.stringify({ text: text.replaceAll("<", "＜").replaceAll(">", "＞") }),
-                uuid,
-              }),
-            },
-          );
-          const result: unknown = await response.json();
-          if (
-            !response.ok ||
-            !result ||
-            typeof result !== "object" ||
-            !("code" in result) ||
-            result.code !== 0
-          ) {
-            throw new Error("Feishu send failed");
-          }
-        } catch {
-          throw new Error("Feishu send failed");
-        }
+        await sendMessage(chatId, "chat_id", text, uuid, options);
       },
     };
   },

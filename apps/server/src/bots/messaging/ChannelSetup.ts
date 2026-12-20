@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import type { BotProfiles } from "../BotProfiles.ts";
 import { makeTidySources } from "../BotTidySources.ts";
+import { FeishuReactionError } from "./Feishu.ts";
 import type {
   ChannelConnection,
   ChannelCredentials,
@@ -29,6 +30,7 @@ const unavailable = error("unavailable", "Messaging setup is unavailable.");
 const forbidden = error("forbidden", "Messaging setup is no longer authorized.");
 const conflict = error("conflict", "Messaging setup has changed.");
 const isBotError = Schema.is(BotError);
+const isReactionError = Schema.is(FeishuReactionError);
 const sanitize = (cause: unknown) => (isBotError(cause) ? cause : unavailable);
 const ttl = 10 * 60_000;
 const maxCandidates = 8;
@@ -46,6 +48,7 @@ type Row = {
   chat_id: string;
   revision: number;
   enabled: number;
+  owner_agent: number;
   removed: number;
 };
 type Candidate = {
@@ -59,6 +62,10 @@ type Candidate = {
   expires: number;
   status: BotMessagingSetup["status"];
   url: string | null;
+  quickConnect?: boolean;
+  reactionsOnly?: boolean;
+  ownerAgent?: boolean;
+  scannerId?: string;
   credentials: ChannelCredentials | null;
   sender: ChannelMessage | null;
   code: string | null;
@@ -69,6 +76,7 @@ type Candidate = {
 };
 type Active = {
   revision: number;
+  reactionPermissionMissing?: boolean;
   abort: AbortController;
   connection: ChannelConnection | null;
   status: "connecting" | "failed" | "online";
@@ -78,6 +86,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
   profiles: Pick<BotProfiles["Service"], "requireActive" | "readEnabled">;
   transports: Partial<Record<BotMessagingChannel["platform"], ChannelTransport>>;
   notify: Effect.Effect<void>;
+  onReady?: Effect.Effect<void>;
   receive: (
     channelId: string,
     revision: number,
@@ -93,6 +102,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
   const candidates = new Map<string, Candidate>();
   const expired = new Map<string, { setup: BotMessagingSetup; seen: boolean }>();
   const active = new Map<string, Active>();
+  const closing = new Map<string, string>();
   const closeCandidate = (c: Candidate) => {
     candidates.delete(c.id);
     c.abort.abort();
@@ -136,6 +146,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
               challenge: "expired",
               sender: null,
               channelId: c.channelId,
+              ...(c.reactionsOnly ? { reactionsOnly: true as const } : {}),
             },
           });
         }
@@ -168,6 +179,67 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
   });
   const currentRow = (id: string) =>
     sql<Row>`SELECT * FROM bot_im_channels WHERE id = ${id} AND removed = 0`;
+  const bind = Effect.fn("ChannelSetup.bind")(function* (
+    c: Candidate,
+    sender: Pick<ChannelMessage, "senderId" | "chatId" | "tenantId">,
+    since: number,
+  ) {
+    if (!c.credentials || !c.appId || c.channelId) return yield* conflict;
+    const id = NodeCrypto.randomUUID();
+    const { secret, appId } = c.credentials;
+    yield* sql`INSERT INTO bot_im_secrets (id) VALUES (${id})`;
+    const persisted = yield* Effect.gen(function* () {
+      yield* secrets.create(`bot-im-${id}`, new TextEncoder().encode(secret));
+      const [inserted] = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (!(yield* valid(c))) return [];
+          return yield* sql<{ revision: number }>`
+            INSERT INTO bot_im_channels (id, bot_id, platform, app_id, tenant_id, sender_id, chat_id, verified_at, accept_after, owner_agent)
+            SELECT ${id}, ${c.botId}, ${c.platform}, ${appId}, ${sender.tenantId}, ${sender.senderId}, ${sender.chatId},
+              ${sender.tenantId ? since : 0}, ${since}, ${Number(!!c.ownerAgent)}
+            WHERE EXISTS (SELECT 1 FROM bot_profiles b WHERE b.id = ${c.botId} AND b.paused = 0 AND b.archived_at IS NULL AND b.deleted_at IS NULL)
+            RETURNING revision`;
+        }),
+      );
+      if (!inserted) return yield* conflict;
+      return { id, revision: inserted.revision };
+    }).pipe(Effect.result);
+    if (persisted._tag === "Failure") {
+      const removed = yield* secrets.remove(`bot-im-${id}`).pipe(Effect.result);
+      if (removed._tag === "Success") yield* sql`DELETE FROM bot_im_secrets WHERE id = ${id}`;
+      return yield* persisted.failure;
+    }
+    return persisted.success;
+  });
+  const receiveActive = Effect.fn("ChannelSetup.receiveActive")(
+    function* (id: string, a: Active, message: ChannelMessage) {
+      if (active.get(id) !== a || a.abort.signal.aborted || message.topicId) return;
+      const [latest] = yield* currentRow(id);
+      if (
+        !latest ||
+        !latest.enabled ||
+        latest.revision !== a.revision ||
+        (latest.tenant_id
+          ? message.tenantId !== latest.tenant_id
+          : latest.platform !== "feishu" ||
+            message.group ||
+            latest.sender_id !== message.senderId ||
+            latest.chat_id !== message.chatId) ||
+        !(yield* options.profiles.readEnabled)
+      )
+        return;
+      yield* options.profiles.requireActive(latest.bot_id);
+      if (active.get(id) !== a || a.abort.signal.aborted) return;
+      yield* options.receive(id, a.revision, message);
+    },
+    Effect.mapError(() => unavailable),
+  );
+  function activeStatus(id: string, a: Active, state: Active["status"]) {
+    if (active.get(id) !== a || a.abort.signal.aborted) return;
+    a.status = state;
+    void run(changed);
+    if (state === "online" && a.connection) void run(options.onReady ?? Effect.void);
+  }
   const candidateReceive = Effect.fn("ChannelSetup.candidateReceive")(
     function* (c: Candidate, message: ChannelMessage) {
       const delivery = yield* lock.withPermit(
@@ -255,13 +327,24 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
     function* (c: Candidate) {
       const transport = options.transports[c.platform];
       if (!transport || !c.credentials) return yield* unavailable;
+      const scanner = c.scannerId;
+      let live: { id: string; channel: Active } | undefined;
+      let welcoming: Promise<void> | undefined;
+      let status: Active["status"] = "connecting";
       const connection = yield* Effect.tryPromise({
         try: () =>
           transport.connect({
             credentials: c.credentials!,
             signal: c.abort.signal,
-            receive: (message) => run(candidateReceive(c, message)),
+            receive: async (message) => {
+              // Keep the same socket during activation: a fast reply can beat the HTTP receipt.
+              if (welcoming && message.senderId === scanner) await welcoming;
+              if (live) return run(receiveActive(live.id, live.channel, message));
+              return run(candidateReceive(c, message));
+            },
             status: (state) => {
+              status = state;
+              if (live) return activeStatus(live.id, live.channel, state);
               if (candidates.get(c.id) === c && !c.abort.signal.aborted && state === "failed") {
                 c.status = "failed";
                 void run(changed);
@@ -270,16 +353,83 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
           }),
         catch: () => unavailable,
       });
-      yield* lock.withPermit(
+      const welcome = connection.welcome;
+      const start = yield* lock.withPermit(
         Effect.gen(function* () {
           if (!(yield* valid(c))) {
             connection.close();
-            return;
+            return false;
           }
           c.connection = connection;
-          c.status = "waiting";
+          const quick = !!scanner && !!welcome && c.status === "connecting";
+          if (!quick) c.status = "waiting";
           yield* changed;
+          return quick;
         }),
+      );
+      if (!start || !scanner || !welcome) return;
+      const challenge = c.challenge;
+      const current = () =>
+        c.connection === connection && c.status === "connecting" && c.challenge === challenge;
+      const ready = Promise.withResolvers<void>();
+      welcoming = ready.promise;
+      yield* Effect.gen(function* () {
+        const since = yield* Clock.currentTimeMillis;
+        const receipt = yield* Effect.tryPromise({
+          try: (signal) =>
+            welcome(
+              scanner,
+              c.ownerAgent
+                ? "已连接 Work Hub。本人私聊将使用 Bot 当前的 Agent，可能产生费用。发送 /model 查看模型，审批请回 Work Hub。"
+                : "已连接 Work Hub。发送「帮助」可查看可用命令。",
+              c.id,
+              {
+                signal,
+                authorize: () =>
+                  run(
+                    lock.withPermit(
+                      valid(c).pipe(Effect.map((authorized) => authorized && current())),
+                    ),
+                  ),
+              },
+            ),
+          catch: () => unavailable,
+        }).pipe(Effect.timeout("10 seconds"), Effect.result);
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (!current() || !(yield* valid(c))) return;
+            if (receipt._tag === "Failure" || !receipt.success.chatId) {
+              c.status = "waiting";
+              yield* changed;
+              return;
+            }
+            // The outbound sender tenant is the app's. Only the scanner's inbound DM establishes theirs.
+            const { id, revision } = yield* bind(
+              c,
+              {
+                senderId: scanner,
+                chatId: receipt.success.chatId,
+                tenantId: "",
+              },
+              since,
+            );
+            const channel: Active = { revision, abort: c.abort, connection, status };
+            live = { id, channel };
+            active.set(id, channel);
+            if (channel.status === "online") yield* options.onReady ?? Effect.void;
+            candidates.delete(c.id);
+            c.credentials = null;
+            c.connection = null;
+            yield* changed;
+          }),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            welcoming = undefined;
+            ready.resolve();
+          }),
+        ),
       );
     },
     (effect, c) =>
@@ -307,6 +457,8 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
           try: () =>
             transport.register!({
               ...(c.appId ? { appId: c.appId } : {}),
+              ...(c.quickConnect ? { quickConnect: true } : {}),
+              ...(c.reactionsOnly ? { reactionsOnly: true } : {}),
               signal: c.abort.signal,
               onCode: (url, seconds) => {
                 if (
@@ -335,6 +487,22 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
         const accepted = yield* lock.withPermit(
           Effect.gen(function* () {
             if (!(yield* valid(c)) || (c.appId && c.appId !== credentials.appId)) return false;
+            // An incremental permission grant must never replace the channel credentials or owner.
+            if (c.reactionsOnly && c.channelId) {
+              const [row] = yield* currentRow(c.channelId);
+              if (
+                !row ||
+                !row.enabled ||
+                row.revision !== c.revision ||
+                row.app_id !== credentials.appId
+              )
+                return yield* conflict;
+              const live = active.get(c.channelId);
+              if (live) live.reactionPermissionMissing = false;
+              closeCandidate(c);
+              yield* changed;
+              return false;
+            }
             const [existing] =
               yield* sql<Row>`SELECT * FROM bot_im_channels WHERE platform = ${c.platform} AND app_id = ${credentials.appId} AND removed = 0`;
             if (
@@ -349,8 +517,10 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
               return false;
             }
             c.appId = credentials.appId;
-            c.credentials = credentials;
+            c.credentials = { appId: credentials.appId, secret: credentials.secret };
+            if (c.quickConnect && credentials.scannerId) c.scannerId = credentials.scannerId;
             c.status = "connecting";
+            yield* changed;
             return true;
           }),
         );
@@ -380,41 +550,13 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
   ) {
     const transport = options.transports[row.platform];
     if (!transport || active.get(row.id) !== a || a.abort.signal.aborted) return;
-    const receive = (message: ChannelMessage) =>
-      run(
-        Effect.gen(function* () {
-          if (
-            active.get(row.id) !== a ||
-            a.abort.signal.aborted ||
-            message.topicId ||
-            message.tenantId !== row.tenant_id
-          )
-            return;
-          const [latest] = yield* currentRow(row.id);
-          if (
-            !latest ||
-            !latest.enabled ||
-            latest.revision !== a.revision ||
-            !(yield* options.profiles.readEnabled)
-          )
-            return;
-          yield* options.profiles.requireActive(latest.bot_id);
-          if (active.get(row.id) !== a || a.abort.signal.aborted) return;
-          yield* options.receive(row.id, a.revision, message);
-        }).pipe(Effect.mapError(() => unavailable)),
-      );
     yield* Effect.tryPromise({
       try: () =>
         transport.connect({
           credentials,
-          receive,
+          receive: (message) => run(receiveActive(row.id, a, message)),
           signal: a.abort.signal,
-          status: (state) => {
-            if (active.get(row.id) === a && !a.abort.signal.aborted) {
-              a.status = state;
-              void run(changed);
-            }
-          },
+          status: (state) => activeStatus(row.id, a, state),
         }),
       catch: () => unavailable,
     }).pipe(
@@ -427,7 +569,10 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
         },
         onSuccess: (connection) => {
           if (active.get(row.id) !== a || a.abort.signal.aborted) connection.close();
-          else a.connection = connection;
+          else {
+            a.connection = connection;
+            if (a.status === "online") void run(options.onReady ?? Effect.void);
+          }
         },
       }),
     );
@@ -442,7 +587,10 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
     for (const [id, a] of active)
       if (!wanted.has(id) || wanted.get(id)?.revision !== a.revision) closeActive(id);
     for (const row of wanted.values()) {
-      if (active.has(row.id) || [...candidates.values()].some((c) => c.channelId === row.id))
+      if (
+        active.has(row.id) ||
+        [...candidates.values()].some((c) => c.channelId === row.id && !c.reactionsOnly)
+      )
         continue;
       const secret = yield* secrets.get(`bot-im-${row.id}`);
       if (Option.isNone(secret)) continue;
@@ -458,6 +606,29 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
     }
   });
   const refresh = lock.withPermit(refreshLocked()).pipe(Effect.mapError(sanitize));
+  const beginClose = (id: string, revision: number, session: string) =>
+    lock
+      .withPermit(
+        Effect.gen(function* () {
+          yield* owner(session);
+          const [row] = yield* currentRow(id);
+          if (!row || row.revision !== revision || closing.has(id)) return yield* conflict;
+          closing.set(id, session);
+        }),
+      )
+      .pipe(Effect.mapError(sanitize));
+  const withClosing = <A, E, R>(
+    input: { channelId: string; revision: number },
+    session: string,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      beginClose(input.channelId, input.revision, session).pipe(
+        Effect.andThen(
+          restore(effect).pipe(Effect.ensuring(Effect.sync(() => closing.delete(input.channelId)))),
+        ),
+      ),
+    );
   yield* Effect.sleep("5 seconds").pipe(
     Effect.andThen(Effect.suspend(() => (candidates.size > 0 ? refresh : Effect.void))),
     Effect.ignore,
@@ -472,7 +643,11 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
           if (yield* clean()) yield* refreshLocked();
           if (input.action === "begin") {
             yield* options.profiles.requireActive(input.botId);
-            if (!options.transports[input.platform] || (!!input.secret && !input.appId))
+            if (
+              !options.transports[input.platform] ||
+              (!!input.secret && !input.appId) ||
+              (input.quickConnect && (input.platform !== "feishu" || input.appId || input.secret))
+            )
               return yield* error("invalid", "Invalid messaging credentials.");
             if (
               candidates.size >= maxCandidates ||
@@ -496,6 +671,8 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
               platform: input.platform,
               session,
               appId: input.appId ?? null,
+              quickConnect: !!input.quickConnect,
+              ownerAgent: !!input.ownerAgent,
               channelId: null,
               revision: null,
               expires: (yield* Clock.currentTimeMillis) + ttl,
@@ -528,6 +705,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
             }
             if (!c || c.session !== session || !(yield* valid(c))) return yield* forbidden;
             if (input.action === "reset") {
+              if (c.reactionsOnly) return yield* conflict;
               c.url = null;
               c.challenge = `WH-${NodeCrypto.randomBytes(12).toString("hex")}`;
               c.code = null;
@@ -561,8 +739,6 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
             }
             c.code = null;
             const sender = c.sender;
-            const credentials = c.credentials;
-            const appId = c.appId;
             if (c.channelId) {
               const [updated] = yield* sql.withTransaction(
                 Effect.gen(function* () {
@@ -574,26 +750,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
               );
               if (!updated) return yield* conflict;
             } else {
-              const id = NodeCrypto.randomUUID();
-              yield* sql`INSERT INTO bot_im_secrets (id) VALUES (${id})`;
-              const persisted = yield* Effect.gen(function* () {
-                yield* secrets.create(`bot-im-${id}`, new TextEncoder().encode(credentials.secret));
-                const [inserted] = yield* sql.withTransaction(
-                  Effect.gen(function* () {
-                    if (!(yield* valid(c))) return [];
-                    return yield* sql<{
-                      id: string;
-                    }>`INSERT INTO bot_im_channels (id, bot_id, platform, app_id, tenant_id, sender_id, chat_id, verified_at) SELECT ${id}, ${c.botId}, ${c.platform}, ${appId}, ${sender.tenantId}, ${sender.senderId}, ${sender.chatId}, ${yield* Clock.currentTimeMillis} WHERE EXISTS (SELECT 1 FROM bot_profiles b WHERE b.id = ${c.botId} AND b.paused = 0 AND b.archived_at IS NULL AND b.deleted_at IS NULL) RETURNING id`;
-                  }),
-                );
-                if (!inserted) return yield* conflict;
-              }).pipe(Effect.result);
-              if (persisted._tag === "Failure") {
-                const removed = yield* secrets.remove(`bot-im-${id}`).pipe(Effect.result);
-                if (removed._tag === "Success")
-                  yield* sql`DELETE FROM bot_im_secrets WHERE id = ${id}`;
-                return yield* persisted.failure;
-              }
+              yield* bind(c, sender, yield* Clock.currentTimeMillis);
             }
             closeCandidate(c);
             yield* refreshLocked();
@@ -605,7 +762,11 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
           if (!("channelId" in input)) return yield* conflict;
           const [row] = yield* currentRow(input.channelId);
           if (!row || row.revision !== input.revision) return yield* conflict;
-          if (input.action === "test") {
+          if (input.action === "test" || input.action === "authorize-reactions") {
+            if (!row.tenant_id) return yield* forbidden;
+            const reactionsOnly = input.action === "authorize-reactions";
+            if (reactionsOnly && (row.platform !== "feishu" || !row.owner_agent || !row.enabled))
+              return yield* forbidden;
             yield* options.profiles.requireActive(row.bot_id);
             if (
               candidates.size >= maxCandidates ||
@@ -614,9 +775,14 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
               )
             )
               return yield* conflict;
-            const secret = yield* secrets.get(`bot-im-${row.id}`);
-            if (Option.isNone(secret)) return yield* unavailable;
-            closeActive(row.id);
+            let credentials: ChannelCredentials | null = null;
+            if (!reactionsOnly) {
+              const secret = yield* secrets.get(`bot-im-${row.id}`);
+              if (Option.isNone(secret)) return yield* unavailable;
+              credentials = { appId: row.app_id, secret: new TextDecoder().decode(secret.value) };
+              closeActive(row.id);
+            }
+            expired.delete(session);
             const c: Candidate = {
               id: NodeCrypto.randomUUID(),
               botId: row.bot_id,
@@ -626,9 +792,10 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
               channelId: row.id,
               revision: row.revision,
               expires: (yield* Clock.currentTimeMillis) + ttl,
-              status: "connecting",
+              status: reactionsOnly ? "authorizing" : "connecting",
               url: null,
-              credentials: { appId: row.app_id, secret: new TextDecoder().decode(secret.value) },
+              reactionsOnly,
+              credentials,
               sender: null,
               code: null,
               challenge: `WH-${NodeCrypto.randomBytes(12).toString("hex")}`,
@@ -680,6 +847,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
             challenge: c.challenge,
             sender: c.sender ? `•••${c.sender.senderId.slice(-4)}` : null,
             channelId: c.channelId,
+            ...(c.reactionsOnly ? { reactionsOnly: true as const } : {}),
           } satisfies BotMessagingSetup;
         }),
       )
@@ -692,6 +860,7 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
         if (
           !row ||
           !row.enabled ||
+          !row.tenant_id ||
           row.revision !== revision ||
           (!routeId && row.chat_id !== chatId) ||
           !a ||
@@ -755,6 +924,69 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
       ),
       Effect.mapError(sanitize),
     );
+  const react = Effect.fn("ChannelSetup.react")(function* (
+    target: {
+      channel_id: string;
+      revision: number;
+      chat_id: string;
+      sender_id: string;
+      event_id: string;
+    },
+    change: Parameters<NonNullable<ChannelConnection["react"]>>[1],
+    authorized: Effect.Effect<boolean, BotError>,
+  ) {
+    if (!("remove" in change) && closing.has(target.channel_id)) return yield* forbidden;
+    const current = connectionFor(target.channel_id, target.revision, target.chat_id, null);
+    const { connection, receiver } = yield* current;
+    const apply = connection.react;
+    if (!apply || receiver.senderId !== target.sender_id) return yield* forbidden;
+    const permission = (missing: boolean) =>
+      Effect.suspend(() => {
+        const live = active.get(target.channel_id);
+        if (!live || live.connection !== connection || !!live.reactionPermissionMissing === missing)
+          return Effect.void;
+        live.reactionPermissionMissing = missing;
+        return changed;
+      });
+    return yield* Effect.tryPromise({
+      try: (signal) =>
+        apply(target.event_id, change, {
+          signal,
+          authorize: () =>
+            run(
+              current.pipe(
+                Effect.flatMap((latest) =>
+                  latest.connection === connection &&
+                  latest.receiver.senderId === target.sender_id &&
+                  ("remove" in change || !closing.has(target.channel_id))
+                    ? Effect.gen(function* () {
+                        const session = closing.get(target.channel_id);
+                        if (session && !(yield* sources.authorized(session))) return false;
+                        return yield* authorized;
+                      })
+                    : Effect.succeed(false),
+                ),
+                Effect.orElseSucceed(() => false),
+              ),
+            ),
+        }),
+      catch: (cause) => (isReactionError(cause) ? cause : unavailable),
+    }).pipe(
+      Effect.timeout("8 seconds"),
+      Effect.tap(() => permission(false)),
+      Effect.tapError((error) =>
+        isReactionError(error) && error.reason === "permission" ? permission(true) : Effect.void,
+      ),
+      Effect.tapError((error) =>
+        Effect.annotateCurrentSpan({
+          "reaction.failure": isReactionError(error) ? error.reason : "unavailable",
+          ...(isReactionError(error) && error.code !== undefined
+            ? { "reaction.code": error.code }
+            : {}),
+        }),
+      ),
+    );
+  }, Effect.mapError(sanitize));
   const download = Effect.fn("ChannelSetup.download")(function* (
     id: string,
     revision: number,
@@ -772,9 +1004,15 @@ export const makeChannelSetup = Effect.fn("ChannelSetup.make")(function* (option
   }, Effect.mapError(sanitize));
   return {
     download,
+    withClosing,
+    react,
     command,
     snapshot,
-    status: (id: string) => active.get(id)?.status ?? "failed",
+    status: (id: string) => {
+      const a = active.get(id);
+      return a?.status === "online" && !a.connection ? "connecting" : (a?.status ?? "failed");
+    },
+    reactionPermissionMissing: (id: string) => active.get(id)?.reactionPermissionMissing === true,
     send,
     refresh,
   };

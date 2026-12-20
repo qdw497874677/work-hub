@@ -3,6 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { runMigrations } from "../../persistence/Migrations.ts";
 import work from "../../persistence/Migrations/134_BotWork.ts";
 import messaging from "../../persistence/Migrations/161_BotMessaging.ts";
 import access from "../../persistence/Migrations/162_BotMessagingAccess.ts";
@@ -109,15 +110,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`CREATE TABLE bot_profiles (id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT, paused INTEGER)`;
-      yield* work;
-      yield* messaging;
-      yield* access;
-      yield* sql`ALTER TABLE bot_im_channels ADD COLUMN human INTEGER NOT NULL DEFAULT 0`;
-      yield* migration;
-      yield* sql`INSERT INTO bot_profiles VALUES ('bot',NULL,NULL,0)`;
+      yield* runMigrations({ toMigrationInclusive: 169 });
+      yield* sql`INSERT INTO bot_profiles (id,command_id,handle,display_name,avatar,purpose,model_selection_json,runtime_mode,created_at)
+        VALUES ('bot','create','bot','Bot','','','{}','full-access','2026')`;
       yield* sql`INSERT INTO bot_im_channels (id,bot_id,platform,app_id,tenant_id,sender_id,chat_id,verified_at) VALUES ('c','bot','feishu','app','tenant','owner','dm',1)`;
-      yield* sql`INSERT INTO bot_work VALUES ('w','cmd','bot','p','{"status":"waiting-owner","title":"private"}')`;
+      yield* sql`INSERT INTO bot_work (id,command_id,bot_id,project_id,data) VALUES ('w','cmd','bot','p','{"status":"waiting-owner","title":"private"}')`;
+      yield* sql`INSERT INTO bot_work_workers (command_id,work_id,thread_id,message_id,state,request)
+        VALUES ('first','w','t','m','completed','{}')`;
+      yield* sql`INSERT INTO bot_worker_instructions (command_id,work_id,thread_id,message_id,text,state)
+        VALUES ('earlier','w','t','m2','private','failed'),('latest','w','t','m3','private','pending')`;
       yield* TestClock.setTime(Date.parse("2026-01-02T09:00:00Z"));
       const alerts = yield* makeChannelAlerts;
       const preferences = {
@@ -139,6 +140,15 @@ it.effect(
         alerts: preferences,
       } as const;
       yield* alerts.edit(input);
+      yield* runMigrations();
+      expect(yield* sql`SELECT failure_pending FROM bot_im_alerts`).toEqual([
+        { failure_pending: 0 },
+      ]);
+      yield* sql`UPDATE bot_worker_instructions SET state='failed' WHERE command_id='latest'`;
+      yield* sql`UPDATE bot_worker_instructions SET state='failed' WHERE command_id='latest'`;
+      expect(yield* sql`SELECT failure_pending FROM bot_im_alerts`).toEqual([
+        { failure_pending: 1 },
+      ]);
       for (const [quietStart, quietEnd] of [
         [1, null],
         [null, 2],
@@ -154,15 +164,22 @@ it.effect(
       yield* alerts.tick();
       expect(yield* sql`SELECT text FROM bot_im_outbox`).toEqual([
         {
-          text: "每日总结：进行中 0 项，等待您决定 1 项，已完成 0 项。\n巡检：等待您决定 1 项，执行失败 0 项。",
+          text: "每日总结：进行中 0 项，等待您决定 1 项，已完成 0 项。\n巡检：等待您决定 1 项，执行失败 1 项。",
         },
       ]);
       yield* alerts.edit({ ...input, alerts: { ...preferences, hour: 11 } });
+      yield* sql`INSERT INTO bot_worker_instructions (command_id,work_id,thread_id,message_id,text,state)
+        VALUES ('fixed','w','t','m4','private','completed')`;
       yield* TestClock.setTime(Date.parse("2026-01-02T11:00:00Z"));
       yield* alerts.tick();
       expect(yield* sql`SELECT count(*) AS n FROM bot_im_outbox`).toEqual([{ n: 1 }]);
       yield* TestClock.setTime(Date.parse("2026-01-03T11:00:00Z"));
       yield* alerts.tick();
       expect(yield* sql`SELECT count(*) AS n FROM bot_im_outbox`).toEqual([{ n: 2 }]);
+      expect(yield* sql`SELECT text FROM bot_im_outbox ORDER BY rowid DESC LIMIT 1`).toEqual([
+        {
+          text: "每日总结：进行中 0 项，等待您决定 1 项，已完成 0 项。\n巡检：等待您决定 1 项，执行失败 0 项。",
+        },
+      ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

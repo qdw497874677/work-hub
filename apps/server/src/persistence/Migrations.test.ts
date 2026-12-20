@@ -40,6 +40,54 @@ const v2TableCount = Effect.gen(function* () {
 
 describe("runMigrations", () => {
   it.effect(
+    "rotates only text work when the channel model changes, including after A → B → A",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 168 });
+        yield* sql`INSERT INTO bot_profiles (id,command_id,handle,display_name,avatar,purpose,model_selection_json,runtime_mode,created_at)
+        VALUES ('bot','create','bot','Bot','','','{}','full-access','2026')`;
+        yield* sql`INSERT INTO bot_im_channels (id,bot_id,platform,app_id,tenant_id,sender_id,chat_id,verified_at,model_json,human,owner_agent)
+        VALUES ('c','bot','feishu','app','tenant','owner','dm',1,'A',1,1)`;
+        yield* sql`INSERT INTO bot_im_alerts(channel_id,revision,enabled) VALUES ('c',1,1)`;
+        yield* sql`INSERT INTO bot_im_access(id,channel_id,parent_revision,tenant_id,kind,chat_id,sender_id,state,duration,used)
+        VALUES ('g','c',1,'tenant','dm','other','s','allowed','once',1)`;
+        yield* sql`INSERT INTO bot_im_assistants(id,channel_id,bot_id,role,grant_started) VALUES ('a','c','helper','role',1)`;
+        yield* sql`INSERT INTO bot_im_inbox(id,channel_id,revision,platform,app_id,event_id,chat_id,sender_id,received_at,expires_at,state,text,message_id,route_id,claimed)
+        VALUES ('queued','c',1,'feishu','app','e1','other','s',1,2,'received','q','m1','g',0),
+               ('running','c',1,'feishu','app','e2','other','s',1,2,'running','r','m2','g',1)`;
+        yield* sql`INSERT INTO bot_im_outbox (id,channel_id,revision,inbox_id,chat_id,text,created_at,state,manual)
+        VALUES ('answer','c',1,'running','other','old',1,'uncertain',0),('manual','c',1,'note','dm','reply',1,'received',1)`;
+        yield* runMigrations();
+        yield* sql`UPDATE bot_im_channels SET model_json='A'`;
+        assert.deepStrictEqual(yield* sql`SELECT model_revision FROM bot_im_channels`, [
+          { model_revision: 0 },
+        ]);
+        yield* sql`UPDATE bot_im_channels SET model_json='B'`;
+        yield* sql`UPDATE bot_im_channels SET model_json='A'`;
+        assert.deepStrictEqual(
+          yield* sql`SELECT revision,model_revision,human,owner_agent FROM bot_im_channels`,
+          [{ revision: 1, model_revision: 2, human: 1, owner_agent: 1 }],
+        );
+        assert.deepStrictEqual(yield* sql`SELECT state,used FROM bot_im_access`, [
+          { state: "allowed", used: 0 },
+        ]);
+        assert.deepStrictEqual(yield* sql`SELECT enabled FROM bot_im_alerts`, [{ enabled: 1 }]);
+        assert.deepStrictEqual(yield* sql`SELECT active FROM bot_im_assistants`, [{ active: 1 }]);
+        assert.deepStrictEqual(yield* sql`SELECT state,stopped FROM bot_im_inbox ORDER BY id`, [
+          { state: "expired", stopped: 1 },
+          { state: "running", stopped: 1 },
+        ]);
+        yield* sql`INSERT INTO bot_im_outbox (id,channel_id,revision,inbox_id,chat_id,text,created_at,state)
+        VALUES ('late','c',1,'running','other','late',3,'received')`;
+        assert.deepStrictEqual(yield* sql`SELECT state,text FROM bot_im_outbox ORDER BY id`, [
+          { state: "expired", text: "" },
+          { state: "received", text: "reply" },
+        ]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
     "fences uncertain historical local worker results without replaying settled or remote work",
     () =>
       Effect.gen(function* () {

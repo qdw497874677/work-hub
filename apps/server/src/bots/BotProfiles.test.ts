@@ -39,8 +39,9 @@ it.effect(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* operationsMigration;
-      yield* sql`CREATE TABLE bot_im_channels(id TEXT, bot_id TEXT)`;
+      yield* sql`CREATE TABLE bot_im_channels(id TEXT, bot_id TEXT, thread_id TEXT)`;
       yield* sql`CREATE TABLE bot_im_inbox(channel_id TEXT, thread_id TEXT, message_id TEXT, state TEXT)`;
+      yield* sql`CREATE TABLE bot_im_local_turns(channel_id TEXT, thread_id TEXT, message_id TEXT)`;
       yield* sql`CREATE TABLE bot_chats (bot_id TEXT, thread_id TEXT)`;
       yield* sql`CREATE TABLE bot_room_members (bot_id TEXT, thread_id TEXT)`;
       yield* sql`CREATE TABLE bot_work (id TEXT, bot_id TEXT)`;
@@ -50,12 +51,17 @@ it.effect(
       yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, run_id TEXT, status TEXT, payload_json TEXT)`;
       yield* sql`INSERT INTO bot_chats VALUES ('bot', 'home'), ('bot', 'old-home'), ('other', 'other')`;
+      yield* sql`INSERT INTO bot_im_channels VALUES ('channel', 'bot', 'local-current'), ('other-channel', 'other', 'local-other')`;
+      yield* sql`INSERT INTO bot_im_local_turns VALUES
+        ('channel', 'local-old', 'local-old-message'), ('channel', 'local-current', 'local-current-message'),
+        ('other-channel', 'local-other', 'local-other-message')`;
       yield* sql`INSERT INTO bot_room_members VALUES ('bot', 'room'), ('other', 'other-room')`;
       yield* sql`INSERT INTO bot_work VALUES ('work', 'bot')`;
       yield* sql`INSERT INTO bot_work_workers VALUES ('work', 'worker', 'missing', 'pending', NULL)`;
       yield* sql`INSERT INTO bot_worker_instructions VALUES ('work', 'worker', 'missing-two'), ('work', 'worker', 'ambiguous')`;
       yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
       ('home','p','{}'), ('old-home','p','{}'), ('room','p','{}'), ('worker','p','{}'),
+      ('local-old','p','{}'), ('local-current','p','{}'), ('local-other','p','{}'),
       ('child','p','{"lineage":{"parentThreadId":"home","relationshipToParent":"subagent"}}'),
       ('side','p','{"lineage":{"parentThreadId":"child","relationshipToParent":"fork","sideChat":true}}'),
       ('linked-child','p','{"linkOrigin":{"sessionId":"remote"},"lineage":{"parentThreadId":"home","relationshipToParent":"subagent","sideChat":true}}'),
@@ -64,6 +70,8 @@ it.effect(
       ('other','p','{}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES
       ('home','run-home','running','{}'), ('old-home','run-old','queued','{}'),
+      ('local-old','run-local-old','running','{}'), ('local-current','run-local-current','running','{}'),
+      ('local-other','run-local-other','running','{}'),
       ('room','run-room','waiting','{}'), ('child','run-child','running','{}'),
       ('side','run-side','running','{}'), ('fork','run-fork','running','{}'),
       ('linked-child','run-linked','running','{}'), ('linked-descendant','run-linked-descendant','running','{}'),
@@ -153,6 +161,8 @@ it.effect(
       expect(first.runs.map((r) => [r.threadId, r.runId, r.status])).toEqual([
         ["child", "run-child", "requested"],
         ["home", "run-home", "requested"],
+        ["local-current", "run-local-current", "requested"],
+        ["local-old", "run-local-old", "requested"],
         ["old-home", "run-old", "requested"],
         ["room", "run-room", "failed"],
         ["side", "run-side", "requested"],
@@ -165,11 +175,15 @@ it.effect(
       paused = false;
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'run-home'`;
       yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('home','new-run','running','{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('local-old','new-local-run','running','{}')`;
       const replay = yield* stop(input);
       expect(paused).toBe(false);
       expect(expired).toBe(1);
       expect(replay.runs.find((r) => r.runId === "run-home")?.status).toBe("terminal");
       expect(replay.runs.some((r) => r.runId === "new-run")).toBe(false);
+      expect(replay.runs.find((r) => r.runId === "run-local-old")?.status).toBe("requested");
+      expect(replay.runs.some((r) => r.runId === "new-local-run")).toBe(false);
+      expect(calls.some((call) => call.runId === "run-local-other")).toBe(false);
       const replayCalls = calls.length;
       enabled = false;
       expect((yield* Effect.flip(stop(input))).reason).toBe("disabled");
@@ -362,7 +376,12 @@ it.effect("a messaging draft and its approved Bot commit together only once", ()
     const insert = (id: string) =>
       sql`INSERT INTO bot_im_assistant_drafts VALUES (${id},'c','writer','Writer','Check')`;
     const target = { channelId: "c", revision: 1, ownerRevision: 0, draftId: "old" };
-    const approve = (draftId: string, ownerRevision: number, handle = profile.handle) =>
+    const approve = (
+      draftId: string,
+      ownerRevision: number,
+      handle = profile.handle,
+      purpose = profile.purpose,
+    ) =>
       profiles.withAdmission(
         channel.approveDraft(
           {
@@ -370,7 +389,7 @@ it.effect("a messaging draft and its approved Bot commit together only once", ()
             action: "approve-draft",
             draftId,
             ownerRevision,
-            profile: { ...profile, handle },
+            profile: { ...profile, handle, purpose },
           },
           profiles.createLocked,
         ),
@@ -381,9 +400,36 @@ it.effect("a messaging draft and its approved Bot commit together only once", ()
     expect((yield* Effect.result(approve("old", 0)))._tag).toBe("Failure");
     expect((yield* Effect.result(approve("old", 1)))._tag).toBe("Failure");
     expect((yield* Effect.result(approve("new", 1, "primary")))._tag).toBe("Failure");
+    expect((yield* Effect.result(approve("new", 1, "writer", "x".repeat(1024 * 1024))))._tag).toBe(
+      "Failure",
+    );
+    expect(yield* sql`SELECT owner_revision FROM bot_im_channels WHERE id='c'`).toEqual([
+      { owner_revision: 1 },
+    ]);
     expect(yield* profiles.list).toHaveLength(1);
     expect(yield* sql`SELECT id FROM bot_im_assistant_drafts`).toEqual([{ id: "new" }]);
-    yield* approve("new", 1);
+    yield* sql`CREATE TRIGGER reject_writer BEFORE INSERT ON bot_profiles WHEN NEW.handle='writer' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`;
+    expect((yield* Effect.result(approve("new", 1)))._tag).toBe("Failure");
+    expect(yield* sql`SELECT owner_revision FROM bot_im_channels WHERE id='c'`).toEqual([
+      { owner_revision: 1 },
+    ]);
+    expect(yield* sql`SELECT id FROM bot_im_assistant_drafts`).toEqual([{ id: "new" }]);
+    expect(yield* profiles.list).toHaveLength(1);
+    yield* sql`DROP TRIGGER reject_writer`;
+    const attempts = yield* Effect.all(
+      [
+        Effect.result(approve("new", 1, "writer", "Updated purpose")),
+        Effect.result(approve("new", 1, "writer", "Updated purpose")),
+      ],
+      { concurrency: "unbounded" },
+    );
+    expect(attempts.filter((result) => result._tag === "Success")).toHaveLength(1);
+    expect(attempts.filter((result) => result._tag === "Failure")).toHaveLength(1);
+    const created = (yield* profiles.list).find((bot) => bot.handle === "writer");
+    if (!created) throw new Error("missing created Bot");
+    expect((yield* profiles.readHome({ botId: created.id, file: "SOUL.md" })).content).toBe(
+      "# Soul\n\nUpdated purpose\n",
+    );
     expect((yield* Effect.result(approve("new", 1)))._tag).toBe("Failure");
     expect(yield* profiles.list).toHaveLength(2);
     expect(yield* sql`SELECT id FROM bot_im_assistant_drafts`).toEqual([]);

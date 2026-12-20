@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import migration from "../../persistence/Migrations/161_BotMessaging.ts";
 import accessMigration from "../../persistence/Migrations/162_BotMessagingAccess.ts";
+import { releaseQuota } from "../../persistence/Migrations/169_BotMessagingModel.ts";
 import { makeChannelAccess } from "./ChannelAccess.ts";
 import type { ChannelRow } from "./ChannelInbox.ts";
 
@@ -15,6 +16,7 @@ it.live("fences guest grants, group admission, quotas and stale deliveries", () 
     yield* sql`CREATE TABLE bot_profiles (id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT, paused INTEGER)`;
     yield* migration;
     yield* accessMigration;
+    yield* releaseQuota;
     yield* sql`INSERT INTO bot_profiles VALUES ('bot', NULL, NULL, 0)`;
     yield* sql`INSERT INTO bot_im_channels
       (id,bot_id,platform,app_id,tenant_id,sender_id,chat_id,verified_at,model_json)
@@ -78,6 +80,11 @@ it.live("fences guest grants, group admission, quotas and stale deliveries", () 
     yield* access.setThread(route.id, ThreadId.make("guest-thread"));
     expect(yield* access.reserve(route.id, now + 1000)).toBe(true);
     expect(yield* access.reserve(route.id, now + 1000)).toBe(false);
+    yield* sql`INSERT INTO bot_im_inbox (id,channel_id,revision,platform,app_id,event_id,chat_id,sender_id,received_at,expires_at,state,text,route_id)
+      VALUES ('expired-once','channel',1,'feishu','app','expired-once-event','group','owner',${now + 1000},${now + 2000},'received','queued',${route.id})`;
+    yield* access.expire(now + 2000).pipe(sql.withTransaction);
+    expect(yield* access.reserve(route.id, now + 2000)).toBe(true);
+    expect(yield* access.reserve(route.id, now + 2000)).toBe(false);
     expect(yield* sql`SELECT id FROM bot_im_allowed`).toEqual([{ id: route.id }]);
     yield* sql`INSERT INTO bot_im_inbox (id,channel_id,revision,platform,app_id,event_id,chat_id,sender_id,received_at,expires_at,state,text,route_id)
       VALUES ('in','channel',1,'feishu','app','event','group','owner',1,9999999999999,'running','secret',${route.id})`;
@@ -119,6 +126,7 @@ it.live("enforces duration and daily quotas without reviving expired grants", ()
     yield* sql`CREATE TABLE bot_profiles (id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT, paused INTEGER)`;
     yield* migration;
     yield* accessMigration;
+    yield* releaseQuota;
     yield* sql`INSERT INTO bot_profiles VALUES ('bot', NULL, NULL, 0)`;
     yield* sql`INSERT INTO bot_im_channels (id,bot_id,platform,app_id,tenant_id,sender_id,chat_id,verified_at)
       VALUES ('channel','bot','feishu','app','tenant','owner','owner-dm',1)`;
@@ -180,6 +188,16 @@ it.live("enforces duration and daily quotas without reviving expired grants", ()
     expect(yield* access.reserve(renewed.id, now + 1000)).toBe(true);
     expect(yield* access.reserve(renewed.id, now + 1000)).toBe(true);
     expect(yield* access.reserve(renewed.id, now + 1000)).toBe(false);
+    yield* sql`INSERT INTO bot_im_inbox (id,channel_id,revision,platform,app_id,event_id,chat_id,sender_id,received_at,expires_at,state,text,route_id)
+      VALUES ('queued','channel',1,'feishu','app','queued-event','guest-dm','guest',${now + 1000},${now + 2000},'received','queued',${renewed.id})`;
+    yield* access.expire(now + 2000).pipe(sql.withTransaction);
+    expect(yield* sql`SELECT state,text FROM bot_im_inbox WHERE id='queued'`).toEqual([
+      { state: "expired", text: "" },
+    ]);
+    expect(yield* access.reserve(renewed.id, now + 2000)).toBe(true);
+    expect(yield* access.reserve(renewed.id, now + 2000)).toBe(false);
+    yield* access.expire(now + 2000).pipe(sql.withTransaction);
+    expect(yield* access.reserve(renewed.id, now + 2000)).toBe(false);
     expect(yield* access.reserve(renewed.id, now + 86_401_000)).toBe(true);
     expect(yield* access.reserve(renewed.id, now + 8 * 86_400_000)).toBe(false);
     expect(yield* sql`SELECT id FROM bot_im_allowed WHERE id = ${route.id}`).toEqual([]);

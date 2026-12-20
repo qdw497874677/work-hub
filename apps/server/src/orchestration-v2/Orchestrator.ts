@@ -96,6 +96,7 @@ import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
+import { recoverableHistoryItem } from "./RecoverableHistory.ts";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,
@@ -247,6 +248,9 @@ import * as ServerSettings from "../serverSettings.ts";
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
+
+// This separates delivery ownership; authorization is enforced at the server boundary.
+const isBotImMessage = (id: string) => id.startsWith("bot-im:");
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
@@ -2092,10 +2096,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
           );
 
-  const readProviderSwitchItems = (threadId: ThreadId, runIds: ReadonlyArray<RunId>) =>
-    projectionStore
-      .getProviderSwitchHistory(threadId, runIds)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+  const readProviderSwitchItems = (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "providerTurns">,
+    runIds: ReadonlyArray<RunId>,
+  ) =>
+    projectionStore.getProviderSwitchHistory(projection.thread.id, runIds).pipe(
+      Effect.map((items) => items.filter(recoverableHistoryItem(projection))),
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
+      ),
+    );
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
@@ -3210,7 +3220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ? legacyImportItems
                     : []),
                   ...(yield* readProviderSwitchItems(
-                    threadId,
+                    projection,
                     coveredRuns.map((run) => run.id),
                   )),
                 ],
@@ -7048,6 +7058,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Target run ${input.targetRunId} was not found.`,
       });
     }
+    if (isBotImMessage(targetRun.userMessageId) || isBotImMessage(input.messageId)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: "IM messages must run in a separate turn.",
+      });
+    }
     yield* ensureSteeringMessage(input.command, input);
     // An explicit restart already gives up the turn, so only steering holds commands back.
     if (!input.forceRestart && isSlashCommand(input)) {
@@ -7490,14 +7507,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           toProviderInstanceId: input.modelSelection.instanceId,
           coveredRunOrdinals: { from: Math.max(1, contextBoundary), to: targetRun.ordinal },
           strategy: "full_thread_summary",
-          items: yield* readHandoffItems(
+          items: (yield* readHandoffItems(
             input.command.threadId,
             contextBoundary === 0
               ? undefined
               : input.projection.runs
                   .filter((run) => run.ordinal >= contextBoundary)
                   .map((run) => run.id),
-          ),
+          )).filter(recoverableHistoryItem(input.projection)),
           runs: input.projection.runs,
           createdAt: now,
         })
@@ -7904,6 +7921,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    const continuationIds = [
+      command.manualContinuationOfRunId,
+      command.restartContinuationOfRunId,
+      command.usageLimitContinuationOfRunId,
+      command.steerFollowUpOfRunId,
+    ];
+    if (
+      (isBotImMessage(command.messageId) || continuationIds.some((id) => id !== undefined)) &&
+      projection.runs.some(
+        (run) =>
+          isBotImMessage(run.userMessageId) &&
+          (continuationIds.includes(run.id) || run.userMessageId === command.messageId),
+      )
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "IM turns cannot be resent or continued as another turn.",
+      });
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -8229,6 +8266,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    const requestedMode = command.dispatchMode;
+    const explicitTarget =
+      command.deliveryIntent === "steer" || command.deliveryIntent === "restart"
+        ? projection.runs.findLast(isActiveRun)
+        : command.deliveryIntent === undefined &&
+            (requestedMode.type === "steer_active" || requestedMode.type === "restart_active")
+          ? projection.runs.find((run) => run.id === requestedMode.targetRunId)
+          : undefined;
+    if (
+      explicitTarget !== undefined &&
+      (isBotImMessage(explicitTarget.userMessageId) || isBotImMessage(command.messageId))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "IM messages must run in a separate turn.",
+      });
+    }
+    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+      const targetRunId = dispatchMode.targetRunId;
+      const target = projection.runs.find((run) => run.id === targetRunId);
+      if (isBotImMessage(command.messageId) || (target && isBotImMessage(target.userMessageId))) {
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -8353,6 +8415,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         if (
           isLiveRun(target) &&
+          !isBotImMessage(target.userMessageId) &&
+          !isBotImMessage(command.messageId) &&
           goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
           (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
           !(yield* stopReachedRun(command, command.threadId, target.id))
@@ -8506,6 +8570,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         active !== undefined &&
+        !isBotImMessage(active.userMessageId) &&
+        !isBotImMessage(command.messageId) &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
         (!goalNotice || providerThread.goal?.status === "active") &&
@@ -9956,7 +10022,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? legacyImportItems
               : []),
             ...(yield* readProviderSwitchItems(
-              command.threadId,
+              projection,
               providerSwitchCoveredRuns.map((run) => run.id),
             )),
           ];
@@ -13182,6 +13248,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Bot schedule occurrence messages cannot be promoted to Steer.",
       });
     }
+    if (isBotImMessage(queuedRun.userMessageId)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "IM messages cannot be promoted to Steer.",
+      });
+    }
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -13194,6 +13267,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? null
         : parsedGoalCommand;
     const target = projection.runs.find((run) => run.id === command.targetRunId);
+    if (target !== undefined && isBotImMessage(target.userMessageId)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "IM turns cannot be steered.",
+      });
+    }
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
@@ -13665,6 +13745,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "Bot schedule occurrence messages cannot be edited.",
+      });
+    }
+    if (isBotImMessage(queuedRun.userMessageId)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "IM messages cannot be edited.",
       });
     }
     // The agent text and the shown text of a guest message must stay the guest's words.

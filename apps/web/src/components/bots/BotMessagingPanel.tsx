@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -31,7 +31,7 @@ import { Input } from "../ui/input";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useBotCommands } from "./botCommands";
-import { BotMessagingOwnerPanel } from "./BotMessagingOwnerPanel";
+import { BotMessagingOwnerPanel, type HandoffDrafts } from "./BotMessagingOwnerPanel";
 
 export function MessagingChannelsSettings() {
   const { environment } = useSettingsScope();
@@ -67,7 +67,7 @@ export function BotMessagingPanel({
   const [bots, setBots] = useState<readonly BotProfile[]>([]);
   const [selectedBot, setSelectedBot] = useState<BotId | "">(botId ?? "");
   const [open, setOpen] = useState(false);
-  const [method, setMethod] = useState<"create" | "update" | "manual">("create");
+  const [method, setMethod] = useState<"quick" | "manual">("quick");
   const [platform, setPlatform] = useState<"feishu" | "dingtalk">("feishu");
   const [appId, setAppId] = useState("");
   const [secret, setSecret] = useState("");
@@ -75,6 +75,8 @@ export function BotMessagingPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
+  const [reactionStarting, setReactionStarting] = useState(false);
+  const [reactionFinished, setReactionFinished] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     onError: () => setError(gt`Could not copy the text. Please select and copy it manually.`),
   });
@@ -85,18 +87,53 @@ export function BotMessagingPanel({
   const sequence = useRef(0);
   const busyRef = useRef(false);
   const setupGeneration = useRef(0);
+  const quickAttempt = useRef<{ botId: BotId; existing: Set<string> } | null>(null);
+  const reactionAttempt = useRef<string | null>(null);
   const allowed = commands.canMessaging && settings.botsEnabled;
   const setup =
     snapshot?.setup && (!botId || snapshot.setup.botId === botId) ? snapshot.setup : null;
 
+  const acceptSnapshot = useStableCallback((next: BotMessagingSnapshot) => {
+    if (next.setup?.reactionsOnly && next.setup.channelId) {
+      reactionAttempt.current = next.setup.channelId;
+    } else if (!next.setup && reactionAttempt.current) {
+      setReactionFinished(reactionAttempt.current);
+      reactionAttempt.current = null;
+      setReactionStarting(false);
+      setOpen(false);
+      setVerified(false);
+    } else if (next.setup && !next.setup.reactionsOnly) {
+      reactionAttempt.current = null;
+      setReactionStarting(false);
+    }
+    const attempt = quickAttempt.current;
+    if (
+      attempt &&
+      !next.setup &&
+      next.channels.some(
+        (channel) =>
+          channel.platform === "feishu" &&
+          channel.botId === attempt.botId &&
+          !attempt.existing.has(channel.id),
+      )
+    ) {
+      quickAttempt.current = null;
+      setupRef.current = null;
+      setOpen(false);
+      setVerified(false);
+    }
+    setSnapshot(next);
+  });
   const refresh = useStableCallback(() => {
+    if (busyRef.current) return;
     const current = ++sequence.current;
     void Promise.all([command({ action: "read" }), list()]).then(
       ([next, nextBots]) => {
-        if (current !== sequence.current || busyRef.current) return;
+        if (current !== sequence.current) return;
+        if (busyRef.current) return;
         setupRef.current =
           next.setup && (!botId || next.setup.botId === botId) ? next.setup.id : null;
-        setSnapshot(next);
+        acceptSnapshot(next);
         setBots(nextBots);
       },
       () => {
@@ -117,6 +154,8 @@ export function BotMessagingPanel({
   useEffect(
     () => () => {
       setupGeneration.current++;
+      quickAttempt.current = null;
+      reactionAttempt.current = null;
       const id = setupRef.current;
       setupRef.current = null;
       if (id) void command({ action: "cancel", setupId: id }).catch(() => {});
@@ -127,7 +166,12 @@ export function BotMessagingPanel({
   async function run(input: BotMessagingInput) {
     if (busyRef.current) return false;
     const generation = setupGeneration.current;
-    if (input.action === "begin" || input.action === "test") setVerified(false);
+    if (
+      input.action === "begin" ||
+      input.action === "test" ||
+      input.action === "authorize-reactions"
+    )
+      setVerified(false);
     busyRef.current = true;
     ++sequence.current;
     setBusy(true);
@@ -136,19 +180,21 @@ export function BotMessagingPanel({
       const next = await command(input);
       if (generation !== setupGeneration.current) {
         if (
-          (input.action === "begin" || input.action === "test") &&
+          (input.action === "begin" ||
+            input.action === "test" ||
+            input.action === "authorize-reactions") &&
           next.setup &&
           (input.action === "begin"
             ? next.setup.botId === input.botId
             : next.setup.channelId === input.channelId)
         ) {
-          void command({ action: "cancel", setupId: next.setup.id }).catch(() => {});
+          void command({ action: "cancel", setupId: next.setup.id }).then(refresh, refresh);
         }
         return false;
       }
       setupRef.current =
         next.setup && (!botId || next.setup.botId === botId) ? next.setup.id : null;
-      setSnapshot(next);
+      acceptSnapshot(next);
       if (input.action === "confirm" && !next.setup) {
         setupRef.current = null;
         setOpen(false);
@@ -159,6 +205,12 @@ export function BotMessagingPanel({
       return true;
     } catch (cause) {
       if (generation !== setupGeneration.current) return false;
+      if (input.action === "begin") quickAttempt.current = null;
+      if (input.action === "authorize-reactions") {
+        reactionAttempt.current = null;
+        setReactionStarting(false);
+        setOpen(false);
+      }
       const reason =
         typeof cause === "object" && cause !== null && "reason" in cause ? cause.reason : null;
       if (input.action === "confirm" && reason === "forbidden") {
@@ -182,19 +234,33 @@ export function BotMessagingPanel({
   }
   function close() {
     setupGeneration.current++;
+    quickAttempt.current = null;
+    reactionAttempt.current = null;
+    setReactionStarting(false);
+    setVerified(false);
     setOpen(false);
     setSecret("");
     setCode("");
-    if (setup) {
+    const setupId = setupRef.current;
+    if (setupId) {
       setupRef.current = null;
       setSnapshot((current) =>
-        current?.setup?.id === setup.id ? { ...current, setup: null } : current,
+        current?.setup?.id === setupId ? { ...current, setup: null } : current,
       );
-      void command({ action: "cancel", setupId: setup.id }).then(refresh, refresh);
+      void command({ action: "cancel", setupId }).then(refresh, refresh);
     }
   }
   const channels = snapshot?.channels.filter((channel) => !botId || channel.botId === botId) ?? [];
-  const currentBot = bots.find((bot) => bot.id === (setup?.botId ?? selectedBot));
+  const activeBots = bots.filter((bot) => !bot.paused && !bot.archivedAt);
+  const effectiveBot = botId
+    ? selectedBot
+    : activeBots.some((bot) => bot.id === selectedBot)
+      ? selectedBot
+      : activeBots.length === 1
+        ? (activeBots[0]?.id ?? "")
+        : "";
+  const currentBot = bots.find((bot) => bot.id === (setup?.botId ?? effectiveBot));
+  const reactionSetup = reactionStarting || setup?.reactionsOnly === true;
   if (!allowed)
     return (
       <p className="px-4 text-sm text-muted-foreground">
@@ -209,7 +275,20 @@ export function BotMessagingPanel({
         title={gt`Messaging channels`}
         description={gt`Connect a messaging account to a bot on this environment.`}
         headerAction={
-          <Button size="sm" disabled={busy} onClick={() => setOpen(true)}>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setPlatform("feishu");
+              setMethod("quick");
+              setAppId("");
+              setSecret("");
+              setCode("");
+              setError(null);
+              setVerified(false);
+              setOpen(true);
+            }}
+          >
             <T>Add channel</T>
           </Button>
         }
@@ -224,8 +303,15 @@ export function BotMessagingPanel({
           </p>
         ) : (
           channels.map((channel) => (
-            <ChannelCard
-              key={`${channel.id}:${channel.revision}:${JSON.stringify(snapshot.endpoints)}`}
+            <ChannelCardWithDrafts
+              key={JSON.stringify([
+                environmentId,
+                channel.id,
+                channel.botId,
+                channel.platform,
+                channel.appId,
+                channel.sender,
+              ])}
               channel={channel}
               environmentId={environmentId}
               botName={
@@ -237,6 +323,20 @@ export function BotMessagingPanel({
               bots={bots}
               commands={commands}
               busy={busy}
+              setupPending={!!snapshot.setup}
+              reactionFinished={reactionFinished === channel.id}
+              authorizeReactions={() => {
+                if (busyRef.current || snapshot.setup) return;
+                reactionAttempt.current = channel.id;
+                setReactionFinished(null);
+                setReactionStarting(true);
+                setOpen(true);
+                void run({
+                  action: "authorize-reactions",
+                  channelId: channel.id,
+                  revision: channel.revision,
+                });
+              }}
               run={run}
               openThread={() =>
                 channel.threadId &&
@@ -268,20 +368,36 @@ export function BotMessagingPanel({
         <DialogPopup className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              <T>Connect a messaging channel</T>
+              {reactionSetup ? (
+                <T>Authorize Feishu reactions</T>
+              ) : (
+                <T>Connect a messaging channel</T>
+              )}
             </DialogTitle>
             <DialogDescription>
-              <T>Choose a bot and channel, then verify your account in a direct message.</T>
+              {reactionSetup ? (
+                <T>
+                  Update the original app’s reaction permission. Send your next direct message to
+                  test.
+                </T>
+              ) : (
+                <T>Choose a bot and channel to get started.</T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="space-y-4 text-sm">
-              <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-                <T>Environment</T>: {environmentName} · <T>Bot</T>:{" "}
-                {currentBot?.displayName ?? (setup ? setup.botId : (botName ?? gt`Not selected`))}
-                {setup && currentBot ? ` · ${setup.botId}` : null}
-              </div>
-              {!setup ? (
+              {!(reactionStarting && !setup) ? (
+                <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+                  <T>Environment</T>: {environmentName} · <T>Bot</T>:{" "}
+                  {currentBot?.displayName ?? botName ?? gt`Not selected`}
+                </div>
+              ) : null}
+              {!setup && reactionSetup ? (
+                <p>
+                  <T>Loading…</T>
+                </p>
+              ) : !setup ? (
                 <>
                   <div className="grid grid-cols-3 gap-2">
                     <button
@@ -290,7 +406,7 @@ export function BotMessagingPanel({
                       className={`rounded-lg border p-3 text-left font-medium ${platform === "feishu" ? "border-primary bg-accent" : "hover:bg-accent"}`}
                       onClick={() => {
                         setPlatform("feishu");
-                        setMethod("create");
+                        setMethod("quick");
                         setAppId("");
                         setSecret("");
                       }}
@@ -329,10 +445,10 @@ export function BotMessagingPanel({
                         <T>Bot</T>
                       </span>
                       <Select<BotId>
-                        value={selectedBot || null}
-                        items={bots.map((bot) => ({ value: bot.id, label: bot.displayName }))}
+                        value={effectiveBot || null}
+                        items={activeBots.map((bot) => ({ value: bot.id, label: bot.displayName }))}
                         onValueChange={(value) => {
-                          const bot = bots.find((item) => item.id === value);
+                          const bot = activeBots.find((item) => item.id === value);
                           if (bot) setSelectedBot(bot.id);
                         }}
                       >
@@ -340,7 +456,7 @@ export function BotMessagingPanel({
                           <SelectValue placeholder={gt`Select a bot`} />
                         </SelectTrigger>
                         <SelectPopup>
-                          {bots.map((bot) => (
+                          {activeBots.map((bot) => (
                             <SelectItem key={bot.id} value={bot.id}>
                               {bot.displayName}
                             </SelectItem>
@@ -350,40 +466,33 @@ export function BotMessagingPanel({
                     </label>
                   ) : null}
                   {platform === "feishu" ? (
-                    <label className="block space-y-1">
-                      <span>
-                        <T>Connection method</T>
-                      </span>
-                      <Select
-                        value={method}
-                        items={{
-                          create: gt`Create with QR code`,
-                          update: gt`Update an app with QR code`,
-                          manual: gt`Enter app credentials`,
-                        }}
-                        onValueChange={(value) => {
-                          if (value === "create" || value === "update" || value === "manual") {
-                            setMethod(value);
-                            setSecret("");
-                          }
+                    <div className="space-y-2 text-xs text-muted-foreground">
+                      {method === "quick" ? (
+                        <p>
+                          <T>
+                            Scan in Feishu to choose an existing app or create a new one.
+                            Permissions may change. Work Hub will send a welcome message to you.
+                          </T>
+                        </p>
+                      ) : null}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setMethod(method === "quick" ? "manual" : "quick");
+                          setAppId("");
+                          setSecret("");
                         }}
                       >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectPopup>
-                          <SelectItem value="create">
-                            <T>Create with QR code</T>
-                          </SelectItem>
-                          <SelectItem value="update">
-                            <T>Update an app with QR code</T>
-                          </SelectItem>
-                          <SelectItem value="manual">
-                            <T>Enter app credentials</T>
-                          </SelectItem>
-                        </SelectPopup>
-                      </Select>
-                    </label>
+                        {method === "quick" ? (
+                          <T>Enter app credentials</T>
+                        ) : (
+                          <T>Scan to authorize</T>
+                        )}
+                      </Button>
+                    </div>
                   ) : (
                     <div className="space-y-1 text-xs text-muted-foreground">
                       <p>
@@ -402,12 +511,19 @@ export function BotMessagingPanel({
                       </a>
                     </div>
                   )}
-                  {method !== "create" ? (
+                  {method === "manual" ? (
                     <label className="block space-y-1">
                       <span>{platform === "feishu" ? <T>App ID</T> : <T>Client ID</T>}</span>
                       <Input value={appId} onChange={(event) => setAppId(event.target.value)} />
                     </label>
                   ) : null}
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Your direct messages share the bot’s Home Chat history. Groups and other
+                      members are separate. The agent can use tools and may incur charges. Approvals
+                      happen in Work Hub.
+                    </T>
+                  </p>
                   {method === "manual" ? (
                     <label className="block space-y-1">
                       <span>
@@ -421,8 +537,8 @@ export function BotMessagingPanel({
                       />
                     </label>
                   ) : null}
-                  {!selectedBot ||
-                  (method !== "create" && !appId.trim()) ||
+                  {!effectiveBot ||
+                  (method === "manual" && !appId.trim()) ||
                   (method === "manual" && !secret.trim()) ? (
                     <p className="text-xs text-muted-foreground">
                       <T>Choose a bot and fill in the required fields to continue.</T>
@@ -431,17 +547,27 @@ export function BotMessagingPanel({
                   <Button
                     disabled={
                       busy ||
-                      !selectedBot ||
-                      (method !== "create" && !appId.trim()) ||
+                      !effectiveBot ||
+                      (method === "manual" && !appId.trim()) ||
                       (method === "manual" && !secret.trim())
                     }
                     onClick={() => {
-                      if (!selectedBot) return;
+                      if (!effectiveBot) return;
+                      if (platform === "feishu" && method === "quick") {
+                        quickAttempt.current = {
+                          botId: effectiveBot,
+                          existing: new Set(snapshot?.channels.map((channel) => channel.id) ?? []),
+                        };
+                      }
                       void run({
                         action: "begin",
                         platform,
-                        botId: selectedBot,
-                        ...(method !== "create" ? { appId: appId.trim() } : {}),
+                        botId: effectiveBot,
+                        ownerAgent: true,
+                        ...(platform === "feishu" && method === "quick"
+                          ? { quickConnect: true }
+                          : {}),
+                        ...(method === "manual" ? { appId: appId.trim() } : {}),
                         ...(method === "manual" ? { secret: secret.trim() } : {}),
                       });
                     }}
@@ -490,7 +616,8 @@ export function BotMessagingPanel({
                       </div>
                     </div>
                   ) : null}
-                  {setup.status === "waiting" || setup.status === "confirm" ? (
+                  {!setup.reactionsOnly &&
+                  (setup.status === "waiting" || setup.status === "confirm") ? (
                     <div className="space-y-3 rounded-lg border p-4">
                       {setup.status === "waiting" ? (
                         <>
@@ -568,12 +695,23 @@ export function BotMessagingPanel({
                     </p>
                   ) : setup.status === "expired" ? (
                     <p className="text-muted-foreground">
-                      <T>This setup expired. Cancel and start again.</T>
+                      {setup.reactionsOnly ? (
+                        <T>This setup expired. Cancel and start again.</T>
+                      ) : setup.platform === "feishu" ? (
+                        <T>
+                          This setup expired. Cancel and scan again to choose an existing app or
+                          create one.
+                        </T>
+                      ) : (
+                        <T>This setup expired. Cancel and start again.</T>
+                      )}
                     </p>
                   ) : setup.status === "failed" ? (
                     <div className="space-y-2">
                       <p className="text-muted-foreground">
-                        {setup.platform === "dingtalk" ? (
+                        {setup.reactionsOnly ? (
+                          <T>The request could not be completed. Please try again.</T>
+                        ) : setup.platform === "dingtalk" ? (
                           <T>
                             Check that the DingTalk internal app is published and Stream mode is
                             enabled, then try again.
@@ -585,13 +723,15 @@ export function BotMessagingPanel({
                           </T>
                         )}
                       </p>
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => void run({ action: "reset", setupId: setup.id })}
-                      >
-                        <T>Try again</T>
-                      </Button>
+                      {!setup.reactionsOnly ? (
+                        <Button
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void run({ action: "reset", setupId: setup.id })}
+                        >
+                          <T>Try again</T>
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                   <Button variant="outline" disabled={busy} onClick={refresh}>
@@ -669,6 +809,58 @@ function ActivityStatus({ state }: { state: BotMessagingChannel["activity"][numb
       return <T>Expired</T>;
   }
 }
+function ChannelCardWithDrafts(
+  props: Omit<
+    ComponentProps<typeof ChannelCard>,
+    "drafts" | "setDrafts" | "invalidateWriteAttempt"
+  >,
+) {
+  const [drafts, setDrafts] = useState<HandoffDrafts>({ note: "", reply: "" });
+  const attempts = useRef<
+    Partial<Record<"note" | "reply", { text: string; commandId: string; revision: number }>>
+  >({});
+
+  async function run(input: BotMessagingInput) {
+    const submitted = input.action === "write" ? drafts[input.kind] : null;
+    if (input.action === "write" && attempts.current[input.kind]?.text !== input.text) {
+      delete attempts.current[input.kind];
+    }
+    const attempt =
+      input.action === "write"
+        ? (attempts.current[input.kind] ??= {
+            text: input.text,
+            commandId: input.commandId,
+            revision: input.revision,
+          })
+        : null;
+    const saved = await props.run(
+      input.action === "write" && attempt
+        ? { ...input, commandId: attempt.commandId, revision: attempt.revision }
+        : input,
+    );
+    if (saved && input.action === "write" && attempts.current[input.kind] === attempt) {
+      delete attempts.current[input.kind];
+      setDrafts((current) =>
+        current[input.kind] === submitted ? { ...current, [input.kind]: "" } : current,
+      );
+    }
+    return saved;
+  }
+
+  return (
+    <ChannelCard
+      key={JSON.stringify([props.channel.revision, props.channel.modelRevision, props.endpoints])}
+      {...props}
+      run={run}
+      drafts={drafts}
+      setDrafts={setDrafts}
+      invalidateWriteAttempt={(kind) => {
+        delete attempts.current[kind];
+      }}
+    />
+  );
+}
+
 function ChannelCard({
   channel,
   environmentId,
@@ -677,8 +869,14 @@ function ChannelCard({
   bots,
   commands,
   busy,
+  setupPending,
+  reactionFinished,
+  authorizeReactions,
   run,
   openThread,
+  drafts,
+  setDrafts,
+  invalidateWriteAttempt,
 }: {
   channel: BotMessagingChannel;
   environmentId: EnvironmentId;
@@ -687,8 +885,14 @@ function ChannelCard({
   bots: readonly BotProfile[];
   commands: ReturnType<typeof useBotCommands>;
   busy: boolean;
+  setupPending: boolean;
+  reactionFinished: boolean;
+  authorizeReactions: () => void;
   run: (input: BotMessagingInput) => Promise<boolean>;
   openThread: () => void;
+  drafts: HandoffDrafts;
+  setDrafts: ComponentProps<typeof BotMessagingOwnerPanel>["setDrafts"];
+  invalidateWriteAttempt: ComponentProps<typeof BotMessagingOwnerPanel>["invalidateWriteAttempt"];
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -702,6 +906,7 @@ function ChannelCard({
     chosen?.kind,
     model.trim(),
     channel.revision,
+    channel.modelRevision ?? 0,
   ]);
   const target = { channelId: channel.id, revision: channel.revision };
   return (
@@ -726,60 +931,67 @@ function ChannelCard({
           <T>Connection status</T>: <ChannelStatus status={channel.status} />
         </span>
       </div>
-      <p className="text-xs text-muted-foreground">
-        <T>Last verified</T>: {new Date(channel.verifiedAt).toLocaleString()}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            void run({ action: channel.status === "disabled" ? "enable" : "disable", ...target })
-          }
-        >
-          {channel.status === "disabled" ? <T>Enable</T> : <T>Disable</T>}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || channel.status === "disabled"}
-          onClick={() => void run({ action: "reconnect", ...target })}
-        >
-          <T>Reconnect</T>
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || channel.status === "disabled"}
-          onClick={() => void run({ action: "test", ...target })}
-        >
-          <T>Test direct message</T>
-        </Button>
-        {channel.threadId ? (
-          <Button size="sm" variant="outline" onClick={openThread}>
-            <T>Open original thread</T>
+      {channel.awaitingFirstMessage ? (
+        channel.status === "disabled" ? null : (
+          <p className="text-sm">
+            <T>Welcome message sent. Reply in Feishu to test receiving messages.</T>
+          </p>
+        )
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          <T>Last verified</T>: {new Date(channel.verifiedAt).toLocaleString()}
+        </p>
+      )}
+      {!channel.awaitingFirstMessage && channel.ownerAgent ? (
+        <p className="text-sm">
+          <T>
+            Your direct messages use this bot’s Home Chat. Messages sent from Work Hub are not
+            automatically forwarded here.
+          </T>
+        </p>
+      ) : null}
+      {channel.platform === "feishu" && channel.reactionPermissionMissing ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          <T>Feishu needs permission for reactions. Text messages are unaffected.</T>
+        </p>
+      ) : null}
+      {reactionFinished ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          <T>Send your next direct message to test reactions.</T>
+        </p>
+      ) : null}
+      {!channel.awaitingFirstMessage && channel.ownerAgent ? (
+        channel.threadId ? (
+          <Button size="sm" onClick={openThread}>
+            <T>Open Home Chat</T>
           </Button>
-        ) : null}
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            <T>Home Chat will be available after your first message.</T>
+          </p>
+        )
+      ) : null}
+      {channel.platform === "feishu" &&
+      channel.reactionPermissionMissing &&
+      channel.ownerAgent &&
+      !channel.awaitingFirstMessage &&
+      channel.status !== "disabled" &&
+      channel.status !== "paused" ? (
         <Button
           size="sm"
-          variant="destructive-outline"
-          disabled={busy}
-          onClick={async () => {
-            if (
-              await (requestConfirmDialog(gt`Remove this messaging channel?`, {
-                variant: "destructive",
-              }) ?? Promise.resolve(false))
-            )
-              await run({ action: "remove", ...target });
-          }}
+          variant="outline"
+          disabled={busy || setupPending}
+          onClick={authorizeReactions}
         >
-          <T>Remove</T>
+          <T>Authorize Feishu reactions</T>
         </Button>
-      </div>
+      ) : null}
+      {!channel.awaitingFirstMessage && channel.access.some((item) => item.state === "pending") ? (
+        <AccessSection channel={channel} environmentId={environmentId} busy={busy} run={run} />
+      ) : null}
       <details className="rounded-lg border p-3">
         <summary className="cursor-pointer font-medium">
-          <T>Owner direct messages</T>
+          <T>Manage channel</T>
           {channel.owner.deviceRequest ? (
             <>
               {" "}
@@ -793,183 +1005,333 @@ function ChannelCard({
             </>
           ) : null}
         </summary>
-        <BotMessagingOwnerPanel
-          key={`${channel.id}:${channel.revision}:${channel.owner.revision}`}
-          channel={channel}
-          environmentId={environmentId}
-          bots={bots}
-          commands={commands}
-          busy={busy}
-          run={run}
-        />
-      </details>
-      <AccessSection channel={channel} environmentId={environmentId} busy={busy} run={run} />
-      {channel.platform === "feishu" ? (
-        <div className="space-y-2 rounded-lg border p-3 text-xs">
-          <label className="flex items-start gap-2">
-            <Checkbox
-              checked={channel.media}
-              disabled={busy}
-              onCheckedChange={(checked) =>
-                void run({
-                  action: "media",
-                  ...target,
-                  expectedEnabled: channel.media,
-                  enabled: checked === true,
-                })
-              }
-            />
-            <span>
-              <T>Allow private Feishu images and files</T>
-            </span>
-          </label>
-          <p className="text-muted-foreground">
-            <T>
-              Off by default. An administrator must grant im:message:readonly for media. Images and
-              files up to 2 MiB appear in the thread only. Audio is not processed; send text
-              instead.
-            </T>
-          </p>
-        </div>
-      ) : null}
-      <details className="rounded-lg border p-3">
-        <summary className="cursor-pointer font-medium">
-          <T>AI replies</T> · {channel.model ? <T>On</T> : <T>Off</T>}
-        </summary>
-        <div className="mt-3 space-y-3">
-          <p className="text-xs text-muted-foreground">
-            <T>
-              Direct message tests are free and do not use AI. AI replies send message text to the
-              selected API and may cost money. The model cannot use tools.
-            </T>
-          </p>
-          <label className="block space-y-1">
-            <span className="text-xs">
-              <T>Endpoint</T>
-            </span>
-            <Select
-              value={endpoint || null}
-              disabled={endpoints.length === 0}
-              items={endpoints.map((item) => ({
-                value: item.instanceId,
-                label: `${item.instanceId} · ${item.baseUrl}`,
-              }))}
-              onValueChange={(value) => {
-                setConsent(null);
-                setEndpoint(value ?? "");
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={gt`Select an endpoint`} />
-              </SelectTrigger>
-              <SelectPopup>
-                {endpoints.map((item) => (
-                  <SelectItem key={item.instanceId} value={item.instanceId}>
-                    {item.instanceId} · {item.baseUrl}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </label>
-          {endpoints.length === 0 ? (
-            <div role="status" className="space-y-2 text-xs text-muted-foreground">
-              <p>
-                <T>
-                  No direct model provider is available. Configure a text generator in Providers
-                  first.
-                </T>
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  void navigate({ to: "/settings/providers", search: { environmentId } })
-                }
-              >
-                <T>Open Providers</T>
-              </Button>
-            </div>
-          ) : null}
-          <label className="block space-y-1">
-            <span className="text-xs">
-              <T>Model</T>
-            </span>
-            <Input
-              value={model}
-              onChange={(event) => {
-                setConsent(null);
-                setModel(event.target.value);
-              }}
-            />
-          </label>
-          <label className="flex items-start gap-2 text-xs">
-            <Checkbox
-              checked={consent === consentKey}
-              disabled={!chosen || !model.trim()}
-              onCheckedChange={(checked) => setConsent(checked === true ? consentKey : null)}
-            />
-            <span>
-              <T>I agree to send message text to this API and understand that charges may apply.</T>
-            </span>
-          </label>
+        <div className="mt-3 space-y-4">
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={busy || !chosen || !model.trim() || consent !== consentKey}
-              onClick={() => {
-                if (chosen)
-                  void run({
-                    action: "configure",
-                    ...target,
-                    model: { ...chosen, model: model.trim() },
-                  });
-              }}
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void run({
+                  action: channel.status === "disabled" ? "enable" : "disable",
+                  ...target,
+                })
+              }
             >
-              <T>Enable AI replies</T>
+              {channel.status === "disabled" ? <T>Enable</T> : <T>Disable</T>}
             </Button>
-            {channel.model ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || channel.status === "disabled"}
+              onClick={() => void run({ action: "reconnect", ...target })}
+            >
+              <T>Reconnect</T>
+            </Button>
+            {!channel.awaitingFirstMessage ? (
               <Button
                 size="sm"
                 variant="outline"
-                disabled={busy}
-                onClick={() => void run({ action: "configure", ...target, model: null })}
+                disabled={busy || channel.status === "disabled"}
+                onClick={() => void run({ action: "test", ...target })}
               >
-                <T>Turn off AI replies</T>
+                <T>Test direct message</T>
               </Button>
             ) : null}
+            {!channel.awaitingFirstMessage && !channel.ownerAgent && channel.threadId ? (
+              <Button size="sm" variant="outline" onClick={openThread}>
+                <T>Open original thread</T>
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="destructive-outline"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await (requestConfirmDialog(gt`Remove this messaging channel?`, {
+                    variant: "destructive",
+                  }) ?? Promise.resolve(false))
+                )
+                  await run({ action: "remove", ...target });
+              }}
+            >
+              <T>Remove</T>
+            </Button>
           </div>
-        </div>
-      </details>
-      {channel.activity.length ? (
-        <details className="rounded-lg border p-3">
-          <summary className="cursor-pointer font-medium">
-            <T>Recent activity</T>
-          </summary>
-          <div className="mt-2 divide-y">
-            {channel.activity.map((entry) => (
-              <div
-                key={entry.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-              >
-                <span>
-                  {entry.direction === "in" ? <T>Incoming</T> : <T>Outgoing</T>} ·{" "}
-                  <ActivityStatus state={entry.state} /> · {new Date(entry.at).toLocaleString()}
-                </span>
-                {entry.retryable ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => void run({ action: "resend", ...target, deliveryId: entry.id })}
-                  >
-                    <T>Resend</T>
-                  </Button>
+          {!channel.awaitingFirstMessage ? (
+            <>
+              <div className="space-y-2 rounded-lg border p-3">
+                <label className="flex items-start gap-2">
+                  <Checkbox
+                    checked={channel.ownerAgent === true}
+                    disabled={
+                      busy ||
+                      channel.owner.human ||
+                      channel.status === "disabled" ||
+                      channel.status === "paused"
+                    }
+                    onCheckedChange={(checked) =>
+                      void run({
+                        action: "owner-agent",
+                        ...target,
+                        ownerRevision: channel.owner.revision,
+                        enabled: checked === true,
+                      })
+                    }
+                  />
+                  <span className="font-medium">
+                    <T>Use the bot’s agent for my direct messages</T>
+                  </span>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  {channel.model ? (
+                    <>
+                      <T>When off, your direct messages use the configured text-only API.</T>{" "}
+                      {channel.model.instanceId} · {channel.model.model}
+                    </>
+                  ) : (
+                    <T>When off, there are no replies unless a text-only API is configured.</T>
+                  )}
+                </p>
+                {channel.owner.human ? (
+                  <p className="text-xs text-muted-foreground">
+                    <T>Resume the bot to change this setting.</T>
+                  </p>
                 ) : null}
               </div>
-            ))}
-          </div>
-        </details>
-      ) : null}
+              <details className="rounded-lg border p-3">
+                <summary className="cursor-pointer font-medium">
+                  <T>Owner direct messages</T>
+                  {channel.owner.deviceRequest ? (
+                    <>
+                      {" "}
+                      · <T>Device request</T>
+                    </>
+                  ) : null}
+                  {channel.owner.draft ? (
+                    <>
+                      {" "}
+                      · <T>Review bot draft</T>
+                    </>
+                  ) : null}
+                </summary>
+                <BotMessagingOwnerPanel
+                  key={`${channel.id}:${channel.revision}:${channel.owner.revision}`}
+                  channel={channel}
+                  environmentId={environmentId}
+                  bots={bots}
+                  commands={commands}
+                  busy={busy}
+                  run={run}
+                  drafts={drafts}
+                  setDrafts={setDrafts}
+                  invalidateWriteAttempt={invalidateWriteAttempt}
+                />
+              </details>
+              {!channel.access.some((item) => item.state === "pending") ? (
+                <details>
+                  <summary className="cursor-pointer font-medium">
+                    <T>Access requests</T>
+                  </summary>
+                  <div className="mt-2">
+                    <AccessSection
+                      channel={channel}
+                      environmentId={environmentId}
+                      busy={busy}
+                      run={run}
+                    />
+                  </div>
+                </details>
+              ) : null}
+              {channel.ownerAgent ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>Files are not supported in agent mode.</T>
+                </p>
+              ) : channel.platform === "feishu" ? (
+                <div className="space-y-2 rounded-lg border p-3 text-xs">
+                  <label className="flex items-start gap-2">
+                    <Checkbox
+                      checked={channel.media}
+                      disabled={busy}
+                      onCheckedChange={(checked) =>
+                        void run({
+                          action: "media",
+                          ...target,
+                          expectedEnabled: channel.media,
+                          enabled: checked === true,
+                        })
+                      }
+                    />
+                    <span>
+                      <T>Allow private Feishu images and files</T>
+                    </span>
+                  </label>
+                  <p className="text-muted-foreground">
+                    <T>
+                      Off by default. An administrator must grant im:message:readonly for media.
+                      Images and files up to 2 MiB appear in the thread only. Audio is not
+                      processed; send text instead.
+                    </T>
+                  </p>
+                </div>
+              ) : null}
+              <details className="rounded-lg border p-3">
+                <summary className="cursor-pointer font-medium">
+                  <T>Text-only replies</T> · {channel.model ? <T>On</T> : <T>Off</T>}
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Text-only replies are for authorized members and assistants, and for your
+                      direct messages when the bot’s agent is off. Text is sent to the selected API
+                      and may cost money. This model cannot use tools.
+                    </T>
+                  </p>
+                  <label className="block space-y-1">
+                    <span className="text-xs">
+                      <T>Endpoint</T>
+                    </span>
+                    <Select
+                      value={endpoint || null}
+                      disabled={endpoints.length === 0}
+                      items={endpoints.map((item) => ({
+                        value: item.instanceId,
+                        label: `${item.instanceId} · ${item.baseUrl}`,
+                      }))}
+                      onValueChange={(value) => {
+                        setConsent(null);
+                        setEndpoint(value ?? "");
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder={gt`Select an endpoint`} />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {endpoints.map((item) => (
+                          <SelectItem key={item.instanceId} value={item.instanceId}>
+                            {item.instanceId} · {item.baseUrl}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </label>
+                  {endpoints.length === 0 ? (
+                    <div role="status" className="space-y-2 text-xs text-muted-foreground">
+                      <p>
+                        <T>No text-only API is configured.</T>
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void navigate({ to: "/settings/providers", search: { environmentId } })
+                        }
+                      >
+                        <T>Open Providers</T>
+                      </Button>
+                    </div>
+                  ) : null}
+                  <label className="block space-y-1">
+                    <span className="text-xs">
+                      <T>Model</T>
+                    </span>
+                    <Input
+                      value={model}
+                      onChange={(event) => {
+                        setConsent(null);
+                        setModel(event.target.value);
+                      }}
+                    />
+                  </label>
+                  <label className="flex items-start gap-2 text-xs">
+                    <Checkbox
+                      checked={consent === consentKey}
+                      disabled={!chosen || !model.trim()}
+                      onCheckedChange={(checked) =>
+                        setConsent(checked === true ? consentKey : null)
+                      }
+                    />
+                    <span>
+                      <T>
+                        I agree to send message text to this API and understand that charges may
+                        apply.
+                      </T>
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={busy || !chosen || !model.trim() || consent !== consentKey}
+                      onClick={() => {
+                        if (chosen)
+                          void run({
+                            action: "configure",
+                            ...target,
+                            modelRevision: channel.modelRevision ?? 0,
+                            model: { ...chosen, model: model.trim() },
+                          });
+                      }}
+                    >
+                      <T>Enable AI replies</T>
+                    </Button>
+                    {channel.model ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void run({
+                            action: "configure",
+                            ...target,
+                            modelRevision: channel.modelRevision ?? 0,
+                            model: null,
+                          })
+                        }
+                      >
+                        <T>Turn off AI replies</T>
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </details>
+              {channel.activity.length ? (
+                <details className="rounded-lg border p-3">
+                  <summary className="cursor-pointer font-medium">
+                    <T>Recent activity</T>
+                  </summary>
+                  <div className="mt-2 divide-y">
+                    {channel.activity.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+                      >
+                        <span>
+                          {entry.direction === "in" ? <T>Incoming</T> : <T>Outgoing</T>} ·{" "}
+                          <ActivityStatus state={entry.state} /> ·{" "}
+                          {new Date(entry.at).toLocaleString()}
+                        </span>
+                        {entry.retryable ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() =>
+                              void run({ action: "resend", ...target, deliveryId: entry.id })
+                            }
+                          >
+                            <T>Resend</T>
+                          </Button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </details>
     </div>
   );
 }

@@ -134,7 +134,8 @@ export const makeChannelAlerts = Effect.gen(function* () {
                 if (tables.length === 2) {
                   const [count] = yield* sql<{
                     count: number;
-                  }>`SELECT COUNT(*) AS count FROM bot_work_workers w JOIN bot_work b ON b.id=w.work_id WHERE b.bot_id=${row.bot_id} AND w.state='failed'`;
+                  }>`SELECT COUNT(*) AS count FROM bot_worker_current w JOIN bot_work b ON b.id=w.work_id
+                    WHERE b.bot_id=${row.bot_id} AND w.state='failed' AND w.invalidated=0`;
                   failed = count!.count;
                 }
                 parts.push(`巡检：等待您决定 ${counts!.waiting} 项，执行失败 ${failed} 项。`);

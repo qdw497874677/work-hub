@@ -717,6 +717,149 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   return { cwd, events, started, steered, steeredSelections, interrupted, layer, startFirstTurn };
 });
 
+it.effect.each([true, false])("isolates IM turns in both directions (active IM: %s)", (activeIm) =>
+  Effect.gen(function* () {
+    const { started, steered, interrupted, layer, startFirstTurn } =
+      yield* nextTurnSelectionHarness(
+        `im-isolation-${activeIm}`,
+        true,
+        true,
+        Effect.void,
+        true,
+        undefined,
+      );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      let active = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      if (activeIm) {
+        active = { ...active, userMessageId: MessageId.make("bot-im:first") };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("mark-im-run"),
+              type: "run.updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: active,
+            },
+          ],
+        });
+      }
+      const incomingId = MessageId.make(activeIm ? "message:local" : "bot-im:incoming");
+      const send = {
+        type: "message.dispatch" as const,
+        threadId,
+        messageId: incomingId,
+        text: "separate input",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" as const },
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      };
+      yield* orchestrator.dispatch({
+        ...send,
+        commandId: CommandId.make("auto"),
+        deliveryIntent: "auto",
+      });
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === incomingId,
+      )!;
+      assert.equal(queued.status, "queued");
+      assert.isUndefined(queued.steerWhenReadyRunId);
+      for (const intent of ["steer", "restart"] as const) {
+        const error = yield* orchestrator
+          .dispatch({
+            ...send,
+            commandId: CommandId.make(`explicit-${intent}`),
+            messageId: MessageId.make(activeIm ? `message:${intent}` : `bot-im:${intent}`),
+            deliveryIntent: intent,
+          })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "OrchestratorDispatchError");
+        const direct = yield* orchestrator
+          .dispatch({
+            ...send,
+            commandId: CommandId.make(`direct-${intent}`),
+            messageId: MessageId.make(
+              activeIm ? `message:direct-${intent}` : `bot-im:direct-${intent}`,
+            ),
+            dispatchMode: {
+              type: intent === "steer" ? "steer_active" : "restart_active",
+              targetRunId: active.id,
+            },
+          })
+          .pipe(Effect.flip);
+        assert.equal(direct._tag, "OrchestratorDispatchError");
+      }
+      const promotionError = yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: queued.id,
+          targetRunId: active.id,
+        })
+        .pipe(Effect.flip);
+      assert.equal(promotionError._tag, "OrchestratorDispatchError");
+      if (!activeIm) {
+        const editError = yield* orchestrator
+          .dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit"),
+            threadId,
+            runId: queued.id,
+            text: "replacement",
+          })
+          .pipe(Effect.flip);
+        assert.equal(editError._tag, "OrchestratorCommandRejectedError");
+      } else {
+        yield* orchestrator.dispatch({
+          ...send,
+          commandId: CommandId.make("notice"),
+          messageId: MessageId.make("message:notice"),
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "delegated_task", taskIds: [] },
+            outcome: "updated",
+            summary: "A task finished",
+          },
+        });
+        const resend = yield* orchestrator
+          .dispatch({
+            ...send,
+            commandId: CommandId.make("resend"),
+            messageId: active.userMessageId,
+          })
+          .pipe(Effect.flip);
+        assert.equal(resend._tag, "OrchestratorDispatchError");
+        for (const key of [
+          "manualContinuationOfRunId",
+          "restartContinuationOfRunId",
+          "usageLimitContinuationOfRunId",
+        ] as const) {
+          const continuation = yield* orchestrator
+            .dispatch({
+              ...send,
+              commandId: CommandId.make(`continue-${key}`),
+              messageId: MessageId.make(`message:continue-${key}`),
+              [key]: active.id,
+            })
+            .pipe(Effect.flip);
+          assert.equal(continuation._tag, "OrchestratorDispatchError");
+        }
+      }
+      yield* worker.drain();
+      assert.lengthOf(started, 1);
+      assert.deepEqual(steered, []);
+      assert.deepEqual(interrupted, []);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect.each([
   { notice: "delegated task question", goal: null, steers: true },
   { notice: "delegated task question", goal: null, steers: false, summary: "/review is ready" },

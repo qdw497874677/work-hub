@@ -124,6 +124,8 @@ export const makeBotThreads = Effect.gen(function* () {
       readonly messageId: MessageId;
       readonly text: string;
       readonly attachments: ThreadManagement.ThreadManagementSendInput["attachments"];
+      readonly modelSelection?: BotProfile["modelSelection"];
+      readonly freshContext?: boolean;
       readonly senderThreadId?: ThreadId;
       readonly createdBy: "user" | "agent" | "system";
     }) {
@@ -190,20 +192,39 @@ export const makeBotThreads = Effect.gen(function* () {
           candidate.status === "completed" &&
           !candidate.streaming,
       );
+      const strictFinal = threadId.startsWith("bot-im:") || messageId.startsWith("bot-im:");
       const item = (() => {
         if (terminal === undefined) return undefined;
-        if (terminal.resultMessageId !== undefined) {
+        if (terminal.resultMessageId != null) {
           const matching = nonAsyncCompleted.filter(
             (candidate) => candidate.messageId === terminal.resultMessageId,
           );
-          return matching.length === 1 ? matching[0] : undefined;
+          if (matching.length !== 1) return undefined;
+          const matched = matching[0];
+          if (strictFinal && matched?.phase !== "final_answer") {
+            return matched?.phase == null && nonAsyncCompleted.length === 1 ? matched : undefined;
+          }
+          if (
+            strictFinal &&
+            nonAsyncCompleted.filter((candidate) => candidate.phase === "final_answer").length !== 1
+          )
+            return undefined;
+          return matched;
         }
         const nonEmpty = nonAsyncCompleted.filter(
           (candidate) => candidate.textOmitted || candidate.text.trim().length > 0,
         );
+        if (strictFinal) {
+          const finalAnswers = nonAsyncCompleted.filter(
+            (candidate) => candidate.phase === "final_answer",
+          );
+          if (finalAnswers.length > 0)
+            return finalAnswers.length === 1 ? finalAnswers[0] : undefined;
+          return nonAsyncCompleted.length === 1 && nonAsyncCompleted[0]?.phase == null
+            ? nonAsyncCompleted[0]
+            : undefined;
+        }
         const finalAnswers = nonEmpty.filter((candidate) => candidate.phase === "final_answer");
-        if (threadId.startsWith("bot-im:"))
-          return finalAnswers.length === 1 ? finalAnswers[0] : undefined;
         const candidates = finalAnswers.length > 0 ? finalAnswers : nonEmpty;
         return candidates.toSorted((left, right) => right.ordinal - left.ordinal)[0];
       })();
@@ -217,9 +238,7 @@ export const makeBotThreads = Effect.gen(function* () {
                   message.role === "assistant",
               )?.text ?? null)
             : item.text
-          : !threadId.startsWith("bot-im:") &&
-              terminal !== undefined &&
-              terminal.resultMessageId === undefined
+          : !strictFinal && terminal !== undefined && terminal.resultMessageId === undefined
             ? (records.messages
                 .filter(
                   (message) =>

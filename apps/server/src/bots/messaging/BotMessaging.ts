@@ -33,6 +33,8 @@ import { dingTalkTransport } from "./DingTalk.ts";
 import { makeChannelAccess } from "./ChannelAccess.ts";
 import { makeChannelOwner } from "./ChannelOwner.ts";
 import { makeChannelAlerts } from "./ChannelAlerts.ts";
+import { makeChannelReactions } from "./ChannelReactions.ts";
+import { makeChannelLocalDispatch } from "./ChannelLocalTurns.ts";
 
 type Activity = BotMessagingChannel["activity"][number];
 const model = Schema.fromJsonString(BotMessagingModel);
@@ -54,7 +56,12 @@ const startLoop = Effect.fn("BotMessaging.startLoop")(function* (
 export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
   profiles: Pick<
     BotProfiles["Service"],
-    "requireActive" | "readEnabled" | "requireEnabled" | "withAdmission" | "createLocked"
+    | "requireActive"
+    | "readEnabled"
+    | "requireEnabled"
+    | "withAdmission"
+    | "createLocked"
+    | "openChatLocked"
   >,
   native: Effect.Success<typeof makeBotThreads>,
   notify: Effect.Effect<void>,
@@ -71,14 +78,14 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
   const owner = yield* makeChannelOwner;
   const alerts = yield* makeChannelAlerts;
   const received = yield* Queue.sliding<void>(1);
+  const signal = Queue.offer(received, undefined).pipe(Effect.asVoid);
   const setup = yield* makeChannelSetup({
     profiles,
     transports,
     notify,
+    onReady: signal,
     receive: (id, revision, message) =>
-      inbox
-        .receive(id, revision, message)
-        .pipe(Effect.andThen(Queue.offer(received, undefined)), Effect.asVoid),
+      profiles.withAdmission(inbox.receive(id, revision, message)).pipe(Effect.andThen(signal)),
   });
   const reconcile = yield* makeChannelDispatch(profiles, native, inbox, setup.download);
   const delivery = yield* makeChannelDelivery(setup, notify);
@@ -88,14 +95,18 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
   yield* delivery.resume.pipe(Effect.orDie);
   yield* refresh;
   const deliver = yield* startLoop(delivery.deliver());
+  const reactions = yield* makeChannelReactions(setup);
+  const react = yield* startLoop(reactions());
   const wakeAlerts = yield* startLoop(alerts.tick().pipe(Effect.tap(() => deliver)));
   const wake = yield* startLoop(
     reconcile().pipe(
+      Effect.tap(() => react),
       Effect.tap((delay) => (delay === 0 ? notify : Effect.void)),
       Effect.tap(() => deliver),
     ),
   );
-  const changed = Effect.all([notify, wake, wakeAlerts, deliver], { discard: true });
+  const changed = Effect.all([react, notify, wake, wakeAlerts, deliver], { discard: true });
+  const dispatchLocal = yield* makeChannelLocalDispatch(profiles, native, wake);
   yield* Queue.take(received).pipe(Effect.andThen(changed), Effect.forever, Effect.forkScoped);
 
   const snapshot = Effect.fn("BotMessaging.snapshot")(function* (session: string) {
@@ -103,8 +114,21 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
     const setupInfo = yield* setup.snapshot(session);
     const now = yield* Clock.currentTimeMillis;
     const rows = yield* sql<
-      ChannelRow & { paused: number }
-    >`SELECT c.*, (b.paused OR b.archived_at IS NOT NULL) AS paused
+      ChannelRow & {
+        model_revision: number;
+        paused: number;
+        opened_thread: ChannelRow["thread_id"];
+      }
+    >`SELECT c.*, (b.paused OR b.archived_at IS NOT NULL) AS paused,
+      CASE WHEN c.owner_agent=1 THEN (
+        SELECT h.thread_id FROM bot_chats h JOIN orchestration_v2_projection_threads t ON t.thread_id=h.thread_id
+        WHERE h.bot_id=b.id AND h.kind='home' AND h.thread_id=b.home_thread_id
+          AND c.verified_at>0 AND c.tenant_id!='' AND t.archived_at IS NULL AND t.deleted_at IS NULL
+      ) ELSE (SELECT t.thread_id FROM bot_im_inbox i
+        JOIN orchestration_v2_projection_threads t ON t.thread_id=i.thread_id
+        WHERE i.channel_id=c.id AND i.route_id IS NULL AND i.assistant_id IS NULL
+          AND t.deleted_at IS NULL AND i.thread_id=c.thread_id
+        ORDER BY i.received_at DESC,i.rowid DESC LIMIT 1) END AS opened_thread
       FROM bot_im_channels c JOIN bot_profiles b ON b.id = c.bot_id WHERE c.removed = 0 AND b.deleted_at IS NULL
       ORDER BY c.verified_at DESC`;
     const channels = yield* Effect.forEach(rows, (row) =>
@@ -126,14 +150,20 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
         return {
           id: row.id,
           revision: row.revision,
+          modelRevision: row.model_revision,
           botId: row.bot_id,
           platform: row.platform,
           appId: row.app_id,
           sender: `•••${row.sender_id.slice(-4)}`,
           status,
           verifiedAt: DateTime.formatIso(DateTime.makeUnsafe(row.verified_at)),
+          ...(!row.tenant_id ? { awaitingFirstMessage: true as const } : {}),
+          ...(setup.reactionPermissionMissing(row.id)
+            ? { reactionPermissionMissing: true as const }
+            : {}),
+          ...(row.owner_agent ? { ownerAgent: true as const } : {}),
           model: row.model_json ? yield* Schema.decodeEffect(model)(row.model_json) : null,
-          threadId: row.thread_id,
+          threadId: row.opened_thread,
           media: Boolean(row.media),
           access: yield* access.snapshot(row.id),
           owner: yield* owner.snapshot(row),
@@ -172,6 +202,17 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
         reason: "forbidden",
         detail: "Manage messaging channels from a paired owner session.",
       });
+    if (
+      "channelId" in input &&
+      input.action !== "remove" &&
+      input.action !== "disable" &&
+      input.action !== "enable" &&
+      input.action !== "reconnect"
+    ) {
+      const [pending] =
+        yield* sql`SELECT 1 FROM bot_im_channels WHERE id=${input.channelId} AND tenant_id=''`;
+      if (pending) return yield* stale;
+    }
     // Revoke under the same lock as native publication; a later turn check cannot undo an attachment.
     if (input.action === "approve-draft") {
       yield* profiles.withAdmission(owner.approveDraft(input, profiles.createLocked));
@@ -183,7 +224,7 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
       const changed = yield* profiles.withAdmission(
         Effect.gen(function* () {
           return yield* sql`UPDATE bot_im_channels SET media=${Number(input.enabled)},media_after=${yield* Clock.currentTimeMillis}
-        WHERE id=${input.channelId} AND revision=${input.revision} AND removed=0 AND platform='feishu'
+        WHERE id=${input.channelId} AND revision=${input.revision} AND removed=0 AND platform='feishu' AND owner_agent=0
           AND media=${Number(input.expectedEnabled)}
           AND EXISTS (SELECT 1 FROM bot_profiles b WHERE b.id=bot_im_channels.bot_id AND b.deleted_at IS NULL AND b.archived_at IS NULL AND b.paused=0)
           RETURNING id`;
@@ -206,23 +247,26 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
               )
                 return yield* stale;
             }
-            const changed =
-              yield* sql`UPDATE bot_im_channels SET model_json = ${encoded}, revision = revision + 1
+            const changed = yield* sql`UPDATE bot_im_channels SET model_json = ${encoded}
           WHERE id = ${input.channelId} AND revision = ${input.revision} AND removed = 0
+            AND model_revision = ${input.modelRevision ?? 0}
             AND EXISTS(SELECT 1 FROM bot_profiles b WHERE b.id = bot_im_channels.bot_id AND b.deleted_at IS NULL AND b.paused = 0 AND b.archived_at IS NULL)
           RETURNING id`;
             if (!changed.length) return yield* stale;
           }),
         ),
       );
-      yield* setup.refresh;
     } else if (input.action === "resend") {
       yield* delivery.resend(input);
-    } else if (
-      input.action === "disable" ||
-      input.action === "remove" ||
-      input.action === "confirm"
-    ) {
+    } else if (input.action === "disable" || input.action === "remove") {
+      yield* setup.withClosing(
+        input,
+        session,
+        reactions
+          .cleanup(input.channelId, input.revision)
+          .pipe(Effect.andThen(profiles.withAdmission(setup.command(input, session)))),
+      );
+    } else if (input.action === "confirm") {
       yield* profiles.withAdmission(setup.command(input, session));
     } else if (input.action !== "read") {
       yield* setup.command(input, session);
@@ -232,6 +276,7 @@ export const makeBotMessaging = Effect.fn("BotMessaging.make")(function* (
   }, Effect.mapError(safe));
   return {
     command,
+    dispatchLocal,
     wake,
     wakeAlerts,
     refresh: refresh.pipe(Effect.andThen(wake), Effect.andThen(wakeAlerts)),

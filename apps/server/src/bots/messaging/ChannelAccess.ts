@@ -93,6 +93,10 @@ export const makeChannelAccess = Effect.gen(function* () {
     return rows.length > 0;
   }, Effect.mapError(unavailable));
 
+  const expire = Effect.fn("ChannelAccess.expire")(function* (now: number) {
+    yield* sql`UPDATE bot_im_inbox SET state='expired', text='' WHERE state='received' AND expires_at<=${now}`;
+  }, Effect.mapError(unavailable));
+
   const setThread = Effect.fn("ChannelAccess.setThread")(function* (
     id: string,
     threadId: ThreadId | null,
@@ -175,5 +179,5 @@ export const makeChannelAccess = Effect.gen(function* () {
     Effect.mapError((error) => (error === stale ? stale : unavailable())),
   );
 
-  return { resolve, reserve, setThread, snapshot, decide };
+  return { resolve, reserve, expire, setThread, snapshot, decide };
 });

@@ -52,6 +52,8 @@ export function restartContinuationBlocked(
   settled: boolean,
 ): boolean {
   const { thread } = projection;
+  // An IM turn is authorized for one reservation, not a new server-created prompt.
+  if (source.userMessageId?.startsWith("bot-im:")) return true;
   if (
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||

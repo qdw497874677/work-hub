@@ -3074,6 +3074,149 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
+  it.live.each(["im", "local", "im-kept"] as const)(
+    "queued provider switch excludes dropped IM history by origin (%s)",
+    (origin) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace(`queued-im-${origin}`);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const queuedThreadId = ThreadId.make(`bot-chat-${"b".repeat(64)}`);
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Earlier answer", 2: "", 3: "Held answer", 4: "Answer" },
+            capturedTurns,
+            interruptedRunOrdinals: new Set([2]),
+            promptDroppedRunOrdinals: new Set(origin === "im-kept" ? [] : [2]),
+            holdRunOrdinal: 3,
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 4: "Answer" },
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const waitForRun = (ordinal: number, status: "completed" | "interrupted") =>
+            orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.threadId === queuedThreadId &&
+                  event.payload.ordinal === ordinal &&
+                  event.payload.status === status,
+              ),
+              Stream.runHead,
+              Effect.andThen(worker.drain()),
+            );
+          const send = (key: string, text: string, selection: ModelSelection, queued = false) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:queued-im:${key}`),
+              threadId: queuedThreadId,
+              messageId: MessageId.make(`message:queued-im:${key}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection: selection,
+              dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("command:queued-im:create"),
+            threadId: queuedThreadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: "Queued Home switch",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* send("initial", "Earlier successful request", CODEX_MODEL_SELECTION);
+          yield* waitForRun(1, "completed");
+          yield* send("source", "Dropped IM request", CODEX_MODEL_SELECTION);
+          yield* waitForRun(2, "interrupted");
+          const stopped = yield* orchestrator.getThreadProjection(queuedThreadId);
+          const source = stopped.runs.find((run) => run.ordinal === 2)!;
+          if (origin !== "local") {
+            const item = stopped.turnItems.find(
+              (candidate) =>
+                candidate.type === "user_message" && candidate.messageId === source.userMessageId,
+            );
+            if (item?.type !== "user_message") return yield* Effect.die("Missing user item");
+            const now = yield* DateTime.now;
+            const messageId = MessageId.make("bot-im:queued-original");
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("event:queued-im:run"),
+                  type: "run.updated",
+                  threadId: queuedThreadId,
+                  runId: source.id,
+                  providerInstanceId: source.providerInstanceId,
+                  occurredAt: now,
+                  payload: { ...source, userMessageId: messageId },
+                },
+                {
+                  id: EventId.make("event:queued-im:item"),
+                  type: "turn-item.updated",
+                  threadId: queuedThreadId,
+                  runId: source.id,
+                  providerInstanceId: source.providerInstanceId,
+                  occurredAt: now,
+                  payload: { ...item, messageId },
+                },
+              ],
+            });
+          }
+          yield* send("hold", "Still working", CODEX_MODEL_SELECTION);
+          yield* Deferred.await(started);
+          yield* send("target", "Continue", CLAUDE_MODEL_SELECTION, true);
+          const pending = yield* orchestrator.getThreadProjection(queuedThreadId);
+          assert.equal(pending.runs.at(-1)?.status, "queued");
+          yield* Deferred.succeed(release, undefined);
+          yield* waitForRun(3, "completed");
+          yield* waitForRun(4, "completed");
+          const target = (yield* Ref.get(capturedTurns)).at(-1)!;
+          assert.equal(target.driver, CLAUDE_DRIVER);
+          assert.include(target.text, "Earlier successful request");
+          if (origin === "im") assert.notInclude(target.text, "Dropped IM request");
+          else assert.include(target.text, "Dropped IM request");
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: `queued-im-${origin}`,
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              registry,
+            ),
+          ),
+        );
+      }),
+  );
+
   it.live.each(
     (
       [
@@ -5835,95 +5978,187 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  it.effect("resends a stopped request the provider dropped once its session closed", () =>
-    Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("stopped-request-dropped");
-      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
-        makeTestAdapter({
-          instanceId: CODEX_MODEL_SELECTION.instanceId,
-          driver: CODEX_DRIVER,
-          capabilities: CodexProviderCapabilitiesV2,
-          modelSelection: CODEX_MODEL_SELECTION,
-          responseByRunOrdinal: { 1: "hello", 2: "", 3: "Answer." },
-          capturedTurns,
-          interruptedRunOrdinals: new Set([2]),
-          // Stopped before its first checkpoint: the provider never kept run 2.
-          nativeTurnKept: (nativeTurnId) => !nativeTurnId.endsWith(":2"),
-        }),
-      ]);
+  it.effect.each([
+    { origin: "local", fallback: false, status: "interrupted", switched: false },
+    { origin: "im", fallback: false, status: "interrupted", switched: false },
+    { origin: "local", fallback: true, status: "interrupted", switched: false },
+    { origin: "im", fallback: true, status: "interrupted", switched: false },
+    { origin: "im", fallback: true, status: "failed", switched: false },
+    { origin: "im", fallback: true, status: "cancelled", switched: false },
+    { origin: "im-kept", fallback: true, status: "interrupted", switched: false },
+    { origin: "im", fallback: false, status: "interrupted", switched: true },
+    { origin: "local", fallback: false, status: "interrupted", switched: true },
+    { origin: "im-kept", fallback: false, status: "interrupted", switched: true },
+  ])(
+    "recovers dropped requests by origin ($origin, fallback=$fallback, $status, switched=$switched)",
+    ({ origin, fallback, status, switched }) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("stopped-request-dropped");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failResumeOnce = yield* Ref.make(false);
+        const nativeThreadGeneration = yield* Ref.make(0);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "hello", 2: "", 3: "Answer." },
+            capturedTurns,
+            interruptedRunOrdinals: new Set(status === "interrupted" ? [2] : []),
+            failedRunOrdinals: new Set(status === "failed" ? [2] : []),
+            cancelledRunOrdinals: new Set(status === "cancelled" ? [2] : []),
+            promptDroppedRunOrdinals: new Set(
+              status !== "interrupted" || (switched && origin !== "im-kept") ? [2] : [],
+            ),
+            failResumeOnce,
+            nativeThreadGeneration,
+            // The kept control retained its request; other interrupted turns did not.
+            nativeTurnKept: (nativeTurnId) => origin === "im-kept" || !nativeTurnId.endsWith(":2"),
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 3: "Answer." },
+            capturedTurns,
+          }),
+        ]);
 
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const testThreadId = ThreadId.make("thread:stopped-request-dropped");
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:stopped-request-dropped:create"),
-          threadId: testThreadId,
-          projectId,
-          title: "Stopped request dropped",
-          modelSelection: CODEX_MODEL_SELECTION,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: cwd,
-        });
-        let step = 0;
-        const send = (text: string) =>
-          Effect.gen(function* () {
-            step += 1;
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const testThreadId = ThreadId.make(`bot-chat-${"a".repeat(64)}`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:stopped-request-dropped:create"),
+            threadId: testThreadId,
+            projectId,
+            title: "Stopped request dropped",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          let step = 0;
+          const send = (text: string, selection = CODEX_MODEL_SELECTION) =>
+            Effect.gen(function* () {
+              step += 1;
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                createdBy: "user",
+                creationSource: "web",
+                commandId: CommandId.make(`command:stopped-request-dropped:msg-${step}`),
+                threadId: testThreadId,
+                messageId: MessageId.make(`message:stopped-request-dropped:${step}`),
+                text,
+                attachments: [],
+                modelSelection: selection,
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* worker.drain();
+              yield* waitForIdle(testThreadId);
+              yield* worker.drain();
+              return yield* orchestrator.getThreadProjection(testThreadId);
+            });
+
+          yield* send("Say hello");
+          const afterStop = yield* send("List every prime number below 300");
+          const stopped = afterStop.runs.find((run) => run.ordinal === 2)!;
+          assert.equal(stopped.status, status);
+
+          // Represent the persisted IM origin without sending through the channel transport.
+          if (origin !== "local") {
+            const now = yield* DateTime.now;
+            const original = afterStop.turnItems.find(
+              (item) => item.type === "user_message" && item.messageId === stopped.userMessageId,
+            );
+            if (original?.type !== "user_message") return yield* Effect.die("Missing user item");
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("event:stopped-request-dropped:im-origin"),
+                  type: "run.updated",
+                  threadId: testThreadId,
+                  runId: stopped.id,
+                  providerInstanceId: stopped.providerInstanceId,
+                  occurredAt: now,
+                  payload: { ...stopped, userMessageId: MessageId.make("bot-im:original-message") },
+                },
+                {
+                  id: EventId.make("event:stopped-request-dropped:im-item"),
+                  type: "turn-item.updated",
+                  threadId: testThreadId,
+                  runId: stopped.id,
+                  providerInstanceId: stopped.providerInstanceId,
+                  occurredAt: now,
+                  payload: { ...original, messageId: MessageId.make("bot-im:original-message") },
+                },
+              ],
+            });
+          }
+          if (fallback) {
+            const providerSessionId = afterStop.providerThreads.find(
+              (thread) => thread.id === stopped.providerThreadId,
+            )?.providerSessionId;
+            if (providerSessionId == null) return yield* Effect.die("Missing provider session");
             yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              createdBy: "user",
-              creationSource: "web",
-              commandId: CommandId.make(`command:stopped-request-dropped:msg-${step}`),
+              type: "provider-session.detach",
+              commandId: CommandId.make("command:stopped-request-dropped:detach"),
               threadId: testThreadId,
-              messageId: MessageId.make(`message:stopped-request-dropped:${step}`),
-              text,
-              attachments: [],
-              modelSelection: CODEX_MODEL_SELECTION,
-              dispatchMode: { type: "start_immediately" },
+              providerSessionId,
             });
             yield* worker.drain();
-            yield* waitForIdle(testThreadId);
-            yield* worker.drain();
-            return yield* orchestrator.getThreadProjection(testThreadId);
-          });
+            yield* Ref.set(failResumeOnce, true);
+          }
 
-        yield* send("Say hello");
-        const afterStop = yield* send("List every prime number below 300");
-        const stopped = afterStop.runs.find((run) => run.ordinal === 2)!;
-        assert.equal(stopped.status, "interrupted");
-
-        const afterNext = yield* send("Did I ask you anything about math?");
-        const nextTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
-        assert.include(nextTurn.text, "List every prime number below 300");
-        const stoppedTurn = afterNext.providerTurns.find(
-          (turn) => turn.runAttemptId === stopped.activeAttemptId,
-        );
-        assert.equal(stoppedTurn?.promptDropped, true);
-      }).pipe(
-        Effect.provide(
-          ProviderReplayHarness.layerWithRegistry(
-            {
-              name: "stopped-request-dropped",
-              runtimePolicyOverride: {
-                cwd,
-                approvalPolicy: "never",
-                sandboxPolicy: {
-                  type: "readOnly",
-                  access: { type: "fullAccess" },
-                  networkAccess: false,
+          const afterNext = yield* send(
+            "Did I ask you anything about math?",
+            switched ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION,
+          );
+          const nextTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
+          if (switched) assert.equal(nextTurn.driver, CLAUDE_DRIVER);
+          if (origin === "im")
+            assert.notInclude(nextTurn.text, "List every prime number below 300");
+          else assert.include(nextTurn.text, "List every prime number below 300");
+          if (fallback || switched) {
+            assert.include(nextTurn.text, "Say hello");
+            assert.isTrue(
+              afterNext.contextHandoffs.some(
+                (handoff) =>
+                  handoff.targetRunId === afterNext.runs.at(-1)?.id &&
+                  handoff.strategy === "full_thread_summary",
+              ),
+            );
+          }
+          const stoppedTurn = afterNext.providerTurns.find(
+            (turn) => turn.runAttemptId === stopped.activeAttemptId,
+          );
+          if (origin !== "im-kept") assert.equal(stoppedTurn?.promptDropped, true);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "stopped-request-dropped",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
                 },
               },
-            },
-            layerRegistry,
+              layerRegistry,
+            ),
           ),
-        ),
-      );
-    }),
+        );
+      }),
   );
 });

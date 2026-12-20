@@ -102,6 +102,10 @@ it("requires matching saved native state for an unfinished root run", () => {
   const projection = makeProjection();
   assert.equal(restartContinuationRun(projection, now)?.id, runId);
   for (const invalid of [
+    {
+      ...projection,
+      runs: [{ ...projection.runs[0]!, userMessageId: MessageId.make("bot-im:incoming") }],
+    },
     { ...projection, thread: { ...projection.thread, archivedAt: {} } },
     { ...projection, thread: { ...projection.thread, deletedAt: {} } },
     {

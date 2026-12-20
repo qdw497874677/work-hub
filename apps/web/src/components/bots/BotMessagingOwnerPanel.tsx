@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -20,6 +20,8 @@ import { NewBotDialog } from "./BotProfileForm";
 import { BotRemoteTarget, type BotRemoteTargetValue } from "./BotRemoteTarget";
 import { randomUUID } from "~/lib/utils";
 
+export type HandoffDrafts = { note: string; reply: string };
+
 type Props = {
   channel: BotMessagingChannel;
   environmentId: EnvironmentId;
@@ -27,6 +29,9 @@ type Props = {
   commands: ReturnType<typeof useBotCommands>;
   busy: boolean;
   run: (input: BotMessagingInput) => Promise<boolean>;
+  drafts: HandoffDrafts;
+  setDrafts: Dispatch<SetStateAction<HandoffDrafts>>;
+  invalidateWriteAttempt: (kind: "note" | "reply") => void;
 };
 
 export function BotMessagingOwnerPanel({
@@ -36,6 +41,9 @@ export function BotMessagingOwnerPanel({
   commands,
   busy,
   run,
+  drafts,
+  setDrafts,
+  invalidateWriteAttempt,
 }: Props) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -46,7 +54,6 @@ export function BotMessagingOwnerPanel({
     ownerRevision: owner.revision,
   };
   const [kind, setKind] = useState<"note" | "reply">("note");
-  const [drafts, setDrafts] = useState({ note: "", reply: "" });
   const text = drafts[kind];
   const [assistant, setAssistant] = useState<BotId | "">("");
   const [role, setRole] = useState("");
@@ -62,7 +69,6 @@ export function BotMessagingOwnerPanel({
     quietStart: number | null;
     quietEnd: number | null;
   }>(owner.alerts);
-  const writeAttempt = useRef<{ key: string; id: string } | null>(null);
   const writeLock = useRef(false);
   const alive = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- do not act on a stale owner revision after confirmation or review
@@ -85,18 +91,14 @@ export function BotMessagingOwnerPanel({
         if (!(await (requestConfirmDialog(prompt) ?? Promise.resolve(false))) || !alive.current)
           return;
       }
-      const key = JSON.stringify([kind, text.trim(), target]);
-      if (writeAttempt.current?.key !== key) writeAttempt.current = { key, id: randomUUID() };
       const saved = await run({
         action: "write",
         ...target,
         kind,
         text: text.trim(),
-        commandId: writeAttempt.current.id,
+        commandId: randomUUID(),
       });
       if (saved && alive.current) {
-        writeAttempt.current = null;
-        setDrafts((current) => ({ ...current, [kind]: "" }));
         setKind("note");
       }
     } finally {
@@ -157,7 +159,6 @@ export function BotMessagingOwnerPanel({
                 variant={kind === "note" ? "default" : "outline"}
                 disabled={disabled}
                 onClick={() => {
-                  writeAttempt.current = null;
                   setKind("note");
                 }}
               >
@@ -168,7 +169,6 @@ export function BotMessagingOwnerPanel({
                 variant={kind === "reply" ? "default" : "outline"}
                 disabled={disabled}
                 onClick={() => {
-                  writeAttempt.current = null;
                   setKind("reply");
                 }}
               >
@@ -182,8 +182,8 @@ export function BotMessagingOwnerPanel({
                 value={text}
                 disabled={disabled}
                 onChange={(event) => {
-                  writeAttempt.current = null;
-                  setDrafts({ ...drafts, [kind]: event.target.value });
+                  if (event.target.value !== text) invalidateWriteAttempt(kind);
+                  setDrafts((current) => ({ ...current, [kind]: event.target.value }));
                 }}
               />
             </label>

@@ -17,6 +17,17 @@ export interface ChannelMessage {
 }
 
 export interface ChannelConnection {
+  readonly react?: (
+    messageId: string,
+    change: { readonly emoji: "Typing" | "CrossMark" } | { readonly remove: string },
+    options: { readonly signal: AbortSignal; readonly authorize: () => Promise<boolean> },
+  ) => Promise<string | undefined>;
+  readonly welcome?: (
+    senderId: string,
+    text: string,
+    uuid: string,
+    options: { readonly signal: AbortSignal; readonly authorize: () => Promise<boolean> },
+  ) => Promise<{ readonly chatId: string; readonly tenantId?: string }>;
   readonly send: (
     chatId: string,
     text: string,
@@ -38,9 +49,11 @@ export interface ChannelConnection {
 export interface ChannelTransport {
   readonly register?: (input: {
     readonly appId?: string;
+    readonly quickConnect?: boolean;
+    readonly reactionsOnly?: boolean;
     readonly signal: AbortSignal;
     readonly onCode: (url: string, expiresInSeconds: number) => void;
-  }) => Promise<ChannelCredentials>;
+  }) => Promise<ChannelCredentials & { readonly scannerId?: string }>;
   readonly connect: (input: {
     readonly credentials: ChannelCredentials;
     readonly receive: (message: ChannelMessage) => Promise<void>;

@@ -319,6 +319,7 @@ const make = Effect.gen(function* () {
   });
   const settle = Effect.fn("Bots.settle")(function* (threadId?: ThreadId) {
     if (threadId?.startsWith("bot-im:")) return yield* messaging.wake;
+    if (threadId?.startsWith("bot-chat-")) yield* messaging.wake;
     const workerThread =
       threadId === undefined ||
       (yield* sql<{ found: number }>`
@@ -444,6 +445,7 @@ const make = Effect.gen(function* () {
     coordinate: (input: BotCoordinateInput) => changedLinked(coordination.assign(input)),
     tidy: tidy.command,
     messaging: messaging.command,
+    dispatchChannelMessage: messaging.dispatchLocal,
     recordTidySource: tidy.record,
     attentionFailures: (session: string | null) =>
       safe(

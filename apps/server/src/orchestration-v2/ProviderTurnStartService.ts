@@ -63,6 +63,7 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
+import { recoverableHistoryItem } from "./RecoverableHistory.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -202,7 +203,13 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
   return undefined;
 });
 
-const CUT_TURN_SETTLED = "cut-turn-settled";
+type SettledCut = {
+  readonly settledAttempt: RunAttemptId;
+  readonly channelAuthorization: Effect.Effect<boolean> | undefined;
+  readonly homeBotId: string | undefined;
+};
+const isSettledCut = (result: unknown): result is SettledCut =>
+  typeof result === "object" && result !== null && "settledAttempt" in result;
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -431,6 +438,7 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -720,6 +728,7 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      cut?: SettledCut,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -740,14 +749,20 @@ export const layer: Layer.Layer<
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
-      if (threadId.startsWith("bot-im:")) {
+      let channelAuthorization: Effect.Effect<boolean> | undefined;
+      let homeBotId: string | undefined;
+      if (threadId.startsWith("bot-im:") || run.userMessageId.startsWith("bot-im:")) {
         if (rootNode === undefined || attempt === undefined || providerThread === undefined) {
           return yield* new ProviderTurnStartError({
             runId,
             cause: "IM run is missing its execution projection state.",
           });
         }
-        const outcome = yield* channelTurn.start({ run, attempt, rootNode, providerThread });
+        // Only this lease's internal restart can reuse the claim, never a redelivered effect.
+        if (cut && cut.settledAttempt !== attempt.id) return;
+        const outcome = cut?.channelAuthorization
+          ? { authorized: cut.channelAuthorization, homeBotId: cut.homeBotId }
+          : yield* channelTurn.start({ run, attempt, rootNode, providerThread, message });
         if (outcome === "failed") {
           yield* settleRunBeforeStart({
             run,
@@ -767,7 +782,63 @@ export const layer: Layer.Layer<
             },
           });
         }
-        return;
+        if (typeof outcome === "string") return;
+        homeBotId = outcome.homeBotId;
+        const workspaceRoot = (state: string) =>
+          homeBotId === undefined
+            ? path.join(state, "bot-channels", threadId.slice(7))
+            : path.join(state, "bots", homeBotId);
+        const privateWorkspace = Effect.gen(function* () {
+          if (
+            homeBotId === undefined
+              ? !/^bot-im:[a-f0-9-]{36}$/u.test(threadId)
+              : !/^bot-chat-[a-f0-9]{64}$/u.test(threadId) ||
+                !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,127}$/u.test(homeBotId)
+          )
+            return false;
+          const thread = yield* projectionStore.getThread(threadId);
+          if (
+            thread === undefined ||
+            projection.thread.worktreePath !== null ||
+            thread.projectId !== projection.thread.projectId ||
+            thread.worktreePath !== null
+          )
+            return false;
+          const project = yield* projects.getById(thread.projectId, { includeDeleted: true });
+          if (Option.isNone(project) || project.value.deletedAt !== null) return false;
+          const state = yield* fileSystem.realPath(config.stateDir);
+          const root = workspaceRoot(state);
+          const channels = path.dirname(root);
+          return (
+            (yield* fileSystem.realPath(channels)) === channels &&
+            (yield* fileSystem.realPath(root)) === root &&
+            path.resolve(project.value.workspaceRoot) === root &&
+            (yield* fileSystem.realPath(project.value.workspaceRoot)) === root
+          );
+        }).pipe(Effect.orElseSucceed(() => false));
+        channelAuthorization = Effect.gen(function* () {
+          return (yield* outcome.authorized) && (yield* privateWorkspace);
+        });
+        if (!(yield* channelAuthorization)) {
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "bot-im-workspace",
+            status: "failed",
+            respectInterrupt: true,
+            now: yield* DateTime.now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: "IM turn failed",
+              failure: makeProviderFailure({ message: "IM turn could not be completed." }),
+            },
+          });
+          return;
+        }
       }
       // Older versions also stored subagent replies as history handoffs. Their
       // queued completion messages carry the results without a history budget.
@@ -800,6 +871,7 @@ export const layer: Layer.Layer<
       const deliveredAttemptIds = new Set(
         projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
       );
+      const isRecoverableHistoryItem = recoverableHistoryItem(projection);
       const slashCommandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
@@ -1216,7 +1288,10 @@ export const layer: Layer.Layer<
 
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
-          thread: projection.thread,
+          thread:
+            homeBotId === undefined
+              ? projection.thread
+              : { ...projection.thread, runtimeMode: "approval-required" },
           modelSelection: run.modelSelection,
         })
         .pipe(Effect.result);
@@ -1232,6 +1307,33 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
+      if (channelAuthorization) {
+        const authorized = channelAuthorization;
+        channelAuthorization = Effect.gen(function* () {
+          if (!(yield* authorized) || resolvedRuntimePolicy.cwd == null) return false;
+          const state = yield* fileSystem.realPath(config.stateDir);
+          const root =
+            homeBotId === undefined
+              ? path.join(state, "bot-channels", threadId.slice(7))
+              : path.join(state, "bots", homeBotId);
+          return (
+            path.resolve(resolvedRuntimePolicy.cwd) === root &&
+            (yield* fileSystem.realPath(resolvedRuntimePolicy.cwd)) === root
+          );
+        }).pipe(Effect.orElseSucceed(() => false));
+      }
+      if (
+        channelAuthorization &&
+        (resolvedRuntimePolicy.runtimeMode !== "approval-required" ||
+          !(yield* channelAuthorization))
+      ) {
+        yield* settleStartFailure({
+          signal: "bot-im-authorization",
+          title: "Bot channel could not start",
+          error: new Error("Check the channel, Bot model and approval settings."),
+        });
+        return;
+      }
       const workerAuthorization = threadId.startsWith("bot-worker:")
         ? botTurnContext.canStartWorker({
             threadId,
@@ -1281,6 +1383,14 @@ export const layer: Layer.Layer<
       const abandonedTurn = abandonedTurns.at(-1)?.turn;
       let providerTurns = projection.providerTurns;
       if (abandonedTurn !== undefined) {
+        if (channelAuthorization && !(yield* channelAuthorization)) {
+          yield* settleStartFailure({
+            signal: "bot-im-authorization",
+            title: "Bot channel could not start",
+            error: new Error("Check the channel, Bot model and approval settings."),
+          });
+          return;
+        }
         const liveSession = yield* providerSessions.get(providerSessionId);
         if (Option.isSome(liveSession)) {
           // The run already ended without stopping its provider — a failed start, an
@@ -1356,6 +1466,14 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      if (channelAuthorization && !(yield* channelAuthorization)) {
+        yield* settleStartFailure({
+          signal: "bot-im-authorization",
+          title: "Bot channel could not start",
+          error: new Error("Check the channel, Bot model and approval settings."),
+        });
+        return;
+      }
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -1395,9 +1513,44 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const session = workerAuthorization
-        ? BotTurnContext.guardWorkerSession(sessionResult.success, workerAuthorization)
+      const authorization = channelAuthorization ?? workerAuthorization;
+      const guardedSession = authorization
+        ? BotTurnContext.guardBotSession(sessionResult.success, authorization, run)
         : sessionResult.success;
+      const guardChannelLoad = <A>(
+        load: Effect.Effect<A, ProviderAdapter.ProviderAdapterV2Error>,
+      ) =>
+        channelAuthorization
+          ? Effect.flatMap(channelAuthorization, (allowed) =>
+              allowed
+                ? load
+                : Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: guardedSession.driver,
+                      threadId,
+                      providerThreadId: providerThread.id,
+                      runId,
+                      cause: new Error("Bot channel authorization or workspace changed."),
+                    }),
+                  ),
+            )
+          : load;
+      const session = channelAuthorization
+        ? {
+            ...guardedSession,
+            ensureThread: (load: Parameters<typeof guardedSession.ensureThread>[0]) =>
+              guardChannelLoad(Effect.suspend(() => guardedSession.ensureThread(load))),
+            resumeThread: (load: Parameters<typeof guardedSession.resumeThread>[0]) =>
+              guardChannelLoad(Effect.suspend(() => guardedSession.resumeThread(load))),
+            forkThread: (load: Parameters<typeof guardedSession.forkThread>[0]) =>
+              guardChannelLoad(Effect.suspend(() => guardedSession.forkThread(load))),
+            ...(guardedSession.nativeTurnKept && {
+              nativeTurnKept: (
+                load: Parameters<NonNullable<typeof guardedSession.nativeTurnKept>>[0],
+              ) => guardChannelLoad(Effect.suspend(() => guardedSession.nativeTurnKept!(load))),
+            }),
+          }
+        : guardedSession;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
@@ -1531,7 +1684,7 @@ export const layer: Layer.Layer<
         if (!settled.committed) return;
         // The restarted start captures the same baseline; never let the two write at once.
         yield* baseline;
-        return CUT_TURN_SETTLED;
+        return { settledAttempt: attempt.id, channelAuthorization, homeBotId } satisfies SettledCut;
       }
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterV2Error>,
@@ -1800,7 +1953,12 @@ export const layer: Layer.Layer<
               ? []
               : (yield* projectionStore.getTurnStartHistory(input.threadId, [
                   ...missedRunIds,
-                ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
+                ])).filter(
+                  (item) =>
+                    item.runId !== null &&
+                    missedRunIds.has(item.runId) &&
+                    isRecoverableHistoryItem(item),
+                );
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
@@ -1882,16 +2040,18 @@ export const layer: Layer.Layer<
                     projection.thread,
                   )
                 : []),
-              ...history.filter((item) =>
-                item.runId === null
-                  ? boundary === 0
-                  : projection.runs.some(
-                      (source) =>
-                        source.id === item.runId &&
-                        source.ordinal >= boundary &&
-                        source.ordinal < run.ordinal &&
-                        source.status !== "rolled_back",
-                    ),
+              ...history.filter(
+                (item) =>
+                  isRecoverableHistoryItem(item) &&
+                  (item.runId === null
+                    ? boundary === 0
+                    : projection.runs.some(
+                        (source) =>
+                          source.id === item.runId &&
+                          source.ordinal >= boundary &&
+                          source.ordinal < run.ordinal &&
+                          source.status !== "rolled_back",
+                      )),
               ),
             ],
             createdAt,
@@ -2591,7 +2751,9 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: now,
         startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
+          runtimeMode: channelAuthorization
+            ? resolvedRuntimePolicy.runtimeMode
+            : projection.thread.runtimeMode,
           interactionMode: projection.thread.interactionMode,
         },
       };
@@ -3125,10 +3287,6 @@ export const layer: Layer.Layer<
           startingRun = run;
         };
         return yield* Effect.gen(function* () {
-          if (input.threadId.startsWith("bot-im:")) {
-            yield* start(input, captureStartingRun);
-            return;
-          }
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
@@ -3138,13 +3296,12 @@ export const layer: Layer.Layer<
               .getById(thread.projectId, { includeDeleted: true })
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-          const startSettled = start(input, captureStartingRun).pipe(
-            Effect.filterOrElse(
-              (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
-            ),
-            Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-          );
+          const startSettled = Effect.gen(function* () {
+            const first = yield* start(input, captureStartingRun);
+            if (!isSettledCut(first)) return first;
+            const retried = yield* start(input, captureStartingRun, first);
+            return isSettledCut(retried) ? undefined : retried;
+          });
           const providerTurn = yield* cwd === undefined
             ? startSettled
             : withTurnStartReservation(

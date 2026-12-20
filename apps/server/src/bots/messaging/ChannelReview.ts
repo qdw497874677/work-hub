@@ -25,6 +25,7 @@ export const makeChannelReview = Effect.gen(function* () {
       stopped: number;
     }>`SELECT id,state,review,text,received_at,stopped FROM bot_im_inbox
       WHERE channel_id=${channel.id} AND revision=${channel.revision} AND thread_id=${channel.thread_id}
+        AND model_revision=(SELECT model_revision FROM bot_im_channels WHERE id=${channel.id})
         AND route_id IS NULL AND message_id IS NOT NULL AND media_json IS NULL
         AND sender_id=${channel.sender_id} AND chat_id=${channel.chat_id}
       ORDER BY rowid DESC LIMIT 1`;
