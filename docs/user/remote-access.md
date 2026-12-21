@@ -51,11 +51,13 @@ Routes Work Hub finds for a machine you added through Work Hub Connect still sig
 
 Choose a computer that usually stays on as the center. Other devices must be able to reach it. When it is off, local work continues but devices cannot contact one another through the cluster. The machines need OpenSSL, but not Tailscale or a public HTTPS certificate.
 
-1. On the center, choose **Settings → My devices → Add device**. There's no need to add an environment first. Check the suggested address before allowing connections. If necessary, choose a reachable address in **Advanced network settings**. Share the QR code or invitation link privately. Closing the window doesn't revoke the invitation. It works once and expires after ten minutes.
-2. On the other computer, open the link in the desktop app, or choose **I have an invitation link** in **My devices** and paste it. Compare the full fingerprint with the one on the center before requesting a connection.
+1. On the center, choose **Settings → My devices → Invite**. There's no need to add an environment first. Check the suggested address before allowing connections. If necessary, choose a reachable address in **Advanced network settings**. Share the QR code or invitation link privately. Closing the window doesn't revoke the invitation. It works once and expires after ten minutes.
+2. On the other computer, open the link in the desktop app, or choose **My devices → Join** and paste the link. Compare the full fingerprint with the one on the center before requesting a connection.
 3. Back on the center, compare the fingerprint with the one on the other computer. Approve only if they match. If the devices cannot connect, check that the center is running and reachable. Invitations need a temporary TLS port in addition to the configured connection port. If only a fixed port or the reverse connection direction is available, use **Advanced → Manual enrollment**.
 
-If this computer is already the center of an empty network, choose **Join another network** beside **Add device**. Confirming stops the old network, invalidates its invitations and resets sharing permissions. It keeps your projects and conversation history. Paste the new center’s invitation and verify its fingerprint as usual. If you cancel after stopping, use **I have an invitation link** to resume. The center cannot switch while it has members (even offline) or an enrollment in progress.
+To switch networks as a member, select the center device and leave the network. Turning off **Enable device connections** only pauses connections; it doesn't remove your membership.
+
+If this computer is the center, remove all other devices (including offline ones) and resolve outstanding requests first. Choose **Join** and verify the new center’s fingerprint. You can still cancel without changing your network. **Stop network and request to join** invalidates outstanding invitations and resets sharing permissions, but keeps projects and conversation history. The new center must still approve your request. If the request fails, the old network stays stopped.
 
 Only admit devices you trust with your projects. In a fully paired browser, expand **My devices** in the sidebar, then select a computer, project and conversation. This opens the original conversation without copying it or asking for per-project approval.
 

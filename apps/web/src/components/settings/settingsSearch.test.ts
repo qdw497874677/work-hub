@@ -49,6 +49,7 @@ describe("searchSettings", () => {
     const devices = expect.objectContaining({ id: "personal-network", to: "/settings/my-devices" });
     expect(searchSettings("my devices")).toContainEqual(devices);
     expect(searchSettings("my cluster")).toContainEqual(devices);
+    expect(searchSettings("join network")).toContainEqual(devices);
     expect(movedSettingsPath("/settings/connections", "personal-cluster")).toBe(
       "/settings/my-devices",
     );

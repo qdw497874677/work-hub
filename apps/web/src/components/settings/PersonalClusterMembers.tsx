@@ -31,9 +31,9 @@ import {
   DialogFooter,
 } from "../ui/dialog";
 import { QRCodeSvg } from "../ui/qr-code";
-import { MonitorIcon, PlusIcon, ChevronRightIcon } from "lucide-react";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import { PersonalClusterDeviceList } from "./PersonalClusterDeviceList";
 import { PersonalClusterEnrollment } from "./PersonalClusterEnrollment";
 import { PersonalClusterJoinRequests } from "./PersonalClusterJoinRequests";
 import { isNonLoopbackHttpPage, PersonalClusterHttpConsent } from "./PersonalClusterHttpConsent";
@@ -95,8 +95,16 @@ export function PersonalClusterMembers({
     status.configured &&
     !(status.role === "member" && !status.enabled && status.peerIds.length === 0);
   const firstSetup = !status.configured || (!joined && !snapshot?.joining);
-  const canAcceptInvitation = !joined || (status.role === "member" && status.peerIds.length === 0);
-  const pendingInvitation = usePendingClusterInvitation(canAcceptInvitation);
+  const remoteMembers =
+    snapshot?.members.filter(
+      (member) => member.id !== (identity.data?.id ?? status.environmentId),
+    ) ?? [];
+  const emptyCenter =
+    status.role === "gateway" && status.peerIds.length === 0 && !remoteMembers.length;
+  const switching = emptyCenter && snapshot?.supportsRetireGateway === true;
+  const showJoin = !joined || (status.role === "member" && !status.peerIds.length) || switching;
+  // A desktop link can arrive before the member subscription reports the host's capabilities.
+  const pendingInvitation = usePendingClusterInvitation(showJoin || (emptyCenter && !snapshot));
   const [copiedInvitation, setCopiedInvitation] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
     onCopy: setCopiedInvitation,
@@ -109,18 +117,18 @@ export function PersonalClusterMembers({
   const [repairPort, setRepairPort] = useState("43173");
   const [capsule, setCapsule] = useState("");
   const [output, setOutput] = useState<string | null>(null);
-  const [gateway, setGateway] = useState<{
-    id: string;
-    pin: string;
-    host: string;
-    label?: string;
-  } | null>(null);
+  const [gateway, setGateway] = useState<PersonalClusterJoinResult["gateway"]>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [joinFailed, setJoinFailed] = useState(false);
   const [removeId, setRemoveId] = useState<string | null>(null);
   const allowed = fullAccess && canJoin && status.problem !== "policy" && !!members.data;
+  const canAcceptInvitation =
+    showJoin &&
+    allowed &&
+    !snapshot?.joining &&
+    (!switching || (canEnroll && !snapshot?.pending.length));
   const suggestedHost = snapshot?.suggestedHost ?? "";
   const listenerHost = snapshot?.listen?.host ?? "";
   const host =
@@ -130,14 +138,12 @@ export function PersonalClusterMembers({
   const showingPendingInvitation =
     pendingInvitation !== null &&
     parseClusterInvitation(pendingInvitation.link) !== null &&
-    allowed &&
     canAcceptInvitation &&
     mode === null &&
     !busy &&
     !removeId &&
     !selectedDevice &&
-    !repairOpen &&
-    !snapshot?.joining;
+    !repairOpen;
   const activeMode = showingPendingInvitation ? "join" : mode;
   const invitationInput = showingPendingInvitation ? pendingInvitation.link : capsule;
   const parsedCapsule = parseClusterInvitation(invitationInput);
@@ -206,13 +212,42 @@ export function PersonalClusterMembers({
     clearFeedback();
   }
 
-  async function run(action: PersonalClusterJoinAction) {
-    if (action.type === "inspect" && showingPendingInvitation) {
+  async function readInvitation(value: string) {
+    const result = await join({ environmentId, input: { type: "inspect", capsule: value } });
+    if (!AsyncResult.isSuccess(result) || !result.value.ok || !result.value.gateway) {
+      setError(
+        AsyncResult.isSuccess(result) && !result.value.ok
+          ? invitationError(result.value.reason)
+          : gt`Could not inspect this invitation.`,
+      );
+      return null;
+    }
+    const target = result.value.gateway;
+    if (
+      target.id === status.environmentId ||
+      target.id === identity.data?.id ||
+      target.pin === identity.data?.pin
+    ) {
+      setError(gt`This link is from this computer. Paste an invitation from another computer.`);
+      return null;
+    }
+    return target;
+  }
+
+  async function inspectInvitation(value: string) {
+    if (!canAcceptInvitation || busy) return;
+    if (showingPendingInvitation) {
       setCapsule(invitationInput);
-      setGateway(null);
       setMode("join");
       pendingInvitation?.clear();
     }
+    setBusy(true);
+    clearFeedback();
+    setGateway(await readInvitation(value));
+    setBusy(false);
+  }
+
+  async function run(action: Exclude<PersonalClusterJoinAction, { type: "inspect" }>) {
     if (action.type === "cancel" || action.type === "deny") pendingInvitation?.clear();
     if ((action.type === "approve" || action.type === "deny") && output) {
       setOutput(null);
@@ -238,7 +273,7 @@ export function PersonalClusterMembers({
         setError(
           action.type === "create"
             ? gt`Check the address and connection. To change the address, wait for earlier invitations to expire.`
-            : action.type === "join" || action.type === "inspect"
+            : action.type === "join"
               ? invitationError(result.value.reason)
               : gt`The request failed. Please try again.`,
         );
@@ -247,19 +282,13 @@ export function PersonalClusterMembers({
       } else {
         setMessage(null);
         members.refresh();
-        if (action.type === "inspect") {
-          setGateway(result.value.gateway);
-          if (!result.value.gateway) setError(gt`Could not inspect this invitation.`);
-        }
         if (action.type === "create") {
           if (result.value.capsule) {
             setOutput(`work-hub://cluster/join#${result.value.capsule}`);
           } else setError(gt`No invitation was returned. Try again.`);
         }
         if (action.type === "join") {
-          pendingInvitation?.clear();
-          setCapsule("");
-          setMode(null);
+          closeFlow();
         }
         if (action.type === "cancel") {
           closeFlow();
@@ -277,7 +306,7 @@ export function PersonalClusterMembers({
   }
 
   const inspectPending = useEffectEvent((capsule: string) => {
-    void run({ type: "inspect", capsule });
+    void inspectInvitation(capsule);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Inspect a desktop-delivered link without joining it.
   useEffect(() => {
@@ -389,42 +418,52 @@ export function PersonalClusterMembers({
     setBusy(false);
   }
 
-  const remoteMembers =
-    snapshot?.members.filter(
-      (member) => member.id !== (identity.data?.id ?? status.environmentId),
-    ) ?? [];
   const extraRoutes = [...choices].filter(
     ([id, route]) =>
       route === "cluster" &&
       id !== environmentId &&
       !snapshot?.members.some((member) => member.id === id),
   );
-  const canOfferRetire =
-    snapshot?.supportsRetireGateway === true &&
-    status.configured &&
-    status.role === "gateway" &&
-    status.peerIds.length === 0 &&
-    remoteMembers.length === 0;
-  const canRetire = canOfferRetire && allowed && canEnroll && !busy && !snapshot?.joining;
-
-  async function retireGateway() {
-    if (!canRetire) return;
-    setBusy(true);
-    clearFeedback();
-    const result = await enroll({ environmentId, input: { type: "retire-gateway" } });
-    members.refresh();
-    onChanged();
-    identity.refresh();
-    if (!AsyncResult.isSuccess(result) || !result.value.ok) {
-      setError(
-        gt`Could not stop this network. Check your devices and requests, or wait for pending invitations to expire, then try again.`,
-      );
-    } else {
-      closeFlow();
+  const confirmingSwitch = activeMode === "retire";
+  async function requestConnection() {
+    if (!canAcceptInvitation || !parsedCapsule || !gateway || busy || joinFailed) return;
+    if (switching && !confirmingSwitch) {
+      setMode("retire");
+      return;
+    }
+    if (confirmingSwitch) {
+      if (!switching) return;
+      setBusy(true);
+      clearFeedback();
+      // The invitation can expire while the user compares fingerprints.
+      const target = await readInvitation(parsedCapsule);
+      if (!target || target.id !== gateway.id || target.pin !== gateway.pin) {
+        if (target) setError(gt`Could not inspect this invitation.`);
+        setMode("join");
+        setGateway(null);
+        setBusy(false);
+        return;
+      }
+      const result = await enroll({ environmentId, input: { type: "retire-gateway" } });
+      members.refresh();
+      onChanged();
+      identity.refresh();
+      if (!AsyncResult.isSuccess(result) || !result.value.ok) {
+        setError(
+          gt`Could not stop this network. Check your devices and requests, or wait for pending invitations to expire, then try again.`,
+        );
+        setBusy(false);
+        return;
+      }
       setCopiedInvitation(null);
       setMode("join");
     }
-    setBusy(false);
+    await run({
+      type: "join",
+      capsule: parsedCapsule,
+      expectedGatewayPin: gateway.pin,
+      allowConversations: false,
+    });
   }
 
   const selectedMember = remoteMembers.find((member) => member.id === selectedDevice);
@@ -461,145 +500,30 @@ export function PersonalClusterMembers({
         <p className="text-sm text-muted-foreground">{gt`Loading machines…`}</p>
       ) : (
         <>
-          {!joined && !joining && remoteMembers.length === 0 && extraRoutes.length === 0 ? (
-            <div className="flex min-h-64 flex-col items-center justify-center gap-3 py-8 text-center">
-              <button
-                type="button"
-                onClick={() => localHasDetails && setSelectedDevice(LOCAL_DEVICE)}
-                disabled={!localHasDetails}
-                className="flex flex-col items-center gap-2 rounded-lg p-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <MonitorIcon className="size-12 text-muted-foreground" aria-hidden="true" />
-                <span className="font-medium">{environmentLabel}</span>
-                <span className="text-xs text-muted-foreground">{gt`This machine`}</span>
-              </button>
-              <p className="text-sm text-muted-foreground">{gt`Connect another device to work across your conversations.`}</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button
-                  disabled={!canCreate}
-                  onClick={() => {
-                    closeFlow();
-                    setMode("create");
-                    if (!firstSetup && status.running && status.enabled && validHost) void create();
-                  }}
-                >
-                  <PlusIcon />
-                  {gt`Add device`}
-                </Button>
-                <Button
-                  variant="ghost"
-                  disabled={!allowed || busy}
-                  onClick={() => {
-                    closeFlow();
-                    setMode("join");
-                  }}
-                >{gt`I have an invitation link`}</Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {!joining && (status.role === "gateway" || !joined) ? (
-                <div className="flex flex-wrap justify-end gap-2">
-                  {canOfferRetire ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!canRetire}
-                      onClick={() => {
-                        closeFlow();
-                        setCopiedInvitation(null);
-                        setMode("retire");
-                      }}
-                    >{gt`Join another network`}</Button>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!canCreate}
-                    onClick={() => {
-                      setMode("create");
-                      clearFeedback();
-                      if (!firstSetup && status.running && status.enabled && validHost)
-                        void create();
-                    }}
-                  >
-                    <PlusIcon />
-                    {gt`Add device`}
-                  </Button>
-                </div>
-              ) : null}
-              <div className="divide-y overflow-hidden rounded-lg border">
-                <button
-                  type="button"
-                  onClick={() => localHasDetails && setSelectedDevice(LOCAL_DEVICE)}
-                  disabled={!localHasDetails}
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <MonitorIcon className="size-6 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{environmentLabel}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {gt`This machine`}
-                      {joined ? <> · {snapshot.running ? gt`Online` : gt`Offline`}</> : null}
-                    </span>
-                  </span>
-                  {localHasDetails ? (
-                    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
-                  ) : null}
-                </button>
-                {remoteMembers.map((member) => (
-                  <button
-                    key={member.id}
-                    type="button"
-                    onClick={() => setSelectedDevice(member.id)}
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <MonitorIcon className="size-6 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium">
-                        {member.label ??
-                          environments.environments.find(
-                            (entry) => entry.environmentId === member.id,
-                          )?.label ??
-                          gt`Device`}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {member.connected ? gt`Connected` : gt`Offline`} ·{" "}
-                        {member.role === "gateway" ? gt`Center device` : gt`Cluster device`}
-                      </span>
-                    </span>
-                    <ChevronRightIcon className="size-4 text-muted-foreground" />
-                  </button>
-                ))}
-                {extraRoutes.map(([id]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setSelectedDevice(id)}
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50"
-                  >
-                    <MonitorIcon className="size-6 text-muted-foreground" />
-                    <span className="flex-1 text-sm font-medium">
-                      {environments.environments.find((entry) => entry.environmentId === id)
-                        ?.label ?? id}
-                    </span>
-                    <ChevronRightIcon className="size-4 text-muted-foreground" />
-                  </button>
-                ))}
-              </div>
-              {canAcceptInvitation && !joining ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!allowed || busy}
-                  onClick={() => {
-                    closeFlow();
-                    setMode("join");
-                  }}
-                >{gt`I have an invitation link`}</Button>
-              ) : null}
-            </>
-          )}
+          <PersonalClusterDeviceList
+            environmentLabel={environmentLabel}
+            status={status}
+            joined={joined}
+            running={snapshot.running}
+            remoteMembers={remoteMembers}
+            extraRoutes={extraRoutes.map(([id]) => id)}
+            localHasDetails={localHasDetails}
+            joining={joining}
+            canCreate={canCreate}
+            showJoin={showJoin}
+            canJoin={canAcceptInvitation && !busy}
+            onSelectLocal={() => setSelectedDevice(LOCAL_DEVICE)}
+            onSelectDevice={setSelectedDevice}
+            onCreate={() => {
+              closeFlow();
+              setMode("create");
+              if (!firstSetup && status.running && status.enabled && validHost) void create();
+            }}
+            onJoin={() => {
+              closeFlow();
+              setMode("join");
+            }}
+          />
           {snapshot.pending.length ? (
             <div className="space-y-3">
               <p className="text-sm font-medium">{gt`Join requests`}</p>
@@ -656,38 +580,6 @@ export function PersonalClusterMembers({
         </p>
       ) : null}
       <Dialog
-        open={activeMode === "retire"}
-        onOpenChange={(open) => {
-          if (!open && !busy) {
-            closeFlow();
-          }
-        }}
-      >
-        <DialogPopup>
-          <DialogHeader>
-            <DialogTitle>{gt`Stop this network?`}</DialogTitle>
-            <DialogDescription>{gt`To join another network, stop this device’s network first. Active invitations will no longer work. Projects and conversation history will stay on this device. Sharing consent will be reset.`}</DialogDescription>
-          </DialogHeader>
-          {error ? (
-            <DialogPanel>
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            </DialogPanel>
-          ) : null}
-          <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={closeFlow}>{gt`Cancel`}</Button>
-            <Button
-              variant="destructive"
-              disabled={!canRetire}
-              onClick={() => void retireGateway()}
-            >
-              {busy ? gt`Working…` : gt`Stop network and continue`}
-            </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
-      <Dialog
         open={inviteVisible}
         onOpenChange={(open) => {
           if (!open && !busy) closeFlow();
@@ -696,11 +588,9 @@ export function PersonalClusterMembers({
         <DialogPopup>
           <DialogHeader>
             <DialogTitle>
-              {output
-                ? gt`Add device`
-                : firstSetup
-                  ? gt`Allow other devices to connect?`
-                  : gt`Add device`}
+              {!output && firstSetup
+                ? gt`Allow other devices to connect?`
+                : gt`Invite another device`}
             </DialogTitle>
             <DialogDescription>
               {output
@@ -843,7 +733,7 @@ export function PersonalClusterMembers({
         </DialogPopup>
       </Dialog>
       <Dialog
-        open={activeMode === "join"}
+        open={activeMode === "join" || confirmingSwitch}
         onOpenChange={(open) => {
           if (!open && !busy) closeFlow();
         }}
@@ -851,19 +741,21 @@ export function PersonalClusterMembers({
         <DialogPopup>
           <DialogHeader>
             <DialogTitle>
-              {gateway ? gt`Check the center device` : gt`Use an invitation link`}
+              {confirmingSwitch
+                ? gt`Stop this network?`
+                : gateway
+                  ? gt`Check the center device`
+                  : gt`Join with a link`}
             </DialogTitle>
             <DialogDescription>
-              {gateway
-                ? gt`Compare the fingerprint with the one on the center device before sending your request.`
-                : gt`Paste the invitation from the center device.`}
+              {confirmingSwitch
+                ? gt`To join another network, stop this device’s network first. Active invitations will no longer work. Projects and conversation history will stay on this device. Sharing consent will be reset.`
+                : gateway
+                  ? gt`Compare this fingerprint using a separate trusted channel. Do not connect if it differs.`
+                  : gt`On the other computer, open My devices and choose Invite. Paste its link here.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            {!canAcceptInvitation ? (
-              <p className="text-sm text-muted-foreground">{gt`Loading machines…`}</p>
-            ) : null}
-            <PersonalClusterTrustNotice />
             {!gateway || showingPendingInvitation ? (
               <>
                 <Textarea
@@ -890,13 +782,27 @@ export function PersonalClusterMembers({
               </>
             ) : (
               <>
-                <p className="text-sm font-medium">{gateway.label ?? gt`Center device`}</p>
-                <p className="break-all rounded-md bg-muted p-2 font-mono text-xs select-all">
-                  {gateway.pin}
+                <p className="text-sm font-medium break-all">
+                  {gateway.label ?? gt`Center device`} · {gateway.host}
                 </p>
-                <p className="text-sm text-muted-foreground">{gt`Compare this fingerprint using a separate trusted channel. Do not connect if it differs.`}</p>
+                {confirmingSwitch ? (
+                  <p className="text-sm">{gt`You’ll need approval on the other computer. If the request fails, this network stays stopped.`}</p>
+                ) : (
+                  <>
+                    <p className="break-all rounded-md bg-muted p-2 font-mono text-xs select-all">
+                      {gateway.pin}
+                    </p>
+                    <PersonalClusterTrustNotice />
+                  </>
+                )}
               </>
             )}
+            {!busy && !error && (!canAcceptInvitation || (confirmingSwitch && !switching)) ? (
+              <p
+                role="alert"
+                className="text-sm text-destructive"
+              >{gt`The network changed. Check your devices and requests before trying again.`}</p>
+            ) : null}
             {error ? (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -904,27 +810,43 @@ export function PersonalClusterMembers({
             ) : null}
           </DialogPanel>
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={closeFlow}>{gt`Cancel`}</Button>
+            <Button variant="outline" disabled={busy} onClick={closeFlow}>
+              {joinFailed ? gt`Close` : gt`Cancel`}
+            </Button>
+            {gateway && !joinFailed ? (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  clearFeedback();
+                  if (confirmingSwitch) setMode("join");
+                  else setGateway(null);
+                }}
+              >{gt`Back`}</Button>
+            ) : null}
             {joinFailed ? null : gateway && !showingPendingInvitation ? (
               <Button
-                disabled={!allowed || !canAcceptInvitation || busy || !parsedCapsule}
-                onClick={() =>
-                  parsedCapsule &&
-                  void run({
-                    type: "join",
-                    capsule: parsedCapsule,
-                    expectedGatewayPin: gateway.pin,
-                    allowConversations: false,
-                  })
+                variant={confirmingSwitch ? "destructive" : "default"}
+                disabled={
+                  !canAcceptInvitation || busy || !parsedCapsule || (confirmingSwitch && !switching)
                 }
-              >{gt`Fingerprints match, request connection`}</Button>
+                onClick={() => void requestConnection()}
+              >
+                {busy
+                  ? gt`Working…`
+                  : confirmingSwitch
+                    ? gt`Stop network and request to join`
+                    : switching
+                      ? gt`Fingerprints match, continue`
+                      : gt`Fingerprints match, request connection`}
+              </Button>
             ) : (
               <Button
-                disabled={!allowed || !canAcceptInvitation || busy || !parsedCapsule}
-                onClick={() =>
-                  parsedCapsule && void run({ type: "inspect", capsule: parsedCapsule })
-                }
-              >{gt`Review invitation`}</Button>
+                disabled={!canAcceptInvitation || busy || !parsedCapsule}
+                onClick={() => parsedCapsule && void inspectInvitation(parsedCapsule)}
+              >
+                {busy ? gt`Working…` : gt`Review invitation`}
+              </Button>
             )}
           </DialogFooter>
         </DialogPopup>

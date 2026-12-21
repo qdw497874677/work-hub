@@ -294,7 +294,11 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "personal-cluster",
     title: msg("My devices"),
     to: "/settings/my-devices",
-    searchTerms: [msg("My cluster"), msg("machines members enrollment invite"), msg("Add device")],
+    searchTerms: [
+      msg("My cluster"),
+      msg("machines members enrollment invite join network invitation link"),
+      msg("Add device"),
+    ],
   },
   {
     id: "storage-worktree-keep-when",

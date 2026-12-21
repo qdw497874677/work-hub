@@ -136,7 +136,11 @@ function PersonalClusterSection({
     <>
       <SettingsRow
         title={gt`Enable device connections`}
-        description={gt`This setting applies only to this machine.`}
+        description={
+          membersAvailable
+            ? gt`Turning this off stops connections on this machine, but does not leave the network.`
+            : gt`This setting applies only to this machine.`
+        }
         control={
           <Switch
             aria-label={gt`Enable device connections`}
@@ -151,11 +155,13 @@ function PersonalClusterSection({
           />
         }
       />
-      <SettingsRow
-        title={gt`Status`}
-        description={status.running ? gt`Running` : gt`Not running`}
-      />
-      {status.role ? (
+      {!membersAvailable ? (
+        <SettingsRow
+          title={gt`Status`}
+          description={status.running ? gt`Running` : gt`Not running`}
+        />
+      ) : null}
+      {!membersAvailable && status.role ? (
         <SettingsRow
           title={gt`Role`}
           description={status.role === "gateway" ? gt`Gateway` : gt`Member`}
