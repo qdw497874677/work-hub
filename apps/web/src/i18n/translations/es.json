@@ -25257,5 +25257,10 @@
   "145a1583e52951a6": "Feishu necesita permiso para las reacciones. Los mensajes de texto no se ven afectados.",
   "f12d1d7d5dc11f99": "Abrir el chat principal",
   "5b4066b5bfe4265c": "El chat principal estará disponible después de tu primer mensaje.",
-  "e18223fe71613cf4": "Gestionar canal"
+  "e18223fe71613cf4": "Gestionar canal",
+  "93d479e7f64c7732": "No se pudo detener la red. Revisa los dispositivos y las solicitudes o espera a que caduquen las invitaciones pendientes y vuelve a intentarlo.",
+  "4a83d6e97ffc9490": "Unirse a otra red",
+  "18d98e896827e442": "¿Detener esta red?",
+  "22e962ab81feb11e": "Para unirte a otra red, primero detén la red de este dispositivo. Las invitaciones activas dejarán de funcionar y se restablecerán los permisos para compartir. Los proyectos y el historial de conversaciones se conservarán en este dispositivo.",
+  "7999d00db5704f45": "Detener la red y continuar"
 }

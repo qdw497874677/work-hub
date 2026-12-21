@@ -73,6 +73,7 @@ export const PersonalClusterJoinResult = Schema.Struct({
 export type PersonalClusterJoinResult = typeof PersonalClusterJoinResult.Type;
 
 export const PersonalClusterMembers = Schema.Struct({
+  supportsRetireGateway: Schema.optionalKey(Schema.Boolean),
   conversationAccess: Schema.optionalKey(Schema.Boolean),
   suggestedHost: Schema.optionalKey(Endpoint.fields.host),
   listen: Schema.optionalKey(Endpoint),
@@ -119,6 +120,7 @@ export const PersonalClusterIdentity = Schema.Struct({
 export type PersonalClusterIdentity = typeof PersonalClusterIdentity.Type;
 
 export const PersonalClusterEnrollmentAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("retire-gateway") }),
   Schema.Struct({ type: Schema.Literal("listen"), listen: Endpoint }),
   Schema.Struct({ type: Schema.Literal("init"), role: Role, listen: Schema.optionalKey(Endpoint) }),
   Schema.Struct({ type: Schema.Literal("invite"), memberId: Id, dialer: Role, endpoint: Endpoint }),

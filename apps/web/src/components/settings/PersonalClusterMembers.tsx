@@ -83,7 +83,7 @@ export function PersonalClusterMembers({
   const consent = useAtomCommand(network.consent, { reportFailure: false });
   const enroll = useAtomCommand(network.enroll, { reportFailure: false });
   const setEnabled = useAtomCommand(network.setEnabled, { reportFailure: false });
-  const [mode, setMode] = useState<"create" | "join" | null>(null);
+  const [mode, setMode] = useState<"create" | "join" | "retire" | null>(null);
   const [hostInput, setHost] = useState<string | null>(null);
   const [bindHostInput, setBindHost] = useState<string | null>(null);
   const [networkSettingsOpen, setNetworkSettingsOpen] = useState(false);
@@ -399,6 +399,34 @@ export function PersonalClusterMembers({
       id !== environmentId &&
       !snapshot?.members.some((member) => member.id === id),
   );
+  const canOfferRetire =
+    snapshot?.supportsRetireGateway === true &&
+    status.configured &&
+    status.role === "gateway" &&
+    status.peerIds.length === 0 &&
+    remoteMembers.length === 0;
+  const canRetire = canOfferRetire && allowed && canEnroll && !busy && !snapshot?.joining;
+
+  async function retireGateway() {
+    if (!canRetire) return;
+    setBusy(true);
+    clearFeedback();
+    const result = await enroll({ environmentId, input: { type: "retire-gateway" } });
+    members.refresh();
+    onChanged();
+    identity.refresh();
+    if (!AsyncResult.isSuccess(result) || !result.value.ok) {
+      setError(
+        gt`Could not stop this network. Check your devices and requests, or wait for pending invitations to expire, then try again.`,
+      );
+    } else {
+      closeFlow();
+      setCopiedInvitation(null);
+      setMode("join");
+    }
+    setBusy(false);
+  }
+
   const selectedMember = remoteMembers.find((member) => member.id === selectedDevice);
   const localSelected = selectedDevice === LOCAL_DEVICE;
   const inviteVisible = activeMode === "create" && !snapshot?.pending.length;
@@ -471,7 +499,19 @@ export function PersonalClusterMembers({
           ) : (
             <>
               {!joining && (status.role === "gateway" || !joined) ? (
-                <div className="flex justify-end">
+                <div className="flex flex-wrap justify-end gap-2">
+                  {canOfferRetire ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!canRetire}
+                      onClick={() => {
+                        closeFlow();
+                        setCopiedInvitation(null);
+                        setMode("retire");
+                      }}
+                    >{gt`Join another network`}</Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="outline"
@@ -605,7 +645,7 @@ export function PersonalClusterMembers({
           ) : null}
         </>
       )}
-      {error && !inviteVisible && activeMode !== "join" ? (
+      {error && activeMode !== "retire" && !inviteVisible && activeMode !== "join" ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
@@ -615,6 +655,38 @@ export function PersonalClusterMembers({
           {message}
         </p>
       ) : null}
+      <Dialog
+        open={activeMode === "retire"}
+        onOpenChange={(open) => {
+          if (!open && !busy) {
+            closeFlow();
+          }
+        }}
+      >
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>{gt`Stop this network?`}</DialogTitle>
+            <DialogDescription>{gt`To join another network, stop this device’s network first. Active invitations will no longer work. Projects and conversation history will stay on this device. Sharing consent will be reset.`}</DialogDescription>
+          </DialogHeader>
+          {error ? (
+            <DialogPanel>
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            </DialogPanel>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={closeFlow}>{gt`Cancel`}</Button>
+            <Button
+              variant="destructive"
+              disabled={!canRetire}
+              onClick={() => void retireGateway()}
+            >
+              {busy ? gt`Working…` : gt`Stop network and continue`}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
       <Dialog
         open={inviteVisible}
         onOpenChange={(open) => {
@@ -788,6 +860,9 @@ export function PersonalClusterMembers({
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
+            {!canAcceptInvitation ? (
+              <p className="text-sm text-muted-foreground">{gt`Loading machines…`}</p>
+            ) : null}
             <PersonalClusterTrustNotice />
             {!gateway || showingPendingInvitation ? (
               <>
@@ -832,7 +907,7 @@ export function PersonalClusterMembers({
             <Button variant="outline" disabled={busy} onClick={closeFlow}>{gt`Cancel`}</Button>
             {joinFailed ? null : gateway && !showingPendingInvitation ? (
               <Button
-                disabled={!allowed || busy || !parsedCapsule}
+                disabled={!allowed || !canAcceptInvitation || busy || !parsedCapsule}
                 onClick={() =>
                   parsedCapsule &&
                   void run({
@@ -845,7 +920,7 @@ export function PersonalClusterMembers({
               >{gt`Fingerprints match, request connection`}</Button>
             ) : (
               <Button
-                disabled={!allowed || busy || !parsedCapsule}
+                disabled={!allowed || !canAcceptInvitation || busy || !parsedCapsule}
                 onClick={() =>
                   parsedCapsule && void run({ type: "inspect", capsule: parsedCapsule })
                 }

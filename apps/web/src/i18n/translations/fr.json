@@ -25353,5 +25353,10 @@
   "145a1583e52951a6": "Feishu a besoin d’une autorisation pour les réactions. Les messages texte ne sont pas affectés.",
   "f12d1d7d5dc11f99": "Ouvrir la conversation principale",
   "5b4066b5bfe4265c": "La conversation principale sera disponible après votre premier message.",
-  "e18223fe71613cf4": "Gérer le canal"
+  "e18223fe71613cf4": "Gérer le canal",
+  "93d479e7f64c7732": "Impossible d’arrêter ce réseau. Vérifiez les appareils et les demandes ou attendez que les invitations en attente expirent, puis réessayez.",
+  "4a83d6e97ffc9490": "Rejoindre un autre réseau",
+  "18d98e896827e442": "Arrêter ce réseau ?",
+  "22e962ab81feb11e": "Pour rejoindre un autre réseau, arrêtez d’abord celui de cet appareil. Les invitations actives seront invalidées et les autorisations de partage réinitialisées. Les projets et l’historique des conversations resteront sur cet appareil.",
+  "7999d00db5704f45": "Arrêter le réseau et continuer"
 }

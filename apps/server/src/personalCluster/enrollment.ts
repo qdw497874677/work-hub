@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Validate network address literals without resolving them.
+// oxlint-disable effecttsgo/node-builtin-import -- Validate network address literals without resolving them and create enrollment exchange IDs.
 import * as NodeNet from "node:net";
 import * as NodeCrypto from "node:crypto";
 import { PersonalClusterJoinFailure } from "@t3tools/contracts";
@@ -107,6 +107,7 @@ export const EnrollmentAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("finish"), bundle: Bundle }),
   Schema.Struct({ type: Schema.Literal("discard"), inviteDigest: Digest }),
   Schema.Struct({ type: Schema.Literal("remove"), peerId: Id }),
+  Schema.Struct({ type: Schema.Literal("retire-gateway") }),
 ]);
 export type EnrollmentAction = typeof EnrollmentAction.Type;
 
@@ -219,7 +220,7 @@ export function applyEnrollment(
   decodeCert(local.cert);
   decodeTime(now);
   const localPin =
-    action.type === "remove" || action.type === "discard"
+    action.type === "remove" || action.type === "discard" || action.type === "retire-gateway"
       ? structuralCertificatePin(local.cert)
       : certificatePin(local.cert);
   if (action.type === "init") {
@@ -256,6 +257,23 @@ export function applyEnrollment(
   if (state.id !== local.id || state.cert !== local.cert) invalid("local identity mismatch");
   const pending = state.pending.filter((item) => item.expiresAt > now);
   const completed = state.completed.filter((item) => item.expiresAt > now);
+  if (action.type === "retire-gateway") {
+    if (state.role !== "gateway" || state.peers.length || pending.length || completed.length)
+      invalid("gateway must have no peers or active enrollments before retiring");
+    return output(
+      {
+        version: 2,
+        id: state.id,
+        cert: state.cert,
+        role: "member",
+        enabled: false,
+        peers: [],
+        pending: [],
+        completed: [],
+      },
+      true,
+    );
+  }
   if (action.type === "discard") {
     return output(
       {

@@ -176,7 +176,8 @@ export const changeEnrollment = Effect.fn("PersonalCluster.changeEnrollment")(fu
   });
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;
-  if (action.type === "remove" && previous?.role === "member") yield* saveConversationAccess(null);
+  if ((action.type === "remove" && previous?.role === "member") || action.type === "retire-gateway")
+    yield* saveConversationAccess(null);
   yield* writeFileStringAtomically({
     filePath: path.join(stateDir, "personal-network", "config.json"),
     contents: `${yield* encodeRoster(result.state)}\n`,

@@ -120,24 +120,23 @@ const openNode = Effect.fn("PersonalCluster.openNode")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const id = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId;
-  const tls =
-    config.version === 2
-      ? yield* tlsForEnrollment(config, id).pipe(Effect.mapError((): Problem => "invalid-config"))
-      : yield* Effect.gen(function* () {
-          const key = yield* (yield* ServerSecretStore.ServerSecretStore)
-            .get("personal-network-node-key")
-            .pipe(Effect.mapError((): Problem => "startup-failed"));
-          if (Option.isNone(key)) return yield* Effect.fail<Problem>("startup-failed");
-          const dir = path.join(stateDir, "personal-network");
-          const [ca, cert] = yield* Effect.all(
-            [
-              fs.readFileString(path.join(dir, "ca.pem")),
-              fs.readFileString(path.join(dir, "node.pem")),
-            ],
-            { concurrency: 2 },
-          ).pipe(Effect.mapError((): Problem => "startup-failed"));
-          return { ca, cert, key: new TextDecoder().decode(key.value) };
-        });
+  let tls;
+  if (config.version === 2) {
+    tls = yield* tlsForEnrollment(config, id).pipe(
+      Effect.mapError((): Problem => "invalid-config"),
+    );
+  } else {
+    const key = yield* (yield* ServerSecretStore.ServerSecretStore)
+      .get("personal-network-node-key")
+      .pipe(Effect.mapError((): Problem => "startup-failed"));
+    if (Option.isNone(key)) return yield* Effect.fail<Problem>("startup-failed");
+    const dir = path.join(stateDir, "personal-network");
+    const [ca, cert] = yield* Effect.all(
+      [fs.readFileString(path.join(dir, "ca.pem")), fs.readFileString(path.join(dir, "node.pem"))],
+      { concurrency: 2 },
+    ).pipe(Effect.mapError((): Problem => "startup-failed"));
+    tls = { ca, cert, key: new TextDecoder().decode(key.value) };
+  }
   const options = yield* Effect.try({
     try: () => prepareNetworkNode(config, id, tls),
     catch: (): Problem => "invalid-config",
@@ -262,6 +261,7 @@ const make = Effect.gen(function* () {
   const membersSnapshot = (): PersonalClusterMembers => ({
     running: node !== null && config?.enabled === true,
     conversationAccess: hasAccess(),
+    ...(config?.version === 2 && config.role === "gateway" && { supportsRetireGateway: true }),
     ...(config?.version === 2 && config.listen && { listen: config.listen }),
     members:
       node?.getDirectory?.().map((entry) => ({
@@ -401,6 +401,12 @@ const make = Effect.gen(function* () {
     activeBotRoster = null;
     connected.clear();
   });
+  const clearNetworkAccess = () => {
+    access = null;
+    conversations.accessChanged();
+    for (const grant of consents.values()) Deferred.doneUnsafe(grant, Effect.void);
+    consents.clear();
+  };
 
   const getIdentity = Effect.sync(() => {
     if (!config || config.version !== 2) return null;
@@ -539,6 +545,10 @@ const make = Effect.gen(function* () {
       if (changed._tag === "Failure") {
         if (!isEnrollmentError(changed.failure)) {
           // An atomic rename can succeed before directory sync fails. Never retain old trust on an ambiguous write.
+          if (action.type === "retire-gateway") {
+            clearNetworkAccess();
+            workflow?.reset();
+          }
           yield* stopNode();
           const loaded = yield* readConfig().pipe(Effect.provide(dependencies), Effect.result);
           config = loaded._tag === "Success" ? loaded.success : null;
@@ -556,6 +566,11 @@ const make = Effect.gen(function* () {
         };
       }
       const { state, bundle, restart } = changed.success;
+      if (action.type === "retire-gateway") {
+        clearNetworkAccess();
+        config = state;
+        workflow?.reset();
+      }
       if (restart) yield* stopNode();
       config = state;
       environmentId = state.id;

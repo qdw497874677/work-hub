@@ -25318,5 +25318,10 @@
   "145a1583e52951a6": "Feishu benötigt die Berechtigung für Reaktionen. Textnachrichten sind davon nicht betroffen.",
   "f12d1d7d5dc11f99": "Hauptchat öffnen",
   "5b4066b5bfe4265c": "Der Hauptchat ist nach deiner ersten Nachricht verfügbar.",
-  "e18223fe71613cf4": "Kanal verwalten"
+  "e18223fe71613cf4": "Kanal verwalten",
+  "93d479e7f64c7732": "Das Netzwerk konnte nicht beendet werden. Prüfe die Geräte und Anfragen oder warte, bis offene Einladungen abgelaufen sind, und versuche es erneut.",
+  "4a83d6e97ffc9490": "Anderem Netzwerk beitreten",
+  "18d98e896827e442": "Dieses Netzwerk beenden?",
+  "22e962ab81feb11e": "Beende zuerst das Netzwerk dieses Geräts. Aktive Einladungen werden ungültig und Freigaben zurückgesetzt. Projekte und der Gesprächsverlauf bleiben auf diesem Gerät.",
+  "7999d00db5704f45": "Netzwerk beenden und fortfahren"
 }

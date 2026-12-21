@@ -25092,5 +25092,10 @@
   "145a1583e52951a6": "Feishu behöver behörighet för reaktioner. Textmeddelanden påverkas inte.",
   "f12d1d7d5dc11f99": "Öppna huvudchatten",
   "5b4066b5bfe4265c": "Huvudchatten blir tillgänglig efter ditt första meddelande.",
-  "e18223fe71613cf4": "Hantera kanal"
+  "e18223fe71613cf4": "Hantera kanal",
+  "93d479e7f64c7732": "Det gick inte att stoppa nätverket. Kontrollera enheter och förfrågningar eller vänta tills väntande inbjudningar har löpt ut och försök igen.",
+  "4a83d6e97ffc9490": "Gå med i ett annat nätverk",
+  "18d98e896827e442": "Stoppa det här nätverket?",
+  "22e962ab81feb11e": "Stoppa först den här enhetens nätverk för att gå med i ett annat. Aktiva inbjudningar slutar fungera och delningsbehörigheterna återställs. Projekt och konversationshistorik finns kvar på enheten.",
+  "7999d00db5704f45": "Stoppa nätverket och fortsätt"
 }

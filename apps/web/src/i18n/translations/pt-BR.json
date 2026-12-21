@@ -25260,5 +25260,10 @@
   "145a1583e52951a6": "O Feishu precisa de permissão para enviar reações. As mensagens de texto não são afetadas.",
   "f12d1d7d5dc11f99": "Abrir chat principal",
   "5b4066b5bfe4265c": "O chat principal ficará disponível após a primeira mensagem.",
-  "e18223fe71613cf4": "Gerenciar canal"
+  "e18223fe71613cf4": "Gerenciar canal",
+  "93d479e7f64c7732": "Não foi possível parar a rede. Confira os dispositivos e as solicitações ou aguarde os convites pendentes expirarem e tente novamente.",
+  "4a83d6e97ffc9490": "Entrar em outra rede",
+  "18d98e896827e442": "Parar esta rede?",
+  "22e962ab81feb11e": "Para entrar em outra rede, primeiro pare a rede deste dispositivo. Os convites ativos serão invalidados e as permissões de compartilhamento serão redefinidas. Os projetos e o histórico de conversas ficarão neste dispositivo.",
+  "7999d00db5704f45": "Parar a rede e continuar"
 }

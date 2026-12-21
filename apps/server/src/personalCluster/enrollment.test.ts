@@ -28,6 +28,38 @@ async function identities() {
 }
 
 describe("offline personal network enrollment", () => {
+  it("only retires an empty center and keeps its identity for the next join", async () => {
+    const { gateway, member } = await identities();
+    const initial = applyEnrollment(
+      null,
+      gateway,
+      { type: "init", role: "gateway", listen: gatewayEndpoint },
+      now,
+    ).state;
+    const pending = applyEnrollment(
+      { ...initial, enabled: true },
+      gateway,
+      { type: "invite", memberId: member.id, dialer: "member", endpoint: gatewayEndpoint },
+      now,
+    ).state;
+    const retire = { type: "retire-gateway" } as const;
+    expect(() => applyEnrollment(pending, gateway, retire, now + 1)).toThrow();
+    const expired = pending.pending[0]!.expiresAt;
+    const retired = applyEnrollment(pending, gateway, retire, expired);
+    expect(retired.restart).toBe(true);
+    expect(retired.state).toEqual({
+      version: 2,
+      id: gateway.id,
+      cert: gateway.cert,
+      role: "member",
+      enabled: false,
+      peers: [],
+      pending: [],
+      completed: [],
+    });
+    expect(() => applyEnrollment(retired.state, gateway, retire, expired)).toThrow();
+  });
+
   it.each(["gateway", "member"] as const)(
     "enrolls with %s dialing and redelivers the winning artifacts",
     async (dialer) => {
@@ -141,6 +173,9 @@ describe("offline personal network enrollment", () => {
       ).toThrow();
       const startCenter = { type: "init", role: "gateway", listen: gatewayEndpoint } as const;
       expect(() => applyEnrollment(m, member, startCenter, now + 5)).toThrow();
+      expect(() =>
+        applyEnrollment(g, gateway, { type: "retire-gateway" }, now + 600_001),
+      ).toThrow();
       g = applyEnrollment(g, gateway, { type: "remove", peerId: member.id }, now + 5).state;
       m = applyEnrollment(m, member, { type: "remove", peerId: gateway.id }, now + 5).state;
       expect(applyEnrollment(m, member, startCenter, now + 6).state).toMatchObject({

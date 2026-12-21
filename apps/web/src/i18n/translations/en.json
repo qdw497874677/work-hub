@@ -24953,5 +24953,10 @@
   "145a1583e52951a6": "Feishu needs permission for reactions. Text messages are unaffected.",
   "f12d1d7d5dc11f99": "Open Home Chat",
   "5b4066b5bfe4265c": "Home Chat will be available after your first message.",
-  "e18223fe71613cf4": "Manage channel"
+  "e18223fe71613cf4": "Manage channel",
+  "93d479e7f64c7732": "Could not stop this network. Check your devices and requests, or wait for pending invitations to expire, then try again.",
+  "4a83d6e97ffc9490": "Join another network",
+  "18d98e896827e442": "Stop this network?",
+  "22e962ab81feb11e": "To join another network, stop this device’s network first. Active invitations will no longer work. Projects and conversation history will stay on this device. Sharing consent will be reset.",
+  "7999d00db5704f45": "Stop network and continue"
 }
