@@ -126,7 +126,10 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
         id: Model.ID.make(parsed.modelID),
         ...(variant === undefined ? {} : { variant: Model.VariantID.make(variant) }),
       }),
-      permissions: GENERATION_PERMISSIONS,
+      permissions:
+        input.operation === "generateStructured"
+          ? [{ action: "*", resource: "*", effect: "deny" }]
+          : GENERATION_PERMISSIONS,
     });
     sessionId = session.id;
     yield* Effect.addFinalizer(() =>
@@ -144,6 +147,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
       const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
       if (exists) images.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
     }
+    yield* TextGenerationOperations.authorize(input);
     yield* client.session.prompt({
       sessionID: session.id,
       text: input.prompt,
@@ -208,5 +212,6 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* () {
   return TextGenerationOperations.fromRunner(
     "OpenCode2TextGeneration",
     TextGenerationOperations.withoutInvestigation("OpenCode", run),
+    { structured: true },
   );
 });

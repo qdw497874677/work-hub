@@ -29,6 +29,7 @@ const runtimeMock = {
     authHeaders: [] as Array<string | null>,
     closeCalls: [] as string[],
     sessionCreateCalls: 0,
+    sessionCreateInputs: [] as Array<Parameters<OpencodeClient["session"]["create"]>[0]>,
     sessionCalls: [] as string[],
     onSessionCreate: undefined as ((signal?: AbortSignal) => Promise<never>) | undefined,
     onPrompt: undefined as
@@ -51,6 +52,7 @@ const runtimeMock = {
     this.state.authHeaders.length = 0;
     this.state.closeCalls.length = 0;
     this.state.sessionCreateCalls = 0;
+    this.state.sessionCreateInputs.length = 0;
     this.state.sessionCalls.length = 0;
     this.state.onSessionCreate = undefined;
     this.state.onPrompt = undefined;
@@ -116,8 +118,12 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
         }),
       },
       session: {
-        create: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
+        create: async (
+          input: Parameters<OpencodeClient["session"]["create"]>[0],
+          options?: { readonly signal?: AbortSignal },
+        ) => {
           runtimeMock.state.sessionCreateCalls += 1;
+          runtimeMock.state.sessionCreateInputs.push(input);
           if (runtimeMock.state.onSessionCreate) {
             return runtimeMock.state.onSessionCreate(options?.signal);
           }
@@ -280,6 +286,41 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
           agent: "plan",
         });
         expect(runtimeMock.state.promptInputs[0]).not.toHaveProperty("variant");
+      }),
+    ),
+  );
+
+  it.effect("denies all tools and ignores the selected agent for structured generation", () =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        const generateStructured = textGeneration.generateStructured;
+        expect(generateStructured).toBeDefined();
+        if (!generateStructured) return;
+        yield* generateStructured({
+          cwd: process.cwd(),
+          prompt: "Return JSON.",
+          modelSelection: {
+            ...DEFAULT_TEST_MODEL_SELECTION,
+            options: [{ id: "agent", value: "plan" }],
+          },
+          outputSchema: Schema.Struct({ subject: Schema.String, body: Schema.String }),
+          beforeSend: Effect.succeed(true),
+        });
+        expect(runtimeMock.state.sessionCreateInputs[0]?.permission).toEqual([
+          { permission: "*", pattern: "*", action: "deny" },
+        ]);
+        expect(runtimeMock.state.promptInputs[0]).not.toHaveProperty("agent");
+
+        const denied = yield* generateStructured({
+          cwd: process.cwd(),
+          prompt: "Do not send this.",
+          modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          outputSchema: Schema.Struct({ subject: Schema.String }),
+          beforeSend: Effect.succeed(false),
+        }).pipe(Effect.flip);
+        expect(denied).toBeInstanceOf(TextGenerationError);
+        expect(runtimeMock.state.promptInputs).toHaveLength(1);
+        expect(runtimeMock.state.sessionCalls).toHaveLength(2);
       }),
     ),
   );

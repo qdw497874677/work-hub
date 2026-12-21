@@ -2,6 +2,7 @@ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/sna
 import {
   ProviderDriverKind,
   settingsSecretLiteral,
+  TextGenerationError,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
@@ -207,10 +208,24 @@ function selectOpenCodeRuntimeAdapter(input: {
 
 function selectOpenCodeRuntimeTextGeneration(
   resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>,
-  v1: ProviderTextGeneration,
-  v2: ProviderTextGeneration,
+  v1: ProviderTextGeneration & Required<Pick<ProviderTextGeneration, "generateStructured">>,
+  v2: ProviderTextGeneration & Required<Pick<ProviderTextGeneration, "generateStructured">>,
 ): ProviderTextGeneration {
   return {
+    generateStructured: (input) =>
+      resolve.pipe(
+        Effect.mapError(
+          (cause) =>
+            new TextGenerationError({
+              operation: "generateStructured",
+              detail: "Failed to determine the OpenCode runtime version.",
+              cause,
+            }),
+        ),
+        Effect.flatMap((probed) =>
+          probed.generation === "v2" ? v2.generateStructured(input) : v1.generateStructured(input),
+        ),
+      ),
     generateCommitMessage: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateCommitMessage(input),

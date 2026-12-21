@@ -26,6 +26,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateThreadTitle",
   "generateReviewGuide",
   "generateTranscriptionPostProcessing",
+  "generateStructured",
 ]);
 
 const openCodeTextGenerationErrorContext = {
@@ -231,11 +232,14 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             client.session.create(
               {
                 title: `Work Hub ${input.operation}`,
-                // OpenCode Zen refuses free-model requests that carry no tools, so keep read.
-                permission: [
-                  { permission: "*", pattern: "*", action: "deny" },
-                  { permission: "read", pattern: "*", action: "allow" },
-                ],
+                permission:
+                  input.operation === "generateStructured"
+                    ? [{ permission: "*", pattern: "*", action: "deny" }]
+                    : [
+                        { permission: "*", pattern: "*", action: "deny" },
+                        // OpenCode Zen refuses free-model requests that carry no tools, so keep read.
+                        { permission: "read", pattern: "*", action: "allow" },
+                      ],
               },
               { signal },
             ),
@@ -257,7 +261,10 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             client.session.delete({ sessionID: session.data.id }, { signal }),
           ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: "Warn" })),
         );
-        const selectedAgent = getModelSelectionStringOptionValue(input.modelSelection, "agent");
+        const selectedAgent =
+          input.operation === "generateStructured"
+            ? undefined
+            : getModelSelectionStringOptionValue(input.modelSelection, "agent");
         const selectedVariant = yield* OpenCodeRuntime.resolveOpenCodeVariant(
           client,
           parsedModel,
@@ -271,6 +278,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           modelId: parsedModel.modelID,
         };
 
+        yield* TextGenerationOperations.authorize(input);
         const result = yield* Effect.tryPromise({
           try: (signal) =>
             client.session.prompt(
@@ -416,5 +424,6 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   return TextGenerationOperations.fromRunner(
     "OpenCodeTextGeneration",
     TextGenerationOperations.withoutInvestigation("OpenCode", runOpenCodeJson),
+    { structured: true },
   );
 });

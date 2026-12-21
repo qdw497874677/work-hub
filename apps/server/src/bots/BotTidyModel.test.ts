@@ -1,8 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
   AuthStandardClientScopes,
   BotId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type BotTidyPlan,
@@ -14,11 +16,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { expect } from "vite-plus/test";
 
 import { layerMemory } from "../persistence/Sqlite.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { Scheduler } from "../scheduling/Scheduler.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { makeBotTidy } from "./BotTidy.ts";
 import { makeTidyModel } from "./BotTidyModel.ts";
+import { bindPlan, makeTidyPlans, revokeChangedTidyEndpoints } from "./BotTidyPlans.ts";
 
 const plan: BotTidyPlan = {
   instanceId: ProviderInstanceId.make("api"),
@@ -30,14 +35,61 @@ const plan: BotTidyPlan = {
   weekday: null,
 };
 const source = (seq: number, text: string) => ({ seq, text, threadId: ThreadId.make("thread") });
+const noAgents = Layer.mergeAll(
+  Layer.mock(ProviderInstanceRegistry)({ listInstances: Effect.succeed([]) }),
+  NodeServices.layer,
+  ProviderInstallationGate.layer,
+);
+const directModel = makeTidyModel.pipe(
+  Effect.provide([noAgents, ServerSettingsService.layerTest({})]),
+);
 const make = (reply: unknown) =>
-  makeTidyModel.pipe(
+  directModel.pipe(
     Effect.provide(
       Layer.mock(TextGenerators.TextGenerators)({
         generateDirect: () => Effect.succeed(JSON.stringify(reply)),
       }),
     ),
   );
+
+it.effect("following a bot cannot silently transfer private memory to a different provider", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const plans = yield* makeTidyPlans;
+    const settings = yield* (yield* ServerSettingsService).getSettings;
+    const botId = BotId.make("follow");
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const selection = { instanceId, model: "first" };
+    const { mode, time, weekday } = plan;
+    const follow = bindPlan(settings, { kind: "bot", selection, mode, time, weekday });
+    yield* sql`INSERT INTO bot_profiles (id, command_id, handle, display_name, avatar, purpose, model_selection_json, runtime_mode, created_at)
+      VALUES (${botId}, 'create', 'helper', 'Helper', '', '', ${JSON.stringify(selection)}, 'full-access', '2026-01-01T00:00:00.000Z')`;
+    yield* plans.configure(botId, 0, follow, "owner");
+    const change = (id: string) =>
+      sql`UPDATE bot_profiles SET model_selection_json = ${JSON.stringify({ instanceId: id, model: "next" })} WHERE id = ${botId}`;
+    yield* change(instanceId);
+    expect((yield* plans.read(botId)).session).toBe("owner");
+    yield* change("other");
+    yield* change(instanceId);
+    expect(yield* plans.read(botId)).toMatchObject({ session: null, revision: 2, nextAt: null });
+
+    const pinned = bindPlan(settings, { kind: "agent", selection, mode, time, weekday });
+    yield* plans.configure(botId, 2, pinned, "owner");
+    yield* change("other");
+    expect((yield* plans.read(botId)).session).toBe("owner");
+    yield* revokeChangedTidyEndpoints(sql, {
+      ...settings,
+      providerInstances: {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { homePath: "/other" },
+        },
+      },
+    });
+    yield* revokeChangedTidyEndpoints(sql, settings);
+    expect(yield* plans.read(botId)).toMatchObject({ session: null, revision: 4, nextAt: null });
+  }).pipe(Effect.provide([layerMemory, ServerSettingsService.layerTest({ botsEnabled: true })])),
+);
 
 it.effect("a successful one-off retry does not resume recurring model calls after a failure", () =>
   Effect.gen(function* () {
@@ -101,6 +153,7 @@ it.effect("a successful one-off retry does not resume recurring model calls afte
   }).pipe(
     Effect.provide([
       layerMemory,
+      noAgents,
       ServerSettingsService.layerTest({
         botsEnabled: true,
         textGenerators: {
@@ -214,7 +267,7 @@ it.effect("fails closed on invalid model output", () =>
 it.effect("identifies the mode and provides valid JSON in the prompt", () =>
   Effect.gen(function* () {
     const prompts: string[] = [];
-    const model = yield* makeTidyModel.pipe(
+    const model = yield* directModel.pipe(
       Effect.provide(
         Layer.mock(TextGenerators.TextGenerators)({
           generateDirect: (_endpoint, _model, prompt, beforeSend) => {

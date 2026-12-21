@@ -4,10 +4,11 @@ import {
   BotError,
   type BotId,
   type BotTidyInput,
-  type BotTidyPlan,
   type BotTidySnapshot,
+  type ModelSelection,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -18,6 +19,7 @@ import type { BotProfiles } from "./BotProfiles.ts";
 import { makeTidyChanges } from "./BotTidyChanges.ts";
 import { makeTidyModel } from "./BotTidyModel.ts";
 import {
+  bindPlan,
   consentExpired,
   isCurrentSlot,
   iso,
@@ -26,8 +28,10 @@ import {
   matchesEndpoint,
   nextSlot,
   planChanged,
+  publicPlan,
   revokeChangedTidyEndpoints,
   revokeTidyPlans,
+  type StoredPlan,
 } from "./BotTidyPlans.ts";
 import { makeTidySources } from "./BotTidySources.ts";
 import type { TidyAccess, TidyBatchRef } from "./BotTidyTypes.ts";
@@ -38,7 +42,7 @@ const sanitize = (error: unknown) => (isBotError(error) ? error : unavailable);
 type Claim = TidyBatchRef & {
   botId: BotId;
   revision: number;
-  plan: BotTidyPlan;
+  plan: StoredPlan;
   session: string;
   cursor: number;
   since: number;
@@ -68,6 +72,14 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
     const saved = yield* plans.read(job.botId);
     if (saved.revision !== job.revision || saved.session !== job.session) return yield* planChanged;
     if (!matchesEndpoint(yield* currentSettings, job.plan)) return yield* consentExpired;
+    if (
+      job.plan.kind === "bot" &&
+      !modelSelectionsEqual(
+        (yield* profiles.requireActive(job.botId)).modelSelection,
+        job.plan.selection,
+      )
+    )
+      return yield* planChanged;
   });
   const accessFor = (botId: BotId, session: string, job?: Claim): TidyAccess => {
     const authorize = profiles
@@ -125,6 +137,7 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
     const access = accessFor(input.botId, session);
     yield* access.authorize;
     const { saved, config, authorized } = yield* strategy(input.botId);
+    const bot = yield* profiles.requireActive(input.botId);
     const read = input.action === "read" ? input : undefined;
     const view = yield* changes.view(access, read?.before, read?.sourceId);
     const { content, revision } = yield* access.read;
@@ -136,7 +149,9 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
     }
     return {
       botId: input.botId,
-      plan: saved.plan,
+      plan: publicPlan(saved.plan),
+      botModelSelection: bot.modelSelection,
+      agentInstanceIds: yield* model.agents.list(config),
       revision: saved.revision,
       authorized,
       endpoints: Object.entries(config.textGenerators).flatMap(([key, value]) =>
@@ -167,6 +182,7 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
 
   const claim = Effect.fn("BotTidy.claim")(function* (
     botId: BotId,
+    currentModel: ModelSelection,
     request?: Extract<BotTidyInput, { action: "run" }>,
   ) {
     const now = yield* localNow;
@@ -180,7 +196,11 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
       if (request.expectedRevision !== revision) return yield* planChanged;
     } else if (saved.nextAt === null || saved.nextAt > at) return null;
     if (!plan || !session) return yield* consentExpired;
-    if (!(yield* sources.authorized(session)) || !matchesEndpoint(yield* currentSettings, plan)) {
+    if (
+      !(yield* sources.authorized(session)) ||
+      !matchesEndpoint(yield* currentSettings, plan) ||
+      (plan.kind === "bot" && plan.selection.instanceId !== currentModel.instanceId)
+    ) {
       yield* sql`UPDATE bot_tidy_plans SET revision = revision + 1, session_id = NULL, next_at = NULL
         WHERE bot_id = ${botId} AND revision = ${revision}`;
       return null;
@@ -203,7 +223,7 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
       ...saved,
       id: NodeCrypto.randomUUID(),
       session,
-      plan,
+      plan: plan.kind === "bot" ? { ...plan, selection: currentModel } : plan,
       mode: plan.mode,
       since,
       createdAt: at,
@@ -288,7 +308,7 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
         yield* sql`UPDATE bot_tidy_batches SET status = ${cancelled ? "cancelled" : "failed"}
         WHERE id = ${job.id} AND status = 'running'`;
         yield* sql`UPDATE bot_tidy_changes SET status = 'stale' WHERE batch_id = ${job.id} AND status = 'pending'`;
-        // An interrupted HTTP response is not evidence that the provider didn't bill.
+        // An interrupted generation is not evidence that the provider didn't bill.
         if (!cancelled)
           yield* sql`UPDATE bot_tidy_plans SET next_at = NULL WHERE bot_id = ${job.botId}`;
       }),
@@ -298,10 +318,10 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
     botId: BotId,
     request?: Extract<BotTidyInput, { action: "run" }>,
   ) {
-    yield* profiles.requireActive(botId);
+    const bot = yield* profiles.requireActive(botId);
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const job = yield* sql.withTransaction(claim(botId, request));
+        const job = yield* sql.withTransaction(claim(botId, bot.modelSelection, request));
         if (!job) return;
         yield* restore(process(job)).pipe(
           Effect.catchCause(() => profiles.withAdmission(stop(job)).pipe(Effect.ignore)),
@@ -319,17 +339,28 @@ export const makeBotTidy = Effect.fn("BotTidy.make")(function* (
         switch (input.action) {
           case "configure": {
             const { plan, botId, expectedRevision } = input;
+            if (
+              plan?.kind === "bot" &&
+              !modelSelectionsEqual(
+                (yield* profiles.requireActive(botId)).modelSelection,
+                plan.selection,
+              )
+            )
+              return yield* planChanged;
             yield* settings.withSettingsSnapshot((config) =>
               Effect.gen(function* () {
-                if (
-                  plan &&
-                  (!config.botsEnabled ||
-                    !matchesEndpoint(config, plan) ||
-                    /^default$/i.test(plan.model))
-                )
-                  return yield* consentExpired;
+                const bound = plan ? bindPlan(config, plan) : null;
+                if (bound) {
+                  if (!config.botsEnabled || !matchesEndpoint(config, bound))
+                    return yield* consentExpired;
+                  if ("selection" in bound) {
+                    const { instanceId, model: slug } = bound.selection;
+                    if (!(yield* model.agents.resolve(config, instanceId, slug)))
+                      return yield* unavailable;
+                  } else if (/^default$/i.test(bound.model)) return yield* consentExpired;
+                }
                 yield* checkOwner(session);
-                yield* plans.configure(botId, expectedRevision, plan, session);
+                yield* plans.configure(botId, expectedRevision, bound, session);
               }),
             );
             break;

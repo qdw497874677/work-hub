@@ -112,6 +112,74 @@ it.effect("runs Pi offline, since the process is stopped as soon as it answers",
   }),
 );
 
+it.effect("rechecks structured authorization before sending the prompt", () =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi(JSON.stringify({ value: "ok" }));
+    const launches: Array<ReadonlyArray<string>> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (ChildProcess.isStandardCommand(command)) launches.push(command.args.map(String));
+      return pi.spawner.spawn(command);
+    });
+    const textGeneration = yield* makePiTextGeneration(
+      {
+        enabled: true,
+        binaryPath: "pi",
+        launchArgs: "",
+        customModels: [],
+      },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const generate = textGeneration.generateStructured;
+    assert.isDefined(generate);
+    if (!generate) return;
+    let checks = 0;
+    const error = yield* generate({
+      cwd: process.cwd(),
+      prompt: "private prompt",
+      outputSchema: Schema.Struct({ value: Schema.String }),
+      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+      beforeSend: Effect.sync(() => ++checks === 1),
+    }).pipe(Effect.flip);
+    assert.include(error.detail, "no longer authorized");
+    assert.equal(checks, 2);
+    assert.deepEqual(pi.received, []);
+    assert.equal(launches.length, 1);
+    assert.includeMembers(
+      [...launches[0]!],
+      ["--no-tools", "--no-extensions", "--no-session", "--no-context-files", "--no-mcp"],
+    );
+    assert.notInclude(launches[0]!, "evil");
+    assert.notInclude(launches[0]!, "bash");
+  }),
+);
+
+it.effect("rejects structured generation instead of ignoring the configured Pi provider", () =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi("{}");
+    const textGeneration = yield* makePiTextGeneration(
+      {
+        enabled: true,
+        binaryPath: "pi",
+        launchArgs: "--provider alternate --model custom",
+        customModels: [],
+      },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+    const generate = textGeneration.generateStructured;
+    assert.isDefined(generate);
+    if (!generate) return;
+    const error = yield* generate({
+      cwd: process.cwd(),
+      prompt: "test",
+      outputSchema: Schema.Struct({ value: Schema.String }),
+      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+      beforeSend: Effect.succeed(true),
+    }).pipe(Effect.flip);
+    assert.include(error.detail, "cannot safely ignore configured launch arguments");
+    assert.deepEqual(pi.received, []);
+  }),
+);
+
 const failedTurnWith = (errorMessage: string) => ({
   type: "message_end",
   message: { role: "assistant", stopReason: "error", errorMessage },

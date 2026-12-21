@@ -42,7 +42,14 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
 
   const runPiJson: TextGenerationOperations.Runner = Effect.fn("PiTextGeneration.runPiJson")(
     function* (request) {
-      const { operation, cwd, prompt, modelSelection } = request;
+      const { operation, cwd, prompt, modelSelection, beforeSend } = request;
+      const structured = operation === "generateStructured";
+      if (structured && piSettings.launchArgs.trim()) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Pi structured generation cannot safely ignore configured launch arguments.",
+        });
+      }
       const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
         const output = yield* runPiVersionCommand(piSettings, environment, cwd).pipe(
@@ -74,7 +81,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         });
       }
       const launch = buildPiRpcLaunch({
-        launchArgs: resolvedLaunchArgs.args,
+        launchArgs: structured
+          ? ["--no-context-files", "--no-skills", "--no-prompt-templates", "--no-mcp"]
+          : resolvedLaunchArgs.args,
         environment,
         mcpSession: undefined,
         extensionPath: undefined,
@@ -84,6 +93,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         // Background naming/content helpers must never mutate the workspace.
         disableTools: true,
       });
+      if (structured) yield* TextGenerationOperations.authorize({ operation, beforeSend });
       const connection = yield* makePiRpcConnection({
         command: piSettings.binaryPath || "pi",
         args: launch.args,
@@ -131,6 +141,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           .pipe(Effect.catchTags({ PiRpcError: () => Effect.void }));
       }
 
+      if (structured) yield* TextGenerationOperations.authorize({ operation, beforeSend });
       yield* connection.request({ type: "prompt", message: prompt });
       // Provider failures (bad key, rate limit, 5xx) arrive on the assistant
       // `message_end`. Keep only the latest, since Pi can retry and still answer.
@@ -194,5 +205,6 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
   return TextGenerationOperations.fromRunner(
     "PiTextGeneration",
     TextGenerationOperations.withoutInvestigation("Pi", runPiJson),
+    { structured: true },
   );
 });

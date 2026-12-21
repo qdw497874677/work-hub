@@ -1,11 +1,20 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import type * as Schema from "effect/Schema";
+import type {
+  ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  ServerSettings as Settings,
+} from "@t3tools/contracts";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
+  ProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
+  textGeneratorForSelection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -69,6 +78,92 @@ const resolveInstance = (
 
 // Review guides investigate the checkout read-only; the other drivers reject that request.
 const INVESTIGATING_DRIVERS = new Set(["codex", "claudeAgent"]);
+
+// A private prompt is authorized for one instance, unlike titles and commit descriptions
+// which can use another provider when the requested model is unavailable.
+export const makeStructuredGeneration = Effect.gen(function* () {
+  const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const fs = yield* FileSystem.FileSystem;
+  const resolve = Effect.fn("TextGeneration.resolveStructured")(function* (
+    config: Settings,
+    id: ProviderInstanceId,
+    model?: string,
+  ) {
+    if (
+      !resolveProjectProviderInstanceEnabled(config, null, id) ||
+      textGeneratorForSelection(config, id)
+    )
+      return;
+    const expected = config.providerInstances[id] ?? { driver: ProviderDriverKind.make(id) };
+    const instance = yield* registry.getInstance(id, expected);
+    if (!instance?.enabled || !instance.textGeneration.generateStructured) return;
+    const snapshot = yield* instance.snapshot.getSnapshot;
+    if (
+      !snapshot.enabled ||
+      !snapshot.installed ||
+      !isProviderAvailable(snapshot) ||
+      !isProviderTextGenerationCapable(snapshot) ||
+      snapshot.status === "error" ||
+      snapshot.auth.status === "unauthenticated"
+    )
+      return;
+    if (
+      model !== undefined &&
+      (/^default$/i.test(model) ||
+        snapshot.models.find((item) => item.slug === model)?.supportsTextGeneration === false ||
+        exhaustedUsageWindow(snapshot, DateTime.toEpochMillis(yield* DateTime.now), model))
+    )
+      return;
+    return instance.textGeneration.generateStructured;
+  });
+  const list = Effect.fn("TextGeneration.structuredInstances")(function* (config: Settings) {
+    const instances = yield* registry.listInstances;
+    return yield* Effect.filter(
+      instances
+        .filter((instance) => instance.textGeneration.generateStructured)
+        .map((instance) => instance.instanceId),
+      (id) => resolve(config, id).pipe(Effect.map(Boolean)),
+    );
+  });
+  const generate = Effect.fn("TextGeneration.generateStructured")(function* <S extends Schema.Top>(
+    selection: ModelSelection,
+    prompt: string,
+    outputSchema: S,
+    beforeSend: Effect.Effect<boolean>,
+  ) {
+    const { instanceId, model } = selection;
+    const current = settings.getSettings.pipe(
+      Effect.flatMap((config) => resolve(config, instanceId, model)),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return yield* gate.execute(
+      instanceId,
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run = yield* current;
+          if (!run)
+            return yield* new TextGenerationError({
+              operation: "generateStructured",
+              detail: "The selected agent cannot generate text without tools.",
+            });
+          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "work-hub-generation-" });
+          return yield* run({
+            cwd,
+            modelSelection: selection,
+            prompt,
+            outputSchema,
+            beforeSend: Effect.gen(function* () {
+              return (yield* beforeSend) && (yield* current) === run;
+            }),
+          });
+        }),
+      ),
+    );
+  });
+  return { list, resolve, generate };
+});
 
 /** @public */
 export const make = Effect.gen(function* () {

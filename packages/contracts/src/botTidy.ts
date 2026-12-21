@@ -7,6 +7,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { BotId } from "./bot.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { TextGeneratorKind } from "./settings.ts";
 
@@ -19,13 +20,22 @@ export const BotTidyEndpoint = Schema.Struct({
   baseUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
 });
 export type BotTidyEndpoint = typeof BotTidyEndpoint.Type;
-export const BotTidyPlan = Schema.Struct({
-  ...BotTidyEndpoint.fields,
-  model: Id,
+const schedule = {
   mode: Mode,
   time: Schema.String.check(Schema.isPattern(/^(?:[01]\d|2[0-3]):[0-5]\d$/)),
   weekday: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
+};
+export const BotTidyDirectPlan = Schema.Struct({
+  ...schedule,
+  ...BotTidyEndpoint.fields,
+  model: Id,
 });
+export const BotTidyAgentPlan = Schema.Struct({
+  ...schedule,
+  kind: Schema.Literals(["bot", "agent"]),
+  selection: ModelSelection,
+});
+export const BotTidyPlan = Schema.Union([BotTidyDirectPlan, BotTidyAgentPlan]);
 export type BotTidyPlan = typeof BotTidyPlan.Type;
 
 const Bot = { botId: BotId };
@@ -98,6 +108,8 @@ export const BotTidySnapshot = Schema.Struct({
   revision: NonNegativeInt,
   plan: Schema.NullOr(BotTidyPlan),
   authorized: Schema.Boolean,
+  botModelSelection: Schema.optionalKey(ModelSelection),
+  agentInstanceIds: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   endpoints: Schema.Array(Schema.Struct({ ...BotTidyEndpoint.fields, label: Schema.String })),
   zone: Schema.String,
   nextAt: Schema.NullOr(IsoDateTime),

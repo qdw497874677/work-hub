@@ -6,14 +6,23 @@ import {
   type BotTidyPlan,
   type BotTidySnapshot,
   type EnvironmentId,
+  type ModelSelection,
 } from "@t3tools/contracts";
+import { pickModelSelection } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { useBlocker, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { randomUUID } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { isRuntimeModelDefaultAlias } from "../../providerModels";
+import { useEnvironmentProviders } from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -35,6 +44,8 @@ type Draft = {
   revision: number;
   endpoints: BotTidySnapshot["endpoints"];
   mode: BotTidyPlan["mode"];
+  source: "bot" | "agent" | "direct";
+  selection: ModelSelection | null;
   endpoint: string;
   model: string;
   time: string;
@@ -43,15 +54,25 @@ type Draft = {
 
 function draftFor(snapshot: BotTidySnapshot): Draft {
   const plan = snapshot.plan;
+  const agentPlan = plan && "selection" in plan ? plan : null;
+  const directPlan = plan && !("selection" in plan) ? plan : null;
   return {
     revision: snapshot.revision,
     endpoints: snapshot.endpoints,
     mode: plan?.mode ?? "review",
-    endpoint: plan?.instanceId ?? "",
-    model: plan?.model ?? "",
+    source: agentPlan?.kind ?? (directPlan || !snapshot.agentInstanceIds ? "direct" : "bot"),
+    selection: agentPlan?.selection ?? null,
+    endpoint: directPlan?.instanceId ?? "",
+    model: directPlan?.model ?? "",
     time: plan?.time ?? "09:00",
     weekday: plan?.weekday == null ? "daily" : String(plan.weekday),
   };
+}
+
+function modelDescription(label: string | undefined, instanceId: string, model: string) {
+  return [label && label !== instanceId ? label : null, instanceId, model]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function BotTidyButton(props: {
@@ -76,6 +97,43 @@ export function BotMemoryWorkspace(props: {
 }) {
   return (
     <BotTidyPanel key={JSON.stringify([props.environmentId, props.botId])} {...props} embedded />
+  );
+}
+
+function BotModelNotice({
+  unsupported,
+  run,
+  canChooseAgent,
+  busy,
+  onChooseAgent,
+}: {
+  unsupported: boolean;
+  run: boolean;
+  canChooseAgent: boolean;
+  busy: boolean;
+  onChooseAgent: () => void;
+}) {
+  return (
+    <div
+      role={run ? "alert" : "status"}
+      className={`space-y-2 ${run ? "text-destructive" : "text-muted-foreground"}`}
+    >
+      <p>
+        {unsupported ? (
+          <T>
+            This bot’s model can’t tidy memory without tools. Choose another agent or a direct
+            model.
+          </T>
+        ) : (
+          <T>This bot's model is unavailable. Choose another agent or a direct model.</T>
+        )}
+      </p>
+      {canChooseAgent ? (
+        <Button size="sm" variant="outline" disabled={busy} onClick={onChooseAgent}>
+          <T>Choose an agent</T>
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -104,6 +162,11 @@ function BotTidyPanel({
 }) {
   const commands = useBotCommands(environmentId);
   const gt = useGT();
+  const sourceLabels = {
+    bot: gt`Follow this bot`,
+    agent: gt`Choose an agent`,
+    direct: gt`Direct model`,
+  };
   const labels = useBotTidyLabels();
   const navigate = useNavigate();
   const router = useRouter();
@@ -125,6 +188,8 @@ function BotTidyPanel({
   const [reload, setReload] = useState(0);
   const [revisionUnknown, setRevisionUnknown] = useState(false);
   const settings = useEnvironmentSettings(environmentId);
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(providers, settings, null);
   const sequence = useRef(0);
   const busyRef = useRef(false);
   const refreshAfterBusy = useRef(false);
@@ -351,26 +416,128 @@ function BotTidyPanel({
     setSaved(false);
   }
   const endpoint = draft?.endpoints.find((item) => item.instanceId === draft.endpoint);
+  const selection = draft?.source === "bot" ? snapshot?.botModelSelection : draft?.selection;
+  const savedAgentPlan = snapshot?.plan && "selection" in snapshot.plan ? snapshot.plan : null;
+  const savedDirectPlan = snapshot?.plan && !("selection" in snapshot.plan) ? snapshot.plan : null;
+  const botChanged = Boolean(
+    savedAgentPlan?.kind === "bot" &&
+    snapshot?.botModelSelection?.instanceId !== savedAgentPlan.selection.instanceId,
+  );
+  const savedSelection =
+    savedAgentPlan?.kind === "bot" && !botChanged
+      ? snapshot?.botModelSelection
+      : savedAgentPlan?.selection;
+  const modelOptions = getTextGenerationModelOptionsByInstance(
+    settings,
+    providers,
+    selection?.instanceId,
+    selection?.model,
+  );
+  const savedOptions =
+    selection?.instanceId === savedSelection?.instanceId &&
+    selection?.model === savedSelection?.model
+      ? modelOptions
+      : getTextGenerationModelOptionsByInstance(
+          settings,
+          providers,
+          savedSelection?.instanceId,
+          savedSelection?.model,
+        );
+  const agentEntries = entries.filter(
+    (entry) =>
+      snapshot?.agentInstanceIds?.includes(entry.instanceId) && entry.enabled && entry.isAvailable,
+  );
+  const selectableOptions = new Map(
+    [...modelOptions].map(([id, options]) => {
+      const entry = agentEntries.find((candidate) => candidate.instanceId === id);
+      return [
+        id,
+        options.filter(
+          (option) =>
+            entry &&
+            !option.isUnavailable &&
+            !isRuntimeModelDefaultAlias(entry.driverKind, option.slug),
+        ),
+      ] as const;
+    }),
+  );
+  const pickerEntries = agentEntries.filter(
+    (entry) => (selectableOptions.get(entry.instanceId)?.length ?? 0) > 0,
+  );
+  const selectionUsable = (value: ModelSelection | null | undefined, options = modelOptions) => {
+    const entry = agentEntries.find((candidate) => candidate.instanceId === value?.instanceId);
+    return Boolean(
+      value &&
+      entry &&
+      !isRuntimeModelDefaultAlias(entry.driverKind, value.model) &&
+      options
+        .get(value.instanceId)
+        ?.some((model) => model.slug === value.model && !model.isUnavailable),
+    );
+  };
+  const savedSelectionUsable = selectionUsable(savedSelection, savedOptions);
+  const describeSelection = (value: ModelSelection) =>
+    modelDescription(
+      entries.find((entry) => entry.instanceId === value.instanceId)?.displayName,
+      value.instanceId,
+      value.model,
+    );
+  const savedDescription = savedAgentPlan
+    ? describeSelection(savedSelection ?? savedAgentPlan.selection)
+    : savedDirectPlan
+      ? modelDescription(
+          snapshot?.endpoints.find((item) => item.instanceId === savedDirectPlan.instanceId)
+            ?.label ?? savedDirectPlan.kind,
+          savedDirectPlan.instanceId,
+          savedDirectPlan.model,
+        )
+      : "";
+  const unsupportedBot = (value: ModelSelection | null | undefined) => {
+    const entry = entries.find((candidate) => candidate.instanceId === value?.instanceId);
+    return Boolean(
+      value &&
+      entry?.enabled &&
+      entry.isAvailable &&
+      (!snapshot?.agentInstanceIds?.includes(value.instanceId) ||
+        entry.models.some(
+          (model) => model.slug === value.model && model.supportsTextGeneration === false,
+        )),
+    );
+  };
   const stale =
     revisionUnknown || Boolean(snapshot && draft && snapshot.revision !== draft.revision);
   const valid = Boolean(
-    endpoint && draft?.model.trim() && /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time),
+    draft &&
+    (draft.source === "direct" ? endpoint && draft.model.trim() : selectionUsable(selection)) &&
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time),
   );
   function save() {
-    if (!snapshot || !draft || !endpoint || !valid || stale) return;
+    if (!snapshot || !draft || !valid || stale) return;
+    const schedule = {
+      mode: draft.mode,
+      time: draft.time,
+      weekday: draft.weekday === "daily" ? null : Number(draft.weekday),
+    };
+    const plan: BotTidyPlan | null =
+      draft.source === "direct"
+        ? endpoint
+          ? {
+              instanceId: endpoint.instanceId,
+              kind: endpoint.kind,
+              baseUrl: endpoint.baseUrl,
+              model: draft.model.trim(),
+              ...schedule,
+            }
+          : null
+        : selection
+          ? { kind: draft.source, selection, ...schedule }
+          : null;
+    if (!plan) return;
     void send({
       action: "configure",
       botId,
       expectedRevision: draft.revision,
-      plan: {
-        instanceId: endpoint.instanceId,
-        kind: endpoint.kind,
-        baseUrl: endpoint.baseUrl,
-        model: draft.model.trim(),
-        mode: draft.mode,
-        time: draft.time,
-        weekday: draft.weekday === "daily" ? null : Number(draft.weekday),
-      },
+      plan,
     });
   }
   const pending =
@@ -458,7 +625,7 @@ function BotTidyPanel({
                       · {snapshot.plan.time} · {snapshot.zone} ·{" "}
                     </>
                   ) : null}
-                  {snapshot.plan.model}
+                  {savedDescription}
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -713,70 +880,164 @@ function BotTidyPanel({
                     </details>
                   </div>
                 ) : null}
-                <label className="block space-y-1">
-                  <span>
-                    <T>Direct model provider</T>
-                  </span>
-                  <Select
-                    value={draft.endpoint}
-                    disabled={busy}
-                    onValueChange={(value) => changeDraft({ endpoint: value ?? "" })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={gt`Choose a provider`}>
-                        {endpoint ? `${endpoint.label} · ${endpoint.instanceId}` : undefined}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {draft.endpoints.map((item) => (
-                        <SelectItem key={item.instanceId} value={item.instanceId}>
-                          <span className="block max-w-[min(70vw,30rem)] break-all">
-                            {item.label} · {item.instanceId} · {item.baseUrl}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </label>
-                {draft.endpoints.length === 0 ? (
-                  <div role="status" className="space-y-2 text-muted-foreground">
-                    <p>
-                      <T>
-                        No direct model provider is available. Configure a text generator in
-                        Providers first.
-                      </T>
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        void navigate({
-                          to: "/settings/providers",
-                          search: { environmentId },
-                        }).then(() => {
-                          if (!embedded && router.state.location.pathname === "/settings/providers")
-                            resetAndClose();
-                        });
+                {snapshot.agentInstanceIds ? (
+                  <label className="block space-y-1">
+                    <span>
+                      <T>Model</T>
+                    </span>
+                    <Select
+                      value={draft.source}
+                      disabled={busy}
+                      onValueChange={(value) => {
+                        if (value === "bot" || value === "agent" || value === "direct")
+                          changeDraft({ source: value });
                       }}
                     >
-                      <T>Open Providers</T>
-                    </Button>
+                      <SelectTrigger>
+                        <SelectValue>{sourceLabels[draft.source]}</SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="bot">{sourceLabels.bot}</SelectItem>
+                        <SelectItem value="agent">{sourceLabels.agent}</SelectItem>
+                        <SelectItem value="direct">{sourceLabels.direct}</SelectItem>
+                      </SelectPopup>
+                    </Select>
+                  </label>
+                ) : null}
+                {draft.source === "bot" ? (
+                  <p className="break-all text-muted-foreground">
+                    {selection ? describeSelection(selection) : gt`Choose a model`}
+                  </p>
+                ) : null}
+                {draft.source === "bot" && unsupportedBot(selection) ? (
+                  <BotModelNotice
+                    unsupported
+                    run={false}
+                    canChooseAgent={pickerEntries.length > 0}
+                    busy={busy}
+                    onChooseAgent={() => changeDraft({ source: "agent" })}
+                  />
+                ) : draft.source === "bot" && botChanged ? (
+                  <p role="alert" className="text-warning-foreground">
+                    <T>The bot's provider changed. Review and save the settings again.</T>
+                  </p>
+                ) : draft.source === "bot" && !selectionUsable(selection) ? (
+                  <BotModelNotice
+                    unsupported={false}
+                    run={false}
+                    canChooseAgent={pickerEntries.length > 0}
+                    busy={busy}
+                    onChooseAgent={() => changeDraft({ source: "agent" })}
+                  />
+                ) : null}
+                {draft.source === "agent" ? (
+                  <div className="space-y-1">
+                    {pickerEntries.length > 0 ? (
+                      <ProviderModelPicker
+                        environmentId={environmentId}
+                        disabled={busy}
+                        activeInstanceId={selection?.instanceId ?? pickerEntries[0]!.instanceId}
+                        model={selection?.model ?? ""}
+                        triggerLabel={selection?.model ?? gt`Choose a model`}
+                        lockedProvider={null}
+                        instanceEntries={pickerEntries}
+                        modelOptionsByInstance={selectableOptions}
+                        isComposerOwned={false}
+                        triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                        onInstanceModelChange={(instanceId, model) =>
+                          changeDraft({
+                            selection: pickModelSelection(draft.selection, instanceId, model),
+                          })
+                        }
+                      />
+                    ) : (
+                      <p className="text-muted-foreground">
+                        <T>No agents available.</T>
+                      </p>
+                    )}
+                    {selection ? (
+                      <p className="break-all text-xs text-muted-foreground">
+                        {describeSelection(selection)}
+                      </p>
+                    ) : null}
+                    {selection && pickerEntries.length > 0 && !selectionUsable(selection) ? (
+                      <p role="status" className="text-muted-foreground">
+                        <T>Choose an available model before saving.</T>
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
-                <label className="block space-y-1">
-                  <span>
-                    <T>Model name</T>
-                  </span>
-                  <Input
-                    value={draft.model}
-                    disabled={busy}
-                    onChange={(event) => changeDraft({ model: event.target.value })}
-                  />
-                </label>
-                {endpoint ? (
-                  <p className="text-xs text-muted-foreground break-all">
-                    {endpoint.label} · {endpoint.instanceId} · {endpoint.baseUrl}
-                  </p>
+                {draft.source === "direct" ? (
+                  <>
+                    <label className="block space-y-1">
+                      <span>
+                        <T>Direct model provider</T>
+                      </span>
+                      <Select
+                        value={draft.endpoint}
+                        disabled={busy}
+                        onValueChange={(value) => changeDraft({ endpoint: value ?? "" })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder={gt`Choose a provider`}>
+                            {endpoint ? `${endpoint.label} · ${endpoint.instanceId}` : undefined}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {draft.endpoints.map((item) => (
+                            <SelectItem key={item.instanceId} value={item.instanceId}>
+                              <span className="block max-w-[min(70vw,30rem)] break-all">
+                                {item.label} · {item.instanceId} · {item.baseUrl}
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </label>
+                    {draft.endpoints.length === 0 ? (
+                      <div role="status" className="space-y-2 text-muted-foreground">
+                        <p>
+                          <T>
+                            No direct model provider is available. Configure a text generator in
+                            Providers first.
+                          </T>
+                        </p>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            void navigate({
+                              to: "/settings/providers",
+                              search: { environmentId },
+                            }).then(() => {
+                              if (
+                                !embedded &&
+                                router.state.location.pathname === "/settings/providers"
+                              )
+                                resetAndClose();
+                            });
+                          }}
+                        >
+                          <T>Open Providers</T>
+                        </Button>
+                      </div>
+                    ) : null}
+                    <label className="block space-y-1">
+                      <span>
+                        <T>Model name</T>
+                      </span>
+                      <Input
+                        value={draft.model}
+                        disabled={busy}
+                        onChange={(event) => changeDraft({ model: event.target.value })}
+                      />
+                    </label>
+                    {endpoint ? (
+                      <p className="text-xs text-muted-foreground break-all">
+                        {endpoint.label} · {endpoint.instanceId} · {endpoint.baseUrl}
+                      </p>
+                    ) : null}
+                  </>
                 ) : null}
                 <div className="space-y-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
                   {" "}
@@ -847,12 +1108,41 @@ function BotTidyPanel({
                 {snapshot.plan ? (
                   <>
                     <p className="break-all text-muted-foreground">
-                      {modes[snapshot.plan.mode]} ·{" "}
-                      {snapshot.endpoints.find(
-                        (item) => item.instanceId === snapshot.plan?.instanceId,
-                      )?.label ?? snapshot.plan.kind}{" "}
-                      · {snapshot.plan.instanceId} · {snapshot.plan.baseUrl} · {snapshot.plan.model}
+                      {modes[snapshot.plan.mode]} · {savedDescription}
+                      {savedDirectPlan ? ` · ${savedDirectPlan.baseUrl}` : null}
                     </p>
+                    {savedAgentPlan?.kind === "bot" &&
+                    unsupportedBot(snapshot.botModelSelection) ? (
+                      <BotModelNotice
+                        unsupported
+                        run
+                        canChooseAgent={pickerEntries.length > 0}
+                        busy={busy}
+                        onChooseAgent={() => {
+                          changeDraft({ source: "agent" });
+                          changeTab("settings");
+                        }}
+                      />
+                    ) : botChanged ? (
+                      <p role="alert" className="text-destructive">
+                        <T>The bot's provider changed. Review and save the settings again.</T>
+                      </p>
+                    ) : savedAgentPlan?.kind === "bot" && !savedSelectionUsable ? (
+                      <BotModelNotice
+                        unsupported={false}
+                        run
+                        canChooseAgent={pickerEntries.length > 0}
+                        busy={busy}
+                        onChooseAgent={() => {
+                          changeDraft({ source: "agent" });
+                          changeTab("settings");
+                        }}
+                      />
+                    ) : savedAgentPlan && !savedSelectionUsable ? (
+                      <p role="alert" className="text-destructive">
+                        <T>Choose an available model before saving.</T>
+                      </p>
+                    ) : null}
                     <p className="text-muted-foreground">
                       <T>
                         The first read after upgrade includes only verified messages you sent
@@ -871,6 +1161,8 @@ function BotTidyPanel({
                       disabled={
                         busy ||
                         !snapshot.authorized ||
+                        botChanged ||
+                        Boolean(savedAgentPlan && !savedSelectionUsable) ||
                         snapshot.latest?.status === "running" ||
                         snapshot.memory.editable === null
                       }

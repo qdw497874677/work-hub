@@ -30,6 +30,7 @@ export interface Request<S extends Schema.Top> {
   readonly prompt: string;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
+  readonly beforeSend?: Effect.Effect<boolean> | undefined;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
@@ -44,6 +45,18 @@ export interface Request<S extends Schema.Top> {
 }
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
+
+export const authorize = Effect.fn("TextGenerationOperations.authorize")(function* ({
+  operation,
+  beforeSend,
+}: Pick<Request<Schema.Top>, "operation" | "beforeSend">) {
+  if (operation === "generateStructured" && (!beforeSend || !(yield* beforeSend))) {
+    return yield* new TextGenerationError({
+      operation,
+      detail: "Text generation is no longer authorized.",
+    });
+  }
+});
 
 export const investigationUnsupported = (operation: Operation, provider: string) =>
   new TextGenerationError({
@@ -113,10 +126,25 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
+interface RunnerOptions {
+  readonly timesResponse?: boolean;
+  readonly structured?: boolean;
+}
+
 export function fromRunner(
   name: string,
   runner: Runner,
-  options?: { readonly timesResponse?: boolean },
+  options: RunnerOptions & { readonly structured: true },
+): Required<ProviderTextGeneration>;
+export function fromRunner(
+  name: string,
+  runner: Runner,
+  options?: RunnerOptions,
+): ProviderTextGeneration;
+export function fromRunner(
+  name: string,
+  runner: Runner,
+  options?: RunnerOptions,
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
     ? runner
@@ -233,7 +261,18 @@ export function fromRunner(
     });
   });
 
+  const generateStructured: NonNullable<ProviderTextGeneration["generateStructured"]> = (input) =>
+    run({
+      operation: "generateStructured",
+      cwd: input.cwd,
+      prompt: input.prompt,
+      outputSchema: input.outputSchema,
+      modelSelection: input.modelSelection,
+      beforeSend: input.beforeSend,
+    });
+
   return {
+    ...(options?.structured ? { generateStructured } : {}),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import { makeStructuredGeneration } from "../textGeneration/TextGeneration.ts";
 import { isSensitive, type TidyCandidate, type TidySource } from "./BotTidyTypes.ts";
 
 const Candidate = Schema.Struct({
@@ -14,6 +15,7 @@ const Candidate = Schema.Struct({
 });
 const Reply = Schema.Struct({ candidates: Schema.Array(Candidate).check(Schema.isMaxLength(25)) });
 const decodeReply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
+const encodeReply = Schema.encodeEffect(Schema.fromJsonString(Reply));
 const encodeInput = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -36,6 +38,7 @@ const unsafeIntent = (text: string) =>
 
 export const makeTidyModel = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
+  const agents = yield* makeStructuredGeneration;
 
   const generate = Effect.fn("BotTidyModel.generate")(function* (
     plan: BotTidyPlan,
@@ -84,7 +87,16 @@ export const makeTidyModel = Effect.gen(function* () {
       'Evidence must be the entire verbatim owner message. In review or manual mode, after must be the entire verbatim message. In auto mode for explicit whole-message forms 长期记住：<fact>, 将长期记忆「<old>」改为「<new>」, 不再适用：<old>, Remember long-term: <fact>, Change long-term memory "<old>" to "<new>", and No longer applies: <old>, extract the exact fact or old/new text. Other durable natural-language statements may be proposed verbatim and will be skipped rather than applied automatically. For archive evidence must explicitly end the existing fact. Do not merge.',
       input,
     ].join("\n");
-    const text = yield* generators.generateDirect(plan, plan.model, prompt, beforeSend).pipe(
+    const reply = yield* Effect.gen(function* () {
+      if ("selection" in plan) {
+        const result = yield* agents.generate(plan.selection, prompt, Reply, beforeSend);
+        return (yield* encodeReply(result)).length <= 32_000 ? result : null;
+      }
+      const text = yield* generators.generateDirect(plan, plan.model, prompt, beforeSend);
+      if (text.length > 32_000) return null;
+      const decoded = decodeReply(text);
+      return decoded._tag === "Some" ? decoded.value : null;
+    }).pipe(
       Effect.timeoutOrElse({
         duration: "2 minutes",
         orElse: () =>
@@ -99,21 +111,14 @@ export const makeTidyModel = Effect.gen(function* () {
         Effect.fail(new BotError({ reason: "unavailable", detail: "Memory generation failed." })),
       ),
     );
-    if (text.length > 32_000) {
-      return yield* new BotError({
-        reason: "invalid",
-        detail: "Invalid memory generation response.",
-      });
-    }
-    const decoded = decodeReply(text);
-    if (decoded._tag === "None") {
+    if (!reply) {
       return yield* new BotError({
         reason: "invalid",
         detail: "Invalid memory generation response.",
       });
     }
     const candidates: TidyCandidate[] = [];
-    for (const candidate of decoded.value.candidates) {
+    for (const candidate of reply.candidates) {
       const sources = messages.filter((message) => message.seq === candidate.sourceSeq);
       const source = sources[0];
       if (sources.length !== 1 || !source || candidate.evidence !== source.text) {
@@ -188,5 +193,5 @@ export const makeTidyModel = Effect.gen(function* () {
     }
     return [...merges, ...candidates];
   });
-  return { generate };
+  return { generate, agents };
 });

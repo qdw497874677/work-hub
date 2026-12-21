@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -19,6 +20,73 @@ import { OPENCODE2_TITLE_GENERATION } from "./OpenCode2TextGeneration.fixture.ts
 const layer = TestProviderHost.layer().pipe(Layer.provideMerge(NodeServices.layer));
 
 it.layer(layer)("OpenCode2TextGeneration", (it) => {
+  it.effect("denies all tools for structured generation", () =>
+    Effect.gen(function* () {
+      const entries = [...OPENCODE2_TITLE_GENERATION];
+      entries[2] = {
+        type: "expect_outbound",
+        frame: {
+          type: "session.create",
+          input: {
+            title: "Work Hub generateStructured",
+            location: { directory: "<any>" },
+            model: { providerID: "opencode", id: "big-pickle" },
+            permissions: [{ action: "*", resource: "*", effect: "deny" }],
+          },
+        },
+      };
+      const server = yield* OpenCode2AdapterV2Testkit.replayServer({
+        provider: "opencode",
+        protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+        version: "2.0.18",
+        scenario: "opencode2_structured_generation",
+        entries: [...entries, { type: "runtime_exit", status: "success" }],
+      });
+      const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
+        Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+      );
+      const result = yield* textGeneration.generateStructured({
+        cwd: process.cwd(),
+        prompt: "Return JSON.",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("opencode"),
+          model: "opencode/big-pickle",
+        },
+        outputSchema: Schema.Struct({ title: Schema.String }),
+        beforeSend: Effect.succeed(true),
+      });
+      assert.equal(result.title, "Fix OAuth Login Redirect Loop");
+
+      const deniedServer = yield* OpenCode2AdapterV2Testkit.replayServer({
+        provider: "opencode",
+        protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+        version: "2.0.18",
+        scenario: "opencode2_structured_generation_revoked",
+        entries: [
+          ...entries.slice(0, 4),
+          ...entries.slice(-2),
+          { type: "runtime_exit", status: "success" },
+        ],
+      });
+      const deniedGeneration = yield* OpenCode2TextGeneration.make().pipe(
+        Effect.provideService(OpenCode2Server.OpenCode2Server, deniedServer),
+      );
+      const denied = yield* deniedGeneration
+        .generateStructured({
+          cwd: process.cwd(),
+          prompt: "Do not send this.",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("opencode"),
+            model: "opencode/big-pickle",
+          },
+          outputSchema: Schema.Struct({ title: Schema.String }),
+          beforeSend: Effect.succeed(false),
+        })
+        .pipe(Effect.flip);
+      assert.equal(denied.operation, "generateStructured");
+    }),
+  );
+
   it.effect.each([false] as const)(
     "generates a title in a temporary session on the free tier and removes it (external: %s)",
     (external) =>

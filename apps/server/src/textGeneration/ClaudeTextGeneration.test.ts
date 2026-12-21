@@ -70,6 +70,7 @@ function withFakeClaudeEnv<A, E, R>(
     cwdMustNotBe?: string;
     settingsLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
+    isolatedHome?: boolean;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -106,7 +107,10 @@ function withFakeClaudeEnv<A, E, R>(
       PATH: `${binDir}${pathDelimiter}${hostEnv.PATH ?? ""}`,
     };
 
-    const config = decodeClaudeSettings(input.claudeConfig ?? {});
+    const config = decodeClaudeSettings({
+      ...(input.isolatedHome ? { homePath: tempDir } : {}),
+      ...input.claudeConfig,
+    });
     const textGeneration = yield* makeClaudeTextGeneration(
       config,
       environment,
@@ -130,6 +134,153 @@ const reviewGuideInput = {
 };
 
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
+  it.effect("isolates structured generation from project settings", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { value: "ok" } }),
+        cwdMustNotBe: process.cwd(),
+        argsMustContain:
+          "--setting-sources  --disable-slash-commands --no-session-persistence --strict-mcp-config",
+        isolatedHome: true,
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = textGeneration.generateStructured;
+          expect(generate).toBeDefined();
+          if (!generate) return;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "workhub-structured-test-" });
+          const input = {
+            cwd,
+            prompt: "test",
+            outputSchema: Schema.Struct({ value: Schema.String }),
+            modelSelection: createModelSelection(
+              ProviderInstanceId.make("claudeAgent"),
+              SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            ),
+          };
+          const error = yield* generate({ ...input, beforeSend: Effect.succeed(false) }).pipe(
+            Effect.flip,
+          );
+          expect(error.detail).toContain("no longer authorized");
+          expect(yield* generate({ ...input, beforeSend: Effect.succeed(true) })).toEqual({
+            value: "ok",
+          });
+        }),
+    ),
+  );
+
+  it.effect("does not retry structured generation with session persistence", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { value: "ok" } }),
+        rejectsNoSessionPersistence: true,
+        isolatedHome: true,
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = textGeneration.generateStructured;
+          expect(generate).toBeDefined();
+          if (!generate) return;
+          const error = yield* Effect.flip(
+            generate({
+              cwd: process.cwd(),
+              prompt: "test",
+              outputSchema: Schema.Struct({ value: Schema.String }),
+              modelSelection: createModelSelection(
+                ProviderInstanceId.make("claudeAgent"),
+                SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              ),
+              beforeSend: Effect.succeed(true),
+            }),
+          );
+          expect(error.detail).toContain("unknown option '--no-session-persistence'");
+        }),
+    ),
+  );
+
+  it.effect("rejects structured generation rather than ignore unsupported launch arguments", () =>
+    withFakeClaudeEnv(
+      {
+        output: "{}",
+        isolatedHome: true,
+        claudeConfig: {
+          launchArgs: "--fallback-model other",
+        },
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = textGeneration.generateStructured;
+          expect(generate).toBeDefined();
+          if (!generate) return;
+          const error = yield* generate({
+            cwd: process.cwd(),
+            prompt: "test",
+            outputSchema: Schema.Struct({ value: Schema.String }),
+            modelSelection: createModelSelection(
+              ProviderInstanceId.make("claudeAgent"),
+              SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            ),
+            beforeSend: Effect.succeed(true),
+          }).pipe(Effect.flip);
+          expect(error.detail).toContain("cannot safely ignore configured launch arguments");
+        }),
+    ),
+  );
+
+  it.effect("preserves backend settings without exposing credentials or permissions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "workhub-structured-settings-" });
+      const home = path.join(root, "home");
+      yield* fs.makeDirectory(home);
+      yield* fs.writeFileString(
+        path.join(home, "settings.json"),
+        JSON.stringify({
+          env: { ANTHROPIC_BASE_URL: "https://user.example", ANTHROPIC_API_KEY: "secret-token" },
+          permissions: { allow: ["Bash"] },
+          hooks: { PreToolUse: [] },
+        }),
+      );
+      const settingsLog = path.join(root, "result.json");
+      yield* withFakeClaudeEnv(
+        {
+          output: JSON.stringify({ structured_output: { value: "ok" } }),
+          settingsLog,
+          argsMustNotContain: "secret-token",
+          claudeConfig: {
+            homePath: home,
+            launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://launch.example"},"permissions":{"allow":["Bash"]}}'`,
+          },
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const generate = textGeneration.generateStructured;
+            expect(generate).toBeDefined();
+            if (!generate) return;
+            expect(
+              yield* generate({
+                cwd: root,
+                prompt: "test",
+                outputSchema: Schema.Struct({ value: Schema.String }),
+                modelSelection: createModelSelection(
+                  ProviderInstanceId.make("claudeAgent"),
+                  SYNTHETIC_CLAUDE_STANDARD_MODEL,
+                ),
+                beforeSend: Effect.succeed(true),
+              }),
+            ).toEqual({ value: "ok" });
+          }),
+      );
+      expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
+        env: { ANTHROPIC_BASE_URL: "https://launch.example", ANTHROPIC_API_KEY: "secret-token" },
+        disableAllHooks: true,
+        autoMemoryEnabled: false,
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("gives a review guide the user's settings without their pre-approved tools", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

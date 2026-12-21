@@ -1,9 +1,15 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Pin a runtime without storing its configuration or credentials.
+import * as NodeCrypto from "node:crypto";
 import {
   BotError,
   type BotId,
-  BotTidyPlan,
+  BotTidyAgentPlan,
+  BotTidyDirectPlan,
+  type BotTidyPlan,
   type BotTidyBatch,
+  type ProviderInstanceId,
   type ServerSettings,
+  resolveProjectProviderInstanceEnabled,
   textGeneratorForSelection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -12,7 +18,40 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { currentFixedTimeSlot, nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
 
-export function matchesEndpoint(settings: ServerSettings, plan: BotTidyPlan) {
+const StoredPlan = Schema.Union([
+  BotTidyDirectPlan,
+  Schema.Struct({ ...BotTidyAgentPlan.fields, runtimeKey: Schema.String }),
+]);
+export type StoredPlan = typeof StoredPlan.Type;
+
+function runtimeKey(settings: ServerSettings, id: ProviderInstanceId) {
+  const instance = settings.providerInstances[id];
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([instance?.driver ?? id, instance?.environment, instance?.config]))
+    .digest("hex");
+}
+
+export function bindPlan(settings: ServerSettings, plan: BotTidyPlan): StoredPlan {
+  return "selection" in plan
+    ? { ...plan, runtimeKey: runtimeKey(settings, plan.selection.instanceId) }
+    : plan;
+}
+
+export function publicPlan(plan: StoredPlan | null): BotTidyPlan | null {
+  if (!plan || !("runtimeKey" in plan)) return plan;
+  const { runtimeKey: _, ...visible } = plan;
+  return visible;
+}
+
+export function matchesEndpoint(settings: ServerSettings, plan: StoredPlan) {
+  if ("selection" in plan) {
+    const id = plan.selection.instanceId;
+    return (
+      resolveProjectProviderInstanceEnabled(settings, null, id) &&
+      !textGeneratorForSelection(settings, id) &&
+      plan.runtimeKey === runtimeKey(settings, id)
+    );
+  }
   const selected = textGeneratorForSelection(settings, plan.instanceId);
   return (
     selected?.enabled === true && selected.baseUrl === plan.baseUrl && selected.kind === plan.kind
@@ -45,7 +84,7 @@ export const planChanged = new BotError({
   reason: "conflict",
   detail: "Memory tidy settings changed. Read the latest settings before continuing.",
 });
-const planJson = Schema.fromJsonString(BotTidyPlan);
+const planJson = Schema.fromJsonString(StoredPlan);
 const decodePlan = Schema.decodeEffect(planJson);
 const encodePlan = Schema.encodeEffect(planJson);
 
@@ -96,7 +135,7 @@ export const makeTidyPlans = Effect.gen(function* () {
   const configure = Effect.fn("BotTidyPlans.configure")(function* (
     botId: BotId,
     expected: number,
-    plan: BotTidyPlan | null,
+    plan: StoredPlan | null,
     session: string,
   ) {
     const next = nextSlot(plan, yield* localNow);

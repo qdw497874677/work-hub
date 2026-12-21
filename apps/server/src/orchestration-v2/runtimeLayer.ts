@@ -430,6 +430,7 @@ const layerBotsProvided = Bots.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       TextGenerators.layer,
+      ProviderInstallationGate.layer,
       layerBotProfilesProvided,
       layerScheduledTaskProvided,
       layerThreadLaunchProvided,
