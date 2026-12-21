@@ -9,7 +9,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { BotId, BotRoomId } from "./bot.ts";
-import { ChatFileAttachment } from "./chatAttachment.ts";
+import { AgentChatFileAttachment, ChatFileAttachment } from "./chatAttachment.ts";
 
 export const BOT_REMOTE_FILE_BYTES = 256 * 1024;
 export const BOT_REMOTE_CHUNK_BYTES = 3072;
@@ -35,8 +35,8 @@ export function botRemoteFileMimeType(name: string) {
   return key ? remoteFileMimeTypes[key] : undefined;
 }
 export const BotRemoteFile = Schema.Struct({
-  name: ChatFileAttachment.fields.name,
-  mimeType: ChatFileAttachment.fields.mimeType,
+  name: AgentChatFileAttachment.fields.name,
+  mimeType: AgentChatFileAttachment.fields.mimeType,
   sizeBytes: PositiveInt.check(Schema.isLessThanOrEqualTo(BOT_REMOTE_FILE_BYTES)),
   sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
 });

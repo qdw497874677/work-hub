@@ -1,6 +1,13 @@
 {
   "f5cc6eff7d043ffa": "Nie udało się uruchomić Work Hub",
   "358709b8e0b0b7ef": "Ten katalog domowy Work Hub jest niedostępny",
+  "a296e790f9a214aa": ["Przełączyć na ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Przełączenie zamknie ",
+    ["runningApp"],
+    ". Polecenia w lokalnych terminalach zostaną zatrzymane, a uruchomieni agenci mogą zostać przerwani."
+  ],
+  "ca6445ddae9080f7": ["Przełącz na ", ["requestedApp"]],
   "ae25b45460cca70b": "Podaj główny adres URL działającego serwera deweloperskiego Work Hub na tym urządzeniu, w sieci LAN lub w sieci Tailscale.",
   "be9c862bf6362cf6": "Podaj pełną ścieżkę do folderu kompilacji z plikiem index.html.",
   "2fcf62b16083c240": "Nie udało się zapisać wyboru interfejsu",
@@ -8,31 +15,17 @@
   "0d4569fb5cff90e0": "Sprawdzanie, czy jest nowsza wersja…",
   "be924a534cb8ecc5": ["Wersja ", ["version"], " jest dostępna. Może zawierać poprawkę."],
   "72dea87608e4858d": ["Zaktualizuj do wersji ", ["version"]],
-  "109533d85bdc4fd9": [
-    "Pobieranie wersji ",
-    ["version"],
-    ". Work Hub uruchomi się ponownie po zakończeniu pobierania."
-  ],
-  "ccb99a348979f3a6": [
-    "Pobieranie wersji ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). Work Hub uruchomi się ponownie po zakończeniu pobierania."
-  ],
-  "bf2b26aeee1552f1": [
-    "Wersja ",
-    ["version"],
-    " działała poprawnie na tym komputerze. Pobierz ją i zainstaluj, aby przywrócić starszą wersję."
-  ],
-  "518893f91e445430": ["Pobierz wersję ", ["version"]],
-  "60372d4553a730fd": "Inną wersję znajdziesz na stronie wydań.",
+  "6c20f0e321c37953": ["Pobieranie wersji ", ["version"], "."],
+  "c94fd55a1205c79a": ["Pobieranie wersji ", ["version"], " (", ["percent"], "%)."],
+  "542df728e6d87def": "Sprawdź dostępne aktualizacje na stronie wydań.",
   "c53bda742e62e95f": "Otwórz stronę wydań",
   "e2e378c06bc3ab52": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie Work Hub. Przekaż poniższe szczegóły administratorowi IT.",
+  "4b99117c06a10209": ["Wersja ", ["version"], ". Dzienniki: ", ["logDir"]],
   "5d5b38f341f0d89a": "Nie udało się uruchomić Work Hub",
   "2a1bb6d6e945a5e9": "Skopiuj szczegóły",
   "36376190a4b2e0fa": "Zakończ",
   "8ac85f6f6b935f15": "Serwer nie zwrócił żadnych komunikatów.",
+  "4d22d1c96cf6a8bf": "Ta wersja Work Hub nie obsługuje historii migracji bazy danych. Użyj wersji, która ostatnio zapisała dane w tej bazie, lub zainstaluj zgodną aktualizację.",
   "43b39ab7985701fa": [
     "Wersja ",
     ["version"],
@@ -43,22 +36,31 @@
   "79f533c0d3e98714": "Przy tym uruchomieniu Work Hub użyje backendu Windows i spróbuje ponownie z WSL przy następnym starcie aplikacji.",
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "762f0dc32a17cf06": "Przechodzimy na backend Windows, aby Work Hub mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
-  "3a494b2a956dd51e": "Inny serwer Work Hub, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `work-hub update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `work-hub service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `work-hub service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `work-hub` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym Work Hub usługi. Następnie otwórz Work Hub ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
-  "e84ebb22de36bc25": [
+  "8a4ee4303efc8035": "Inny serwer Work Hub, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `work-hub update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `work-hub service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `work-hub service install` z aktualnego interfejsu CLI. Użyj instalatora CLI z wydań Work Hub, jeśli polecenie `work-hub` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym Work Hub usługi. Następnie otwórz Work Hub ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
+  "89957b50af632d7c": [
+    "Inny serwer Work Hub, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `work-hub update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `work-hub service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `work-hub service install` z aktualnego interfejsu CLI. Użyj instalatora CLI z wydań Work Hub, jeśli polecenie `work-hub` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",
+    ["flag"],
+    "`. Następnie otwórz Work Hub ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+  ],
+  "261310f99edb7f4f": [
     "Usługa w tle Work Hub korzysta z tego katalogu domowego Work Hub (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", wersja ",
     ["version"],
-    "). Zatrzymaj ją poleceniem `work-hub service uninstall`, przekazując `--base-dir` z tym katalogiem domowym Work Hub, a następnie otwórz Work Hub ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz Work Hub ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "15316f505e676eb4": [
+  "ee35fb5af173838c": [
     "Usługa w tle Work Hub korzysta z tego katalogu domowego Work Hub (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Zatrzymaj ją poleceniem `work-hub service uninstall`, przekazując `--base-dir` z tym katalogiem domowym Work Hub, a następnie otwórz Work Hub ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz Work Hub ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "eb104aaa9a00ba98": [
     "Inny serwer Work Hub (na przykład `work-hub serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego Work Hub (PID ",
@@ -93,6 +95,15 @@
   "5f3d3a65da319594": "macOS zablokował Work Hub możliwość korzystania z kamery",
   "c345d00924a92be1": "Otwórz",
   "744985ab3a0d1e4e": "Anuluj",
+  "a1f25b9eb19f653d": ["Nie można przełączyć na ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Sprawdź, czy aplikacja jest nadal zainstalowana i czy masz uprawnienia do jej otwarcia.",
+  "bc6141a0927f0417": [
+    "Po tym komunikacie nastąpi zamknięcie ",
+    ["runningApp"],
+    ". Aby kontynuować, otwórz ",
+    ["requestedApp"],
+    " samodzielnie."
+  ],
   "7fbe6d61df6b59b8": ["Otworzyć ten link ", ["protocol"], "?"],
   "e2bde7802b0fb8b2": ["Strona w przeglądarce chce otworzyć inną aplikację:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Zaufaj i zapamiętaj",
@@ -117,13 +128,17 @@
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
+  "1cf3eda3c00343a1": "Jeśli plik AppImage został rozpakowany, zmień cel skrótu na oryginalny plik AppImage lub zainstaluj pakiet .deb w Ubuntu lub Debianie. Jeśli do instalacji użyto menedżera pakietów, użyj go też do aktualizacji.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
   "581e0de9eadbd1e6": ["Work Hub ", ["version"], " to obecnie najnowsza dostępna wersja."],
+  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "bc180ba81f137d59": "Dostępna aktualizacja",
   "b62d733e24438163": "Dostępna jest nowa wersja Work Hub.",
   "1cb05dde1ce9268d": ["Dostępny jest Work Hub ", ["version"], "."],
+  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
+  "9836bb67559ddebc": "Otwórz stronę pobierania",
   "604e605c185fc8c5": ["Korzystasz z Work Hub ", ["version"], "."],
   "716c7a6c7bba40ad": "Pobierz",
   "e821adbeb7085e2f": "Później",
@@ -199,7 +214,7 @@
   "d0e24bc088b596e9": "Przeglądaj…",
   "823f1de841139edb": "Używaj tylko zaufanego kodu.",
   "bcc8af7701664bbc": "Ten interfejs i jego przyszłe wersje mogą uzyskiwać dostęp do połączonych środowisk i uruchamiać polecenia z Twoimi uprawnieniami.",
-  "913be9aaf7c9ef7c": "Używasz na własne ryzyko. Odpowiedzialność T3 Tools jest ograniczona.",
+  "913be9aaf7c9ef7c": "Używasz na własne ryzyko. Odpowiedzialność Work Hub jest ograniczona.",
   "5b9857a9cd0e7a6f": "Warunki korzystania z usługi",
   "da5fddb339325f89": "Przewodnik po własnych interfejsach",
   "cb27bf7770f47446": "Zaufaj i użyj",

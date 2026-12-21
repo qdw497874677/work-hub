@@ -70,7 +70,9 @@ const descriptor = {
     assetCenter: true,
     sideChats: true,
     freshContext: true,
+    worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
+    threadStop: true,
   },
 };
 const auth = {

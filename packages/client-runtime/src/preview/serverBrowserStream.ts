@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalFetch:off - This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
@@ -10,7 +10,7 @@ import {
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
@@ -40,7 +40,7 @@ export interface PreviewStreamControl {
 
 export const previewStreamControlLabel = (
   control: PreviewStreamControl | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string =>
   !control
     ? resolve(msg("Connecting..."))
@@ -257,6 +257,11 @@ export interface PreviewStreamEvents {
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly setPaused: (paused: boolean) => void;
+  /**
+   * Changes the frame size cap on the open connection, since reconnecting drops control.
+   * False when the server cannot (an older one, or not connected yet): reconnect instead.
+   */
+  readonly setFrameCap: (maxWidth: number, maxHeight: number) => boolean;
   readonly stop: () => void;
 }
 
@@ -268,12 +273,15 @@ export function createPreviewStreamClient(
   events: PreviewStreamEvents,
 ): PreviewStreamClient {
   let paused = target.paused === true;
+  let maxWidth = Math.max(1, Math.round(target.maxWidth));
+  let maxHeight = Math.max(1, Math.round(target.maxHeight));
+  let frameCapSupported = false;
   const streamUrl = () => {
     const query = new URLSearchParams({
       threadId: target.threadId,
       tabId: target.tabId,
-      maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
-      maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
+      maxWidth: String(maxWidth),
+      maxHeight: String(maxHeight),
     });
     if (target.interactive === false) query.set("interactive", "false");
     if (paused) query.set("paused", "true");
@@ -306,6 +314,7 @@ export function createPreviewStreamClient(
   const connect = () => {
     if (stopped) return;
     const connectedPaused = paused;
+    frameCapSupported = false;
     const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
@@ -362,7 +371,9 @@ export function createPreviewStreamClient(
         canPickElement,
         message: reason,
       } = message as Record<string, unknown>;
-      if (type === "hostSetup") {
+      if (type === "frameCapSupported") {
+        frameCapSupported = true;
+      } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
         unavailable = reason;
@@ -533,6 +544,16 @@ export function createPreviewStreamClient(
       pausedFrame = null;
       if (!nextPaused && frame) events.onFrame(frame);
     },
+    setFrameCap: (nextWidth, nextHeight) => {
+      nextWidth = Math.max(1, Math.round(nextWidth));
+      nextHeight = Math.max(1, Math.round(nextHeight));
+      if (stopped || (nextWidth === maxWidth && nextHeight === maxHeight)) return true;
+      maxWidth = nextWidth;
+      maxHeight = nextHeight;
+      if (socket?.readyState !== WebSocket.OPEN || !frameCapSupported) return false;
+      socket.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
+      return true;
+    },
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
@@ -614,7 +635,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
 
 export const previewStreamHostSetupMessage = (
   setup: PreviewStreamHostSetup,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   setup.need === "sandbox"
     ? resolve(

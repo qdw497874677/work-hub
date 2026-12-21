@@ -109,7 +109,7 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
         }),
   runOpenCodeCommand: () => Effect.succeed({ stdout: "", stderr: "", code: 0 }),
   createOpenCodeSdkClient: ({ baseUrl, serverPassword }) =>
-    ({
+    Effect.succeed({
       provider: {
         list: async () => ({
           data: {
@@ -175,9 +175,7 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           );
         },
       },
-    }) as unknown as ReturnType<
-      OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]
-    >,
+    } as unknown as OpencodeClient),
   loadOpenCodeInventory: () =>
     Effect.fail(
       new OpenCodeRuntime.OpenCodeRuntimeError({
@@ -286,6 +284,29 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
           agent: "plan",
         });
         expect(runtimeMock.state.promptInputs[0]).not.toHaveProperty("variant");
+      }),
+    ),
+  );
+
+  it.effect("denies all tools for transcription post-processing", () =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        runtimeMock.state.promptResult = {
+          data: { parts: [{ type: "text", text: '{"transcription":"clean text"}' }] },
+        };
+        const result = yield* textGeneration.generateTranscriptionPostProcessing({
+          cwd: process.cwd(),
+          prompt: "clean this",
+          modelSelection: {
+            ...DEFAULT_TEST_MODEL_SELECTION,
+            options: [{ id: "agent", value: "plan" }],
+          },
+        });
+        expect(result.transcription).toBe("clean text");
+        expect(runtimeMock.state.sessionCreateInputs[0]?.permission).toEqual([
+          { permission: "*", pattern: "*", action: "deny" },
+        ]);
+        expect(runtimeMock.state.promptInputs[0]).not.toHaveProperty("agent");
       }),
     ),
   );

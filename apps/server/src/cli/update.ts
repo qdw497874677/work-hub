@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
+  CLI_RELEASE_REPOSITORY,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   newestCliReleaseVersion,
@@ -18,13 +19,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -48,7 +43,6 @@ import {
   compareExactServiceVersions,
   decodeServiceUnit,
   isExactServiceVersion,
-  SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -117,8 +111,12 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
   const githubToken = resolveGithubToken(explicitGithubToken, environment);
-  for (let page = 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
-    const request = HttpClientRequest.get(cliReleaseIndexPageUrl(page)).pipe(
+  // GitHub includes every asset and release note. Try a short first page for frequent
+  // background checks, then restart at page one at full size to avoid skipping releases.
+  const recentCount = channel === "nightly" ? 5 : 20;
+  for (let page = channel === "preview" ? 1 : 0; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
+    const url = page === 0 ? cliReleaseIndexPageUrl(1, recentCount) : cliReleaseIndexPageUrl(page);
+    const request = HttpClientRequest.get(url).pipe(
       HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
     );
     const authenticatedRequest =
@@ -136,20 +134,25 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
         if (githubToken !== undefined && (status === 401 || status === 403)) {
           return new CliUpdateError({
             reason:
-              "GitHub rejected the provided token while listing t3 releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+              "GitHub rejected the provided token while listing Work Hub releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
             cause: error,
           });
         }
-        return new CliUpdateError({ reason: "Could not list t3 releases.", cause: error });
+        return new CliUpdateError({ reason: "Could not list Work Hub releases.", cause: error });
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
-        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing t3 releases." })),
+        orElse: () =>
+          Effect.fail(new CliUpdateError({ reason: "Timed out listing Work Hub releases." })),
       }),
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
-        () => new CliUpdateError({ reason: "The work-hub release index had an unexpected shape." }),
+        (cause) =>
+          new CliUpdateError({
+            reason: "The work-hub release index had an unexpected shape.",
+            cause,
+          }),
       ),
     );
     const version = newestCliReleaseVersion(releases, channel, {
@@ -164,7 +167,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       reason:
         githubToken === undefined
           ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
-          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.",
+          : `No preview release was found. Make sure your GitHub token has access to ${CLI_RELEASE_REPOSITORY}.`,
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
@@ -200,12 +203,11 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
       orElse: () => Effect.fail(unreadable),
     }),
   );
-  const version = /^version:\s*["']?([^"'\s]+)/m.exec(body)?.[1];
-  if (
-    version === undefined ||
-    !isExactServiceVersion(version) ||
-    cliReleaseChannelOf(version) !== channel
-  ) {
+  const { fromYaml } = yield* Effect.promise(() => import("@t3tools/shared/schemaYaml"));
+  const { version } = yield* Schema.decodeEffect(
+    fromYaml(Schema.Struct({ version: Schema.String })),
+  )(body).pipe(Effect.mapError(() => unreadable));
+  if (!isExactServiceVersion(version) || cliReleaseChannelOf(version) !== channel) {
     return yield* unreadable;
   }
   return version;
@@ -226,30 +228,47 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   const platform = yield* HostProcess.Platform;
   if (input.launchedAs === undefined) return Option.none<string>();
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const ownsTarget = (candidate: string) => launcherOwnsVersionsDir(path, versionsDir, candidate);
   const remember = (launcher: string) =>
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
-        () => new CliUpdateError({ reason: `Could not record the t3 launcher at ${launcher}.` }),
+        (cause) =>
+          new CliUpdateError({
+            reason: `Could not record the work-hub launcher at ${launcher}.`,
+            cause,
+          }),
       ),
     );
 
   if (platform === "win32") {
+    // A shim written through the physical home still belongs to a home named through a junction.
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => versionsDir));
+    // So does a shim written through a junction to this home.
+    const ownsTarget = (candidate: string) =>
+      launcherOwnsVersionsDir(path, versionsDir, candidate) ||
+      launcherOwnsVersionsDir(path, realVersionsDir, candidate)
+        ? Effect.succeed(true)
+        : fs.realPath(candidate).pipe(
+            Effect.map((real) => launcherOwnsVersionsDir(path, realVersionsDir, real)),
+            Effect.orElseSucceed(() => false),
+          );
     const repointed: Array<string> = [];
     for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
       const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
       // Only a shim exactly as written; an edited one is the user's own wrapper.
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
-      if (quoted === undefined || !ownsTarget(quoted)) continue;
+      if (quoted === undefined || !(yield* ownsTarget(quoted))) continue;
       yield* remember(shimPath);
-      yield* fs
-        .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-        .pipe(
-          Effect.mapError(
-            () =>
-              new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-          ),
-        );
+      yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
+        Effect.mapError(
+          (cause) =>
+            new CliUpdateError({
+              reason: `Could not rewrite the work-hub launcher at ${shimPath}.`,
+              cause,
+            }),
+        ),
+      );
       repointed.push(shimPath);
     }
     return Option.fromNullishOr(repointed[0]);
@@ -267,7 +286,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       Effect.mapError(
         (cause) =>
           new CliUpdateError({
-            reason: `Could not repoint the t3 launcher at ${launcher}.`,
+            reason: `Could not repoint the work-hub launcher at ${launcher}.`,
             cause,
           }),
       ),
@@ -330,7 +349,7 @@ const updateFlags = {
   ...projectLocationFlags,
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t3 was published on.",
+      "Release channel to follow. Defaults to the channel this work-hub was published on.",
     ),
     Flag.optional,
   ),
@@ -365,7 +384,7 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
+    "Download a newer work-hub and switch this machine to it, including the background service when one is installed.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -383,12 +402,7 @@ export const updateCommand = Command.make("update", {
         githubToken: Option.getOrUndefined(flags.githubToken),
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            CliService.layer(config),
-            ProcessRunner.layer,
-            FetchHttpClient.layer,
-            ManagedPolicy.layer,
-          ),
+          Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
         ),
       );
     }),
@@ -496,7 +510,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
       [
-        `t3@${targetVersion} is a preview build.`,
+        `work-hub@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
         `  will have to switch back to ${currentChannel} yourself with \`work-hub update --channel ${currentChannel} --allow-downgrade\`.`,
@@ -540,14 +554,14 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (executableCurrent && serviceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
-        ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
-        : `t3 is already on ${targetVersion} (${targetChannel}).`,
+        ? `Work Hub and its background service are already on ${targetVersion} (${targetChannel}).`
+        : `Work Hub is already on ${targetVersion} (${targetChannel}).`,
     );
     return;
   }
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
     return yield* new CliUpdateError({
-      reason: `t3@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
+      reason: `work-hub@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
     });
   }
 
@@ -612,12 +626,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         runtime,
         targetVersion,
         databasePath: input.databasePath,
-        // The target then runs under its own launcher, so only its database check matters. Older
-        // builds may predate protocol 4; every stable release since 0.0.43 accepts 3.
-        launcherProtocol:
-          compareExactServiceVersions(targetVersion, currentVersion) < 0
-            ? 3
-            : SERVICE_LAUNCHER_PROTOCOL,
       }).pipe(
         Effect.catchTags({
           PinnedRuntimeInstallError: (error) =>
@@ -626,7 +634,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
                 ? error
                 : new PinnedRuntimePreflightBlockedError({
                     version: targetVersion,
-                    reason: `t3@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so t3 did not switch to it.`,
+                    reason: `work-hub@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so work-hub did not switch to it.`,
                   }),
             ),
         }),
@@ -648,7 +656,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         Effect.fail(
           new CliUpdateError({
             reason:
-              "GitHub rejected the provided token while downloading t3. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+              "GitHub rejected the provided token while downloading Work Hub. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
             cause: error,
           }),
         ),
@@ -657,20 +665,20 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       if (mirror !== undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
+            reason: `${mirror.organization}'s update mirror has no work-hub@${targetVersion} for this machine.`,
           }),
         );
       }
       if (githubToken === undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `No release archive was found for t3@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
+            reason: `No release archive was found for work-hub@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
           }),
         );
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t3code.`,
+          reason: `No release archive was found for work-hub@${targetVersion}. Make sure the release exists and your GitHub token has access to ${CLI_RELEASE_REPOSITORY}.`,
         }),
       );
     }),
@@ -706,7 +714,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       Effect.mapError(
         (error) =>
           new CliUpdateError({
-            reason: `t3@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
+            reason: `work-hub@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
           }),
       ),
     );
@@ -727,7 +735,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   progress.success(`Installed Work Hub ${targetVersion}`);
   if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t3 to get started.\n");
+    yield* Console.log("  Run work-hub to get started.\n");
   } else {
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
     const entry =

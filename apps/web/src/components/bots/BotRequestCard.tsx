@@ -109,6 +109,7 @@ export function BotRequestCard({
           {approval.responseCapability === "live" ? (
             <div className="flex flex-wrap gap-2">
               <ComposerPendingApprovalActions
+                environmentId={threadRef.environmentId}
                 requestId={approval.requestId}
                 options={approval.options}
                 canRespond

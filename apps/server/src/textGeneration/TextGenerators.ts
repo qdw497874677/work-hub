@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
@@ -76,8 +76,11 @@ export const make = Effect.gen(function* () {
   const readConfig = Effect.fn("TextGenerators.readConfig")(function* (id: ProviderInstanceId) {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError(
-        () =>
-          new TextGeneratorRequestError({ detail: "Couldn't read this environment's settings." }),
+        (cause) =>
+          new TextGeneratorRequestError({
+            detail: "Couldn't read this environment's settings.",
+            cause,
+          }),
       ),
     );
     return textGeneratorForSelection(settings, id);
@@ -203,6 +206,7 @@ export const make = Effect.gen(function* () {
       return yield* new TextGeneratorError({ detail: "Text generators are unavailable." });
     }
     const config = yield* readConfig(endpoint.instanceId).pipe(
+      Effect.tapError((error) => Effect.logDebug("Direct model settings unavailable", error._tag)),
       Effect.mapError(() => new TextGeneratorError({ detail: "Text generator unavailable." })),
     );
     if (
@@ -214,6 +218,9 @@ export const make = Effect.gen(function* () {
       return yield* new TextGeneratorError({ detail: "Text generator configuration changed." });
     }
     const connection = yield* connect(config).pipe(
+      Effect.tapError((error) =>
+        Effect.logDebug("Direct model connection unavailable", error._tag),
+      ),
       Effect.mapError(() => new TextGeneratorError({ detail: "Text generator unavailable." })),
     );
     const allowed = yield* beforeSend.pipe(Effect.catchDefect(() => Effect.succeed(false)));
@@ -222,6 +229,7 @@ export const make = Effect.gen(function* () {
     }
     return yield* TEXT_GENERATOR_DRIVERS[config.kind].generate(connection, model, prompt).pipe(
       Effect.provideService(HttpClient.HttpClient, http),
+      Effect.tapError((error) => Effect.logDebug("Direct model request failed", error._tag)),
       Effect.mapError(() => new TextGeneratorError({ detail: "Text generation failed." })),
     );
   });
@@ -230,5 +238,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(
-  Layer.provide([SecretResolverLayer.layer, FetchHttpClient.layer]),
+  Layer.provide(SecretResolverLayer.layer),
 );

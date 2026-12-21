@@ -106,7 +106,11 @@ it.effect(
       const layer = Layer.mergeAll(
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
           resolveClientWorkspaceStrategy: ({ workspaceStrategy }) =>
-            Effect.succeed(nonGit ? { type: "root" as const } : workspaceStrategy),
+            Effect.succeed(
+              nonGit || workspaceStrategy.type !== "worktree"
+                ? { type: "root" as const }
+                : { ...workspaceStrategy, baseRef: workspaceStrategy.baseRef ?? "HEAD" },
+            ),
           checkWorktreeBase: () =>
             checkFails
               ? Effect.fail(
@@ -285,6 +289,7 @@ it.effect(
           prompt: "prompt",
           enabled: true,
           schedule: { type: "fixed_time" as const, timeOfDay: "09:00" },
+          sendMode: "queue" as const,
           projectId: homeId,
           threadId: null,
           workspaceStrategy: { type: "root" as const },
@@ -1023,7 +1028,9 @@ it.effect(
             Effect.sync(() => {
               expect(reservationHeld).toBe(false);
               workspaceChecks++;
-              return workspaceStrategy;
+              return workspaceStrategy.type === "worktree"
+                ? { ...workspaceStrategy, baseRef: workspaceStrategy.baseRef ?? "HEAD" }
+                : workspaceStrategy;
             }),
           launch: (input) =>
             Effect.gen(function* () {

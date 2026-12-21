@@ -222,7 +222,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
         if (broken !== undefined) {
           return yield* new TextGenerationError({ operation: input.operation, detail: broken });
         }
-        const client = openCodeRuntime.createOpenCodeSdkClient({
+        const client = yield* openCodeRuntime.createOpenCodeSdkClient({
           baseUrl: server.url,
           directory: input.cwd,
           ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
@@ -233,7 +233,8 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               {
                 title: `Work Hub ${input.operation}`,
                 permission:
-                  input.operation === "generateStructured"
+                  input.operation === "generateStructured" ||
+                  input.operation === "generateTranscriptionPostProcessing"
                     ? [{ permission: "*", pattern: "*", action: "deny" }]
                     : [
                         { permission: "*", pattern: "*", action: "deny" },
@@ -262,7 +263,8 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: "Warn" })),
         );
         const selectedAgent =
-          input.operation === "generateStructured"
+          input.operation === "generateStructured" ||
+          input.operation === "generateTranscriptionPostProcessing"
             ? undefined
             : getModelSelectionStringOptionValue(input.modelSelection, "agent");
         const selectedVariant = yield* OpenCodeRuntime.resolveOpenCodeVariant(

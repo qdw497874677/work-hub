@@ -1991,4 +1991,38 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Write\nWriting\nWrote\nT3 feedback",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Writing Work Hub feedback",
+            completed: "Wrote Work Hub feedback",
+            failed: "Failed to write Work Hub feedback",
+            declined: "Declined to write Work Hub feedback",
+            stopped: "Stopped writing Work Hub feedback",
+            other: "Writing Work Hub feedback",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nT3 tools",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching Work Hub tools",
+            completed: "Searched Work Hub tools",
+            failed: "Failed to search Work Hub tools",
+            declined: "Declined to search Work Hub tools",
+            stopped: "Stopped searching Work Hub tools",
+            other: "Searching Work Hub tools",
+          },
+        )}`,
+    },
+  ],
 ]);

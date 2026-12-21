@@ -18,7 +18,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `com.workhub.app.dev.${devBundleIdSuffix || "local"}`
   : "com.workhub.app";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["work-hub-dev"] : ["work-hub"];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

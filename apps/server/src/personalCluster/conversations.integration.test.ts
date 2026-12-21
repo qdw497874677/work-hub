@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Allocate an unused loopback port for the center.
 import * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -43,11 +42,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as Harness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as Harness from "../../testkit/ProviderReplayHarness.ts";
 import {
   makeCapturingCodexAdapter,
   type CapturedTurn,
-} from "../orchestration-v2/testkit/CapturingCodexAdapter.ts";
+} from "../../testkit/CapturingCodexAdapter.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Cluster from "./runtime.ts";
 import * as ConversationMcp from "./conversationMcp.ts";

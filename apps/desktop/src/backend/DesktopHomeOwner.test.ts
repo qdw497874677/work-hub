@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Spawns a real process that holds the ownership lock.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns a real process that holds the ownership lock.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 
@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -193,4 +194,28 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
       }).pipe(Effect.scoped),
     ),
   );
+});
+
+describe("DesktopHomeOwner.homeOwnedMessage", () => {
+  it("gives a background service owner a stop command that names the Work Hub home", () => {
+    const message = DesktopHomeOwner.homeOwnedMessage(
+      Option.some({ pid: 24684, port: 3773, serviceManaged: true, serverVersion: "0.1.16" }),
+      "C:\\Users\\me\\.t3",
+    );
+    assert.match(message, /work-hub service uninstall --base-dir \S+/);
+    assert.include(message, 'work-hub service uninstall --base-dir "C:\\Users\\me\\.t3"');
+  });
+
+  it("names a known home when no owner is recorded, and stays generic when the home is unknown", () => {
+    assert.include(
+      DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.work-hub"),
+      '`--base-dir "/home/me/.work-hub"`',
+    );
+    assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage(null), '--base-dir "');
+    for (const home of [null, "/home/me/.work-hub"]) {
+      const message = DesktopHomeOwner.unknownHomeOwnerMessage(home);
+      assert.include(message, "Reinstall the Work Hub CLI from the Work Hub releases");
+      assert.notInclude(message, "npx t3@latest");
+    }
+  });
 });

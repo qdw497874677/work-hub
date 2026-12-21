@@ -22,6 +22,11 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
+// Only for runners that decode JSON from plain text: with an enforced schema, also asking for
+// a JSON object makes some models put a JSON string inside the "transcription" field.
+const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
+  'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
+
 export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
@@ -129,6 +134,8 @@ export const generatedThreadTitle = (raw: string) => {
 interface RunnerOptions {
   readonly timesResponse?: boolean;
   readonly structured?: boolean;
+  /** The runner enforces the requested output schema. */
+  readonly enforcesOutputSchema?: boolean;
 }
 
 export function fromRunner(
@@ -243,7 +250,9 @@ export function fromRunner(
       return yield* run({
         operation: "generateTranscriptionPostProcessing",
         cwd: input.cwd,
-        prompt: input.prompt,
+        prompt: options?.enforcesOutputSchema
+          ? input.prompt
+          : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: TranscriptionPostProcessingOutput,
         modelSelection: input.modelSelection,
       });

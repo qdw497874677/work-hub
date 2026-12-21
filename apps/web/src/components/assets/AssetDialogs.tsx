@@ -294,6 +294,9 @@ export function AssetDialogs(props: AssetDialogsProps) {
               <AgentMcpServerRows
                 environmentId={center.environmentId}
                 configs={configs}
+                serversOff={settings?.disabledAgentMcpServers ?? []}
+                projectOverrides={settings?.projectSettingsOverrides ?? {}}
+                canSwitch={canWrite && settings !== null}
                 canAdd={canEdit}
                 addLockedReason={lockedReason}
                 editDisabledReason={undefined}

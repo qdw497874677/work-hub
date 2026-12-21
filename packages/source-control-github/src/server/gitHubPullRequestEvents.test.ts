@@ -25,6 +25,7 @@ function fakeRest(
   const posts: Array<unknown> = [];
   const deletes: Array<string> = [];
   const rest = GitHubRest.GitHubRest.of({
+    withRepositoryAccount: (_input, effect) => effect,
     rest: (input) =>
       input.method === "DELETE"
         ? Effect.sync(() => {
@@ -114,7 +115,7 @@ it.effect("follows a pull request across a refused app token, reconnects, and re
       "https://api.github.com/event-subscriptions/2/events Bearer app-token",
     ]);
     assert.deepEqual(posts[0], {
-      resource_url: "https://github.com/pingdotgg/t3code/pull/15",
+      resource_url: "https://github.com/qdw497874677/work-hub/pull/15",
       event_types: [
         "com.github.pull_request.review.submitted.v1",
         "com.github.pull_request.head.changed.v1",

@@ -1,7 +1,12 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { mFallback, msg, useGT, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 import { LibraryIcon, SettingsIcon } from "lucide-react";
 
+import { useClientSettings } from "../hooks/useSettings";
+import { shortcutContextForCommand } from "../keybindings";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
   settingsForThisPlatform,
@@ -20,11 +25,15 @@ const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 export function useCommandPaletteSettingsItems(
   searching: boolean,
 ): ReadonlyArray<CommandPaletteActionItem> {
-  const gt = useGT();
   const messages = useMessages();
+  const gt = useGT();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const requiresModifier = useClientSettings((settings) =>
+    composerRequiresModifier(settings.sendShortcut, ""),
+  );
   if (!searching) return NO_SETTINGS_ITEMS;
   const settings = settingsForThisPlatform(availableSettingsSearchItems).map(
     (item) =>
@@ -37,9 +46,17 @@ export function useCommandPaletteSettingsItems(
           SETTINGS_SECTION_LABELS[item.to],
           SETTINGS_NAV_LABELS[item.to],
           ...(item.searchTerms ?? []),
-        ].flatMap((term) => [messages(term), mFallback(term)]),
+        ].flatMap((term) => [messages(term), mSource(term)]),
         title: messages(item.title),
-        description: gt`Settings · ${{ section: messages(SETTINGS_SECTION_LABELS[item.to]) }}`,
+        description: messages(SETTINGS_SECTION_LABELS[item.to]),
+        ...(item.keybindingCommand
+          ? {
+              shortcutCommand: item.keybindingCommand,
+              shortcutContext: shortcutContextForCommand(keybindings, item.keybindingCommand, {
+                context: { composerRequiresModifier: requiresModifier },
+              }),
+            }
+          : {}),
         ...(item.secondary ? { secondary: true } : {}),
         icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
@@ -57,7 +74,7 @@ export function useCommandPaletteSettingsItems(
       kind: "action",
       value: "asset-center",
       title: gt`Asset center`,
-      searchTerms: [messages(msg("Asset center")), mFallback(msg("Asset center"))],
+      searchTerms: [messages(msg("Asset center")), mSource(msg("Asset center"))],
       icon: <LibraryIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/assets", search: { env: undefined, project: undefined } });

@@ -15,11 +15,10 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import * as Schema from "effect/Schema";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import type { ComposerFileAttachment } from "~/composerDraftStore";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -104,6 +103,7 @@ function BotRemotePanelContent({
   localThreads,
 }: PanelProps) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const uploads = useAttachmentUploadStore((state) => state.uploadsByImageId);
@@ -178,13 +178,17 @@ function BotRemotePanelContent({
       return;
     }
     const config = configs.get(environmentId);
-    const reason = fileAttachmentCapabilityBlockReason({
-      files: [{ name: sourceFile.name, sizeBytes: sourceFile.size }],
-      attachmentUploadsCapabilityKnown: config !== undefined,
-      supportsAttachmentUploads: config !== undefined,
-      maxFileAttachmentBytes:
-        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
-    });
+    const reason = fileAttachmentCapabilityBlockReason(
+      {
+        environmentId,
+        files: [{ name: sourceFile.name, sizeBytes: sourceFile.size }],
+        attachmentUploadsCapabilityKnown: config !== undefined,
+        supportsAttachmentUploads: config !== undefined,
+        maxFileAttachmentBytes:
+          config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+      },
+      m,
+    );
     if (reason) {
       setError(reason);
       return;
@@ -963,6 +967,7 @@ function BotRemotePanelContent({
 }
 
 function RemoteFileInfo({ file }: { file: NonNullable<BotRemoteIncoming["file"]> }) {
+  const m = useMessages();
   const locale = useFormattingLocale();
   return (
     <p className="break-all text-sm">

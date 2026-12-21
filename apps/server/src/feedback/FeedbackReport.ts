@@ -50,10 +50,16 @@ export const FeedbackReport = Schema.Struct({
   trace: Schema.NullOr(FeedbackTrace),
 });
 
-/** What `t3_feedback` answers: the report, with only the size of what its trace attached. */
+export const automaticFeedbackNote = (sent: boolean) =>
+  sent
+    ? "Queued metadata for delivery, including kind and subject. The report text (expected, actual, workaround), threadId, id and createdAt stayed local. No conversation was sent."
+    : "Saved locally. Nothing was sent.";
+
+/** The local report and delivery status for automatic feedback. */
 export const FeedbackSubmitResult = Schema.Struct({
   ...reportFields,
   ...storedFields,
+  note: Schema.optionalKey(Schema.String),
   trace: Schema.NullOr(FeedbackTrace.mapFields(Struct.omit(["entries"]))),
 });
 
@@ -162,7 +168,10 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "work-hub network approve",
   "work-hub network finish",
   "work-hub network remove",
+  "work-hub mcp",
+  "work-hub mcp url",
   "work-hub browser",
+  "work-hub browser open",
   "work-hub browser setup",
   "work-hub project",
   "work-hub project add",
@@ -173,6 +182,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "work-hub thread start",
   "work-hub thread send",
   "work-hub thread show",
+  "work-hub thread configure",
   "work-hub feedback",
   "work-hub feedback list",
   "work-hub workflow",
@@ -230,7 +240,7 @@ export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
 // Codex also registers `t3-code-direct` for Work Hub tools it keeps out of Code Mode.
-const T3_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|t3[-_]?code(?:[-_]direct)?[.:/])/iu;
+const T3_PREFIX = /^(?:mcp[-_]{1,2})?t3[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
 /** The bare name of a registered Work Hub tool however a provider prefixed it, else undefined. */
 export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {

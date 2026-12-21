@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Allocate an isolated loopback port.
 import * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -13,7 +12,7 @@ import { expect } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as Harness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as Harness from "../../testkit/ProviderReplayHarness.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Cluster from "./runtime.ts";
 

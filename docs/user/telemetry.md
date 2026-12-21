@@ -23,7 +23,7 @@ Optional tool for agents to report Work Hub bugs or missing capabilities. Config
 
 - **Off** (default): Feedback tools and `work-hub feedback` are disabled.
 - **When I ask**: Agents submit a report only when you ask, shown as an interactive approval card before anything leaves your machine.
-- **Automatic**: Also sends minimal automated reports (problem kind + tool/command name only—no text or conversation) when an agent hits a Work Hub tool failure; enables `work-hub feedback` CLI reporting (up to 10/hour).
+- **Automatic** also lets agents report Work Hub problems on their own. These reports can include the problem kind, tool or command name, error code, provider, and model. They exclude report and conversation text. This mode enables `work-hub feedback` CLI reporting (up to 10 reports per hour).
 
 Approval cards show exact payloads (expected/actual/workaround, turn outline with no text, and optional **Include the conversation** up to 16 KB). File paths, usernames, hostnames, git remotes, and secret-like strings are scrubbed before saving, and reports use one-off random IDs. Inspect local reports with `work-hub feedback list [--json]`.
 

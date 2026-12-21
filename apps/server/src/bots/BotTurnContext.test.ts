@@ -1,6 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { BotId, MessageId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  BotId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,6 +33,54 @@ import tasksMigration from "../persistence/Migrations/OrchestrationV2/ScheduledT
 import { makeBotHome } from "./BotHome.ts";
 import { readScopedMemory, saveScopedMemory } from "./BotMemory.ts";
 import * as BotTurnContext from "./BotTurnContext.ts";
+
+it.effect("fences provider prompts and history when Worker authorization is revoked", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("bot-worker:remote");
+    const runId = RunId.make("worker-run");
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread"),
+    } as ProviderAdapter.ProviderAdapterTurnInput["providerThread"];
+    const deliveries: string[] = [];
+    let allowed = true;
+    const session = BotTurnContext.guardBotSession(
+      {
+        driver: "codex",
+        startTurn: () =>
+          Effect.sync(() => {
+            deliveries.push("prompt");
+          }),
+        injectHistory: () =>
+          Effect.sync(() => {
+            deliveries.push("history");
+            return true;
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+      Effect.sync(() => allowed),
+      { id: runId, threadId },
+    );
+    const turn = { providerThread } as ProviderAdapter.ProviderAdapterTurnInput;
+    const history = { providerThread, messages: [], context: "prior conversation" };
+
+    yield* session.startTurn(turn);
+    expect(yield* session.injectHistory!(history)).toBe(true);
+    expect(deliveries).toEqual(["prompt", "history"]);
+
+    allowed = false;
+    for (const operation of [session.startTurn(turn), session.injectHistory!(history)]) {
+      expect(yield* Effect.result(operation)).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ProviderAdapterTurnStartError",
+          threadId,
+          runId,
+          providerThreadId: providerThread.id,
+        },
+      });
+    }
+    expect(deliveries).toEqual(["prompt", "history"]);
+  }),
+);
 
 it.layer(NodeServices.layer)("Bot turn context", (it) => {
   it.effect("resolves active mentions and isolates fresh Home content by owned thread", () =>

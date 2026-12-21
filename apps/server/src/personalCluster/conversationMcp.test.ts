@@ -109,9 +109,9 @@ it.effect.each([false, true])(
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         ServerSettings.layerTest(
-          { linkedEnvironmentsEnabled: false },
+          {},
           locked
-            ? { organization: "Example", lockedSettings: ["linkedEnvironmentsEnabled"] }
+            ? { organization: "Example", lockedSettings: [], limits: { linkedEnvironments: false } }
             : undefined,
         ),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),

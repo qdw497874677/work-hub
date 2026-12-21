@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - IDs are stable across restarts.
+// oxlint-disable effecttsgo/node-builtin-import -- IDs are stable across restarts.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,
@@ -706,10 +706,12 @@ export const makeBotWork = Effect.fn("BotWork.make")(function* (deps: Dependenci
     if (!direct) {
       if (yield* managedFolders.isScratchProject(work.projectId))
         return yield* invalid("This project does not support isolated worktrees.");
-      const resolved = yield* launches.resolveClientWorkspaceStrategy({
-        projectId: work.projectId,
-        workspaceStrategy: strategy,
-      });
+      const resolved = yield* launches
+        .resolveClientWorkspaceStrategy({
+          projectId: work.projectId,
+          workspaceStrategy: strategy,
+        })
+        .pipe(Effect.mapError(() => invalid("A base ref is required for this worktree.")));
       if (resolved.type === "root") {
         if (input.baseRef !== undefined)
           return yield* invalid("A base ref cannot be used in a non-Git project.");

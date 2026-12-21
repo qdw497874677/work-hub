@@ -1,6 +1,6 @@
 import {
   EnvironmentId,
-  isManagedSettingPath,
+  managedCapabilityDenial,
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListInput,
@@ -124,18 +124,12 @@ export const layer = Layer.effectDiscard(
       Effect.gen(function* () {
         if (
           Option.isSome(settings) &&
-          settings.value.managedPolicy !== undefined &&
-          isManagedSettingPath(settings.value.managedPolicy, "linkedEnvironmentsEnabled")
+          managedCapabilityDenial(settings.value.managedPolicy, "linkedEnvironments") !== undefined
         ) {
-          const enabled = yield* settings.value.getSettings.pipe(
-            Effect.map((current) => current.linkedEnvironmentsEnabled),
-            Effect.orElseSucceed(() => false),
-          );
-          if (!enabled)
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Cluster conversations are disabled by administrator policy.",
-            });
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Cluster conversations are disabled by administrator policy.",
+          });
         }
         const request = yield* decodeConversationRequest(raw);
         const environmentId = yield* identity.getEnvironmentId.pipe(Effect.mapError(unavailable));

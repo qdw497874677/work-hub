@@ -25,12 +25,11 @@ import {
   RefreshCwIcon,
   SquareIcon,
 } from "lucide-react";
-import { part, plural, T, useGT } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
-import { m } from "~/i18n/messages";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -826,6 +825,7 @@ function RoomComposer({
   onAccepted: () => Promise<void>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const uploads = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const config = configs.get(environmentId);
@@ -976,13 +976,17 @@ function RoomComposer({
               previewUrl: URL.createObjectURL(file),
             };
           } else {
-            const reason = fileAttachmentCapabilityBlockReason({
-              files: [{ name: source.name, sizeBytes: source.size }],
-              attachmentUploadsCapabilityKnown: config !== undefined,
-              supportsAttachmentUploads: config !== undefined,
-              maxFileAttachmentBytes:
-                config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
-            });
+            const reason = fileAttachmentCapabilityBlockReason(
+              {
+                environmentId,
+                files: [{ name: source.name, sizeBytes: source.size }],
+                attachmentUploadsCapabilityKnown: config !== undefined,
+                supportsAttachmentUploads: config !== undefined,
+                maxFileAttachmentBytes:
+                  config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+              },
+              m,
+            );
             if (reason) {
               setError(reason);
               break;

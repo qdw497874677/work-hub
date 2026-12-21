@@ -1,20 +1,21 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test observes a real cleanup-shell spawn failure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
-import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   findOwnedLauncher,
   findRecordedLaunchers,
@@ -22,130 +23,136 @@ import {
   uninstallCommand,
 } from "./uninstall.ts";
 
-vi.mock("node:child_process", { spy: true });
+const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
 
-afterEach(() => vi.restoreAllMocks());
+const makeSystemdProcessRunner = () =>
+  ProcessRunner.ProcessRunner.of({
+    run: (input) =>
+      Effect.succeed({
+        stdout: "",
+        stderr: "",
+        code: ChildProcessSpawner.ExitCode(input.command === "busctl" ? 1 : 0),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      }),
+  });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))(
-  "work-hub uninstall command",
-  (it) => {
-    it.effect.each([
-      {
-        label: "names another home's service it leaves installed",
-        installedBaseDir: "/home/me/.work-hub",
-        otherFromRead: 1,
-        removed: [],
-        output: "--base-dir '/home/me/.work-hub'",
-      },
-    ])("$label", (input) =>
+it.layer(layerTest)("work-hub uninstall command", (it) => {
+  it.effect("names another home's service it leaves installed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-service-home-" });
+      const unitPath = path.join(
+        home,
+        ".config",
+        "systemd",
+        "user",
+        BootService.BOOT_SERVICE_UNIT_FILE,
+      );
+      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
+      yield* fs.writeFileString(
+        unitPath,
+        BootService.renderBootServiceUnit({
+          program: ["/home/me/.work-hub/runtime/versions/1.0.0/t3", "__service-launcher"],
+          baseDir: "/home/me/.work-hub",
+          logPath: "/home/me/.work-hub/userdata/logs/boot-service.log",
+          unitPath,
+        }),
+      );
+      const bootServiceLayer = BootService.layer({
+        baseDir,
+        logsDir: path.join(baseDir, "userdata", "logs"),
+        cliVersion: packageJson.version,
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProcessRunner.ProcessRunner, makeSystemdProcessRunner()),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.UserId, 1000),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: home } })),
+          ),
+        ),
+      );
+
+      const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
+        "--base-dir",
+        baseDir,
+        "--yes",
+      ]).pipe(
+        Effect.andThen(TestConsole.logLines),
+        Effect.map((lines) => lines.join("\n")),
+        Effect.provide(bootServiceLayer),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+      assert.include(output, "--base-dir '/home/me/.work-hub'");
+    }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "removes a pre-recording install's command when run through npx",
+    () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
-        const uninstalls: Array<true> = [];
-        let reads = 0;
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(
-            BootService.BootService,
-            BootService.BootService.of({
-              status: Effect.sync(() => ({
-                supported: true,
-                installed: true,
-                current: true,
-                ...(input.installedBaseDir === undefined
-                  ? {}
-                  : { installedBaseDir: input.installedBaseDir }),
-                ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.work-hub" } : {}),
-                unitPath: "/home/me/.config/systemd/user/work-hub.service",
-                logPath: "/home/me/.work-hub/userdata/logs/boot-service.log",
-              })),
-              withStopped: (operation) => operation,
-              restart: Effect.die("unexpected restart"),
-              install: () => Effect.die("unexpected install"),
-              uninstall: Effect.sync(() => {
-                uninstalls.push(true);
-                return true;
-              }),
-            }),
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
+        const baseDir = path.join(home, ".work-hub");
+        const entry = (version: string) =>
+          path.join(baseDir, "runtime/versions", version, "work-hub");
+        const installed = entry("0.1.0");
+        for (const executable of [installed, entry(packageJson.version)]) {
+          yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+          yield* fs.writeFileString(executable, "", { mode: 0o755 });
+        }
+        const binDir = path.join(home, ".local/bin");
+        const launcher = path.join(binDir, "work-hub");
+        yield* fs.makeDirectory(binDir, { recursive: true });
+        yield* fs.symlink(installed, launcher);
+        const bootServiceLayer = BootService.layer({
+          baseDir,
+          logsDir: path.join(baseDir, "userdata", "logs"),
+          cliVersion: packageJson.version,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProcessRunner.ProcessRunner, makeSystemdProcessRunner()),
+              Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(HostProcess.UserId, 1000),
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: home } })),
+            ),
           ),
         );
 
-        const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
+        yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
           "--base-dir",
           baseDir,
           "--yes",
         ]).pipe(
-          Effect.andThen(TestConsole.logLines),
-          Effect.map((lines) => lines.join("\n")),
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provideService(HostProcess.IsExecutable, false),
-          Effect.provide(
-            Layer.mergeAll(
-              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-              Layer.fresh(TestConsole.layer),
-            ),
-          ),
+          Effect.provide(bootServiceLayer),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(HostProcess.InvokedAs, entry(packageJson.version)),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
         );
-        assert.deepStrictEqual(uninstalls, input.removed);
-        assert.include(output, input.output);
+
+        assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
+        assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata")));
+        assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
       }),
-    );
-
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "removes a pre-recording install's command when run through npx",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
-          const baseDir = path.join(home, ".work-hub");
-          const entry = (version: string) =>
-            path.join(baseDir, "runtime/versions", version, "work-hub");
-          const installed = entry("0.1.0");
-          for (const executable of [installed, entry(packageJson.version)]) {
-            yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-            yield* fs.writeFileString(executable, "", { mode: 0o755 });
-          }
-          const binDir = path.join(home, ".local/bin");
-          const launcher = path.join(binDir, "work-hub");
-          yield* fs.makeDirectory(binDir, { recursive: true });
-          yield* fs.symlink(installed, launcher);
-          vi.spyOn(BootService, "layer").mockReturnValue(
-            Layer.succeed(
-              BootService.BootService,
-              BootService.BootService.of({
-                status: Effect.succeed({
-                  supported: true,
-                  installed: false,
-                  current: false,
-                  unitPath: path.join(home, "work-hub.service"),
-                  logPath: path.join(home, "boot-service.log"),
-                }),
-                withStopped: (operation) => operation,
-                restart: Effect.die("unexpected restart"),
-                install: () => Effect.die("unexpected install"),
-                uninstall: Effect.die("unexpected service removal"),
-              }),
-            ),
-          );
-
-          yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
-            "--base-dir",
-            baseDir,
-            "--yes",
-          ]).pipe(
-            Effect.provideService(HostProcess.Environment, { PATH: binDir }),
-            Effect.provideService(HostProcess.HomeDirectory, home),
-            Effect.provideService(HostProcess.IsExecutable, true),
-            Effect.provideService(HostProcess.InvokedAs, entry(packageJson.version)),
-            Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-          );
-
-          assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
-          assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
-        }),
-    );
-  },
-);
+  );
+});
 
 it.layer(NodeServices.layer)("work-hub uninstall launcher", (it) => {
   it.effect("claims only a launcher that points into this home's runtime tree", () =>
@@ -157,7 +164,7 @@ it.layer(NodeServices.layer)("work-hub uninstall launcher", (it) => {
         .makeTempDirectoryScoped({ prefix: "t3-uninstall-" })
         .pipe(Effect.flatMap(fs.realPath));
       const versionsDir = path.join(root, "runtime/versions");
-      const exe = path.join(versionsDir, "1.0.0/t3");
+      const exe = path.join(versionsDir, "1.0.0/work-hub");
       const otherExe = path.join(root, "other/runtime/versions/1.0.0/t3");
       const copy = path.join(root, "copy/t3");
       for (const file of [exe, otherExe, copy]) {
@@ -166,12 +173,15 @@ it.layer(NodeServices.layer)("work-hub uninstall launcher", (it) => {
       }
       const ours = path.join(root, "bin/work-hub");
       const theirs = path.join(root, "other/bin/work-hub");
+      const upstream = path.join(root, "bin/t3");
       yield* fs.makeDirectory(path.dirname(ours), { recursive: true });
       yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
       yield* fs.symlink(exe, ours);
+      yield* fs.symlink(exe, upstream);
       yield* fs.symlink(otherExe, theirs);
 
       assert.equal(yield* findOwnedLauncher({ launchedAs: ours, versionsDir }), ours);
+      assert.isUndefined(yield* findOwnedLauncher({ launchedAs: upstream, versionsDir }));
       assert.isUndefined(yield* findOwnedLauncher({ launchedAs: theirs, versionsDir }));
       assert.isUndefined(yield* findOwnedLauncher({ launchedAs: copy, versionsDir }));
       assert.isUndefined(yield* findOwnedLauncher({ launchedAs: undefined, versionsDir }));
@@ -211,11 +221,11 @@ it.layer(NodeServices.layer)("work-hub uninstall launcher", (it) => {
       const scriptThroughAlias = path.join(scriptDir, "t3-alias");
       const prunedScript = path.join(scriptDir, "t3-pruned");
       yield* fs.symlink(root, path.join(root, "alias"));
-      yield* fs.symlink(path.join(root, "alias/runtime/versions/1.0.0/t3"), throughAlias);
+      yield* fs.symlink(path.join(root, "alias/runtime/versions/1.0.0/work-hub"), throughAlias);
       yield* fs.symlink(path.join(versionsDir, "0.9.0/t3"), pruned);
       yield* fs.writeFileString(
         scriptThroughAlias,
-        posixLauncherScript(path.join(root, "alias/runtime/versions/1.0.0/t3")),
+        posixLauncherScript(path.join(root, "alias/runtime/versions/1.0.0/work-hub")),
         { mode: 0o755 },
       );
       yield* fs.writeFileString(
@@ -230,6 +240,7 @@ it.layer(NodeServices.layer)("work-hub uninstall launcher", (it) => {
         path.join(root, "runtime/launchers"),
         [
           ours,
+          upstream,
           theirs,
           copy,
           throughAlias,
@@ -256,14 +267,31 @@ it.layer(NodeServices.layer)("work-hub uninstall launcher", (it) => {
       // On Windows only an unedited work-hub.cmd is ours; a hand-edited wrapper belongs to the user.
       const cmd = path.join(root, "bin/work-hub.cmd");
       const edited = path.join(root, "bin/edited.cmd");
+      // A shim written through a junctioned home names the junction, not the real path.
+      const cmdThroughAlias = path.join(root, "bin/t3-alias.cmd");
+      const aliasExe = path.join(root, "alias/runtime/versions/1.0.0/work-hub");
       yield* fs.writeFileString(cmd, `@echo off\r\n"${exe}" %*`);
       yield* fs.writeFileString(edited, `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${exe}" %*`);
-      yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${cmd}\r\n${edited}\r\n`);
+      yield* fs.writeFileString(cmdThroughAlias, `@echo off\r\n"${aliasExe}" %*`);
+      yield* fs.writeFileString(
+        path.join(root, "runtime/launchers"),
+        `${cmd}\r\n${edited}\r\n${cmdThroughAlias}\r\n`,
+      );
       assert.deepStrictEqual(
         yield* findRecordedLaunchers(versionsDir).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
         ),
-        [cmd],
+        [cmd, cmdThroughAlias],
+      );
+      assert.equal(
+        yield* fs
+          .writeFileString(shim, `@echo off\r\n"${aliasExe}" %*`)
+          .pipe(
+            Effect.andThen(findOwnedLauncher({ launchedAs: aliasExe, versionsDir })),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(HostProcess.Environment, { PATH: shimDir }),
+          ),
+        shim,
       );
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );

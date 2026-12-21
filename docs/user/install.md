@@ -136,7 +136,7 @@ There is no standalone `work-hub` binary for Intel Macs—use the desktop app, o
 
 ## Desktop app
 
-Download from [GitHub Releases](https://github.com/qdw497874677/work-hub/releases) or install via a package manager:
+Choose your installer on the [download page](https://work-hub.example/download) or install via a package manager:
 
 | Platform                | Command                                                          |
 | ----------------------- | ---------------------------------------------------------------- |
@@ -146,7 +146,11 @@ Download from [GitHub Releases](https://github.com/qdw497874677/work-hub/release
 | Arch Linux              | `yay -S t3code-bin` (or `yay -S t3code-nightly-bin`)             |
 | Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`     |
 
-- **Linux AppImage**: `chmod +x ./Work-Hub-*.AppImage && ./Work-Hub-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
+If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
+
+- **Ubuntu and Debian**: Install the `.deb` package. Work Hub asks for your password when it installs an update.
+- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./Work-Hub-*.AppImage && ./Work-Hub-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
+- **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
 - **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app; `work-hub` is included). Update via Nix rather than the in-app updater.
 
 ### The `work-hub` command
@@ -157,7 +161,7 @@ The desktop app bundles `work-hub` and sets it up on first launch (manage anytim
 
 ### Windows Subsystem for Linux
 
-Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). Work Hub manages its own server runtime inside WSL automatically.
+Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). Work Hub manages its own server runtime inside WSL automatically. With **WSL only** on, the `work-hub` command installs inside that distro, where it uses the same server and data as the app.
 
 ## Mobile app
 

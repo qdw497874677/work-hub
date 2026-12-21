@@ -89,13 +89,13 @@ export class BotTurnContext extends Context.Reference<{
 
 // A remote grant can change during session open, history injection or native-session recovery.
 export function guardBotSession(
-  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  session: ProviderAdapter.ProviderAdapterSessionRuntime,
   authorized: Effect.Effect<boolean>,
   run: Pick<OrchestrationV2Run, "id" | "threadId">,
-): ProviderAdapter.ProviderAdapterV2SessionRuntime {
+): ProviderAdapter.ProviderAdapterSessionRuntime {
   const guard =
-    <I extends Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "providerThread">, A>(
-      send: (input: I) => Effect.Effect<A, ProviderAdapter.ProviderAdapterV2Error>,
+    <I extends Pick<ProviderAdapter.ProviderAdapterTurnInput, "providerThread">, A>(
+      send: (input: I) => Effect.Effect<A, ProviderAdapter.ProviderAdapterError>,
     ) =>
     (input: I) =>
       Effect.flatMap(authorized, (allowed) =>

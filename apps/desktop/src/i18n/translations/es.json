@@ -1,6 +1,13 @@
 {
   "f5cc6eff7d043ffa": "Work Hub no pudo iniciarse",
   "358709b8e0b0b7ef": "Este directorio de Work Hub no está disponible",
+  "a296e790f9a214aa": ["¿Cambiar a ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Al cambiar, se cerrará ",
+    ["runningApp"],
+    ". Los comandos de los terminales locales se detendrán y los agentes en ejecución podrían interrumpirse."
+  ],
+  "ca6445ddae9080f7": ["Cambiar a ", ["requestedApp"]],
   "ae25b45460cca70b": "Introduce la URL raíz de un servidor de desarrollo de Work Hub activo en este dispositivo, en tu LAN o en tu tailnet.",
   "be9c862bf6362cf6": "Introduce la ruta completa de una carpeta de compilación que contenga index.html.",
   "2fcf62b16083c240": "No se pudo guardar la preferencia de interfaz",
@@ -12,31 +19,17 @@
     " está disponible. Puede incluir una corrección."
   ],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
-  "109533d85bdc4fd9": [
-    "Descargando ",
-    ["version"],
-    ". Work Hub se reiniciará cuando termine la descarga."
-  ],
-  "ccb99a348979f3a6": [
-    "Descargando ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). Work Hub se reiniciará cuando termine la descarga."
-  ],
-  "bf2b26aeee1552f1": [
-    "La versión ",
-    ["version"],
-    " se inició correctamente en este ordenador. Descárgala e instálala para volver a ella."
-  ],
-  "518893f91e445430": ["Descargar ", ["version"]],
-  "60372d4553a730fd": "Consigue otra versión en la página de versiones.",
+  "6c20f0e321c37953": ["Descargando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."],
+  "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "e2e378c06bc3ab52": "La política gestionada de tu organización impidió que Work Hub se iniciara. Envía los detalles de abajo a tu administrador de TI.",
+  "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "5d5b38f341f0d89a": "Work Hub no pudo iniciarse",
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "36376190a4b2e0fa": "Salir",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "4d22d1c96cf6a8bf": "Esta versión de Work Hub no admite el historial de migraciones de la base de datos. Usa la compilación que escribió por última vez en la base de datos o instala una actualización compatible.",
   "43b39ab7985701fa": [
     "Versión ",
     ["version"],
@@ -47,22 +40,31 @@
   "79f533c0d3e98714": "Work Hub usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
   "762f0dc32a17cf06": "Se usa el backend de Windows para que Work Hub pueda abrirse. Vuelve a activar el backend de WSL en Ajustes > Compartir y acceso cuando la distro de WSL esté arreglada.",
-  "3a494b2a956dd51e": "Otro servidor de Work Hub, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `work-hub update`. Si el lanzador antiguo no puede actualizarse, ejecuta `work-hub service uninstall` y, si quieres, reinstálalo con `work-hub service install` desde una CLI actual. Usa `npx t3@latest` si falta `work-hub` o está desactualizado, y pasa `--base-dir` con el directorio de Work Hub del servicio a cada comando. Después vuelve a abrir Work Hub. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
-  "e84ebb22de36bc25": [
+  "8a4ee4303efc8035": "Otro servidor de Work Hub, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `work-hub update`. Si el lanzador antiguo no puede actualizarse, ejecuta `work-hub service uninstall` y, si quieres, reinstálalo con `work-hub service install` desde una CLI actual. Usa el instalador de la CLI de las versiones de Work Hub si falta `work-hub` o está desactualizado, y pasa `--base-dir` con el directorio de Work Hub del servicio a cada comando. Después vuelve a abrir Work Hub. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
+  "89957b50af632d7c": [
+    "Otro servidor de Work Hub, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `work-hub update`. Si el lanzador antiguo no puede actualizarse, ejecuta `work-hub service uninstall` y, si quieres, reinstálalo con `work-hub service install` desde una CLI actual. Usa el instalador de la CLI de las versiones de Work Hub si falta `work-hub` o está desactualizado, y pasa `",
+    ["flag"],
+    "` a cada comando. Después vuelve a abrir Work Hub. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+  ],
+  "261310f99edb7f4f": [
     "El servicio en segundo plano de Work Hub está usando este directorio de Work Hub (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
     ", versión ",
     ["version"],
-    "). Detenlo con `work-hub service uninstall`, pasando `--base-dir` con este directorio de Work Hub, y vuelve a abrir Work Hub. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `",
+    ["command"],
+    "` y vuelve a abrir Work Hub. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "15316f505e676eb4": [
+  "ee35fb5af173838c": [
     "El servicio en segundo plano de Work Hub está usando este directorio de Work Hub (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
-    "). Detenlo con `work-hub service uninstall`, pasando `--base-dir` con este directorio de Work Hub, y vuelve a abrir Work Hub. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `",
+    ["command"],
+    "` y vuelve a abrir Work Hub. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
   "eb104aaa9a00ba98": [
     "Otro servidor de Work Hub (por ejemplo, `work-hub serve` o uno iniciado por SSH) está usando este directorio de Work Hub (PID ",
@@ -97,6 +99,15 @@
   "5f3d3a65da319594": "macOS ha impedido que Work Hub use tu cámara",
   "c345d00924a92be1": "Abrir",
   "744985ab3a0d1e4e": "Cancelar",
+  "a1f25b9eb19f653d": ["No se puede cambiar a ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Comprueba que la aplicación siga instalada y que tengas permiso para abrirla.",
+  "bc6141a0927f0417": [
+    "Después de este mensaje, se cerrará ",
+    ["runningApp"],
+    ". Abre ",
+    ["requestedApp"],
+    " manualmente para continuar."
+  ],
   "7fbe6d61df6b59b8": ["¿Abrir este enlace ", ["protocol"], "?"],
   "e2bde7802b0fb8b2": ["Una página del navegador quiere abrir otra aplicación:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Confiar y recordar",
@@ -121,13 +132,17 @@
   "5fc83e63e028cfed": "Vista previa del navegador",
   "9a977b37cce7d9ea": "Llave de acceso sin nombre",
   "8cfcc2b2943aae3e": "Elige una llave de acceso",
+  "1cf3eda3c00343a1": "Si extrajiste una AppImage, cambia el acceso directo para que abra la AppImage original o instala el paquete .deb en Ubuntu o Debian. Si usaste un gestor de paquetes, actualiza desde él.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estable",
   "401d077e95c45668": "¡Estás al día!",
   "581e0de9eadbd1e6": ["Work Hub ", ["version"], " es la versión más reciente disponible."],
+  "c38ec1ad5100c82e": "Se requiere una actualización manual",
   "bc180ba81f137d59": "Actualización disponible",
   "b62d733e24438163": "Hay una nueva versión de Work Hub disponible.",
   "1cb05dde1ce9268d": ["Work Hub ", ["version"], " está disponible."],
+  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
+  "9836bb67559ddebc": "Abrir descargas",
   "604e605c185fc8c5": ["Estás usando Work Hub ", ["version"], "."],
   "716c7a6c7bba40ad": "Descargar",
   "e821adbeb7085e2f": "Más tarde",
@@ -203,7 +218,7 @@
   "d0e24bc088b596e9": "Explorar…",
   "823f1de841139edb": "Usa solo código de confianza.",
   "bcc8af7701664bbc": "Esta interfaz y sus futuras modificaciones pueden acceder a tus entornos conectados y ejecutar comandos con tus permisos.",
-  "913be9aaf7c9ef7c": "Úsala bajo tu responsabilidad. La responsabilidad de T3 Tools es limitada.",
+  "913be9aaf7c9ef7c": "Úsala bajo tu responsabilidad. La responsabilidad de Work Hub es limitada.",
   "5b9857a9cd0e7a6f": "Términos de servicio",
   "da5fddb339325f89": "Guía de interfaces personalizadas",
   "cb27bf7770f47446": "Confiar y usar",

@@ -132,8 +132,9 @@ to enable before applying. Existing overrides are preserved. Editing or unbindin
 doesn't undo settings you already applied. Use the individual switches or **Restore inherited
 setting** to follow the environment again. A project switch does not sign in to an MCP server.
 
-Ask an agent to add a server for one project only, or to switch one off there. In the file,
-`projectSettingsOverrides`, keyed by project id, changes these for one project:
+Ask an agent to add a server for one project only, or to switch one off there. Select the project
+in **Settings → Tools** to see the servers it adds, sign in to or out of one, or remove it. In the
+file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
 
 ```json
 {

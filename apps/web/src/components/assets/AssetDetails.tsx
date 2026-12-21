@@ -299,6 +299,7 @@ export function AssetDetails({
                 </div>
                 <McpGatewayServerRow
                   environmentId={center.environmentId}
+                  project={undefined}
                   server={asset.gateway}
                   config={asset.mcp}
                   canManage={canManageMcp}
