@@ -5,9 +5,9 @@
 For publishing prebuilt `work-hub` CLI archives directly from this fork without desktop signing certificates, relay deploys, or mobile builds, use `.github/workflows/release-cli.yml`.
 
 - **What it ships:** Self-contained CLI archives for `linux-x64`, `linux-arm64`, `darwin-arm64`, and `win32-x64`, plus `SHA256SUMS`, `install.sh`, and `install.ps1` on a GitHub Release (`vX.Y.Z`). Each archive is smoke-tested on its native GitHub-hosted runner before publication.
-- **How to release:**
-  - Push a version tag: `git tag v0.1.14 && git push origin v0.1.14`
-  - Or run **Actions → Release CLI → Run workflow** manually (optional `version`, `prerelease`, `publish_npm`, `npm_package_name` inputs).
+- **Version policy:** Take `M.m.p` from the latest merged T3 Code stable release commit, not an unmerged branch, a fork tag, or the fork's development manifest. Work Hub uses `M.m.(100 × p + n)`, with `n` from 1 to 99 per upstream version. For example, T3 `0.1.15` gives `v0.1.1501`, then `v0.1.1502`; merging `0.1.16` starts `v0.1.1601`. This keeps stable versions ordered above existing `v0.1.18` installations without a fourth component or a prerelease suffix. Never roll 99 into the next upstream version.
+- **Preview without publishing:** Use a complete checkout of `work` with the fork's tags up to date. Run `node scripts/fork/resolve-release-version.mts` and verify `t3_commit` and `t3_version` against the last upstream merge. A stable tag reserves its increment even if the build fails; prerelease suffixes such as `-rc.1` do not.
+- **How to release:** Push the exact previewed tag on the reviewed commit, or select **Actions → Release CLI → Run workflow** on `work` and leave `version` blank. Both paths check ordering before the build. Existing releases cannot be overwritten; investigate failed runs before retrying. The release build aligns package versions automatically.
 - **Optional npm publishing (`npx @<scope>/work-hub`):**
   1. Set repository variable `WORKHUB_NPM_PACKAGE_NAME` (defaults to `@<repo-owner>/work-hub`, e.g. `@qdw497874677/work-hub`).
   2. Configure either **npm OIDC Trusted Publishing** for `.github/workflows/release-cli.yml` (recommended, uses `--provenance`) or add an `NPM_TOKEN` repository secret with publish access to that package.
