@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The network transport uses Node TLS and certificate pinning.
 import * as NodeCrypto from "node:crypto";
 import * as NodeTls from "node:tls";
 import type * as NodeNet from "node:net";
@@ -73,7 +73,7 @@ function establish(
   let body: Buffer | undefined;
   let bodyBytes = 0;
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  // @effect-diagnostics-next-line globalTimers:off -- This Node socket owns the absolute hello deadline and clears it on link or close.
+  // oxlint-disable-next-line effecttsgo/global-timers -- This Node socket owns the absolute hello deadline and clears it on link or close.
   const timer = setTimeout(() => fail(new Error("Network hello timed out")), HANDSHAKE_TIMEOUT);
 
   function fail(error: Error): void {
@@ -246,7 +246,7 @@ export function startNetworkListener(options: {
       }
       sockets.add(socket);
       const key = socketKey(socket);
-      // @effect-diagnostics-next-line globalTimers:off -- The accepted TCP socket owns an absolute authentication deadline, cancelled on link or close.
+      // oxlint-disable-next-line effecttsgo/global-timers -- The accepted TCP socket owns an absolute authentication deadline, cancelled on link or close.
       const timer = setTimeout(() => socket.destroy(), HANDSHAKE_TIMEOUT);
       const cancelDeadline = () => {
         clearTimeout(timer);
@@ -307,7 +307,7 @@ export function dialNetworkPeer(options: {
       // Routes are hints; the enrolled SPKI pin, not a DNS name, authenticates the peer.
       checkServerIdentity: () => undefined,
     });
-    // @effect-diagnostics-next-line globalTimers:off -- This Node socket owns the absolute connection deadline and clears it on link or close.
+    // oxlint-disable-next-line effecttsgo/global-timers -- This Node socket owns the absolute connection deadline and clears it on link or close.
     const timer = setTimeout(
       () => fail(new Error("Network handshake timed out")),
       HANDSHAKE_TIMEOUT,

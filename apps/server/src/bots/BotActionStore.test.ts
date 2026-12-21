@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - verify the persisted request digest.
+// oxlint-disable effecttsgo/node-builtin-import -- verify the persisted request digest.
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
 import {

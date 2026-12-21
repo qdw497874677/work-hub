@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - change identifiers must be opaque.
+// oxlint-disable effecttsgo/node-builtin-import -- change identifiers must be opaque.
 import * as NodeCrypto from "node:crypto";
 import { BotError, BotId, type BotHomeFile, type BotTidyItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";

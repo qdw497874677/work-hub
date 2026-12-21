@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - opaque batch IDs must be independent of client command IDs.
+// oxlint-disable effecttsgo/node-builtin-import -- opaque batch IDs must be independent of client command IDs.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

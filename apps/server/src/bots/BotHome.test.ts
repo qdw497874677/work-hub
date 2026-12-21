@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the filesystem fixture creates symbolic links.
+// oxlint-disable effecttsgo/node-builtin-import -- the filesystem fixture creates symbolic links.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

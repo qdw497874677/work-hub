@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The route fixture sends real local HTTP requests.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The join transport uses Node TLS and cryptographic peer verification.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
@@ -179,7 +179,7 @@ export function listenForJoin(options: {
       },
     );
     server.on("connection", (socket) => {
-      // @effect-diagnostics-next-line globalDate:off -- Listener-local admission window bounds anonymous connection attempts.
+      // oxlint-disable-next-line effecttsgo/global-date -- Listener-local admission window bounds anonymous connection attempts.
       const now = Date.now();
       if (now - windowStart >= WINDOW || now < windowStart) {
         windowStart = now;
@@ -190,7 +190,7 @@ export function listenForJoin(options: {
         return;
       }
       sockets.add(socket);
-      // @effect-diagnostics-next-line globalTimers:off -- Each accepted socket has an absolute deadline, including handshake and response.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Each accepted socket has an absolute deadline, including handshake and response.
       const timer = setTimeout(() => socket.destroy(), DEADLINE);
       socket.once("close", () => {
         clearTimeout(timer);
@@ -261,7 +261,7 @@ export function exchangeJoin(options: {
       socket.destroy();
     };
     const abort = () => fail();
-    // @effect-diagnostics-next-line globalTimers:off -- This socket owns an absolute exchange deadline.
+    // oxlint-disable-next-line effecttsgo/global-timers -- This socket owns an absolute exchange deadline.
     const timer = setTimeout(fail, DEADLINE);
     options.signal?.addEventListener("abort", abort, { once: true });
     socket.once("close", () => {

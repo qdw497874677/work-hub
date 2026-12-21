@@ -324,7 +324,7 @@ export const feishuTransport: ChannelTransport = {
         rejectReady(new Error("Feishu connection failed"));
       }
     };
-    // @effect-diagnostics-next-line globalTimers:off -- The SDK callback adapter owns this cancellable deadline outside Effect.
+    // oxlint-disable-next-line effecttsgo/global-timers -- The SDK callback adapter owns this cancellable deadline outside Effect.
     readinessTimer = setTimeout(() => {
       if (closed || settled) return;
       settled = true;
@@ -377,7 +377,7 @@ export const feishuTransport: ChannelTransport = {
           throw new Error(errorMessage);
         }
         if (requestSignal.aborted) throw new Error(errorMessage);
-        // @effect-diagnostics-next-line globalFetch:off -- Fence the SDK callback request after token acquisition and combine abort signals.
+        // oxlint-disable-next-line effecttsgo/global-fetch -- Fence the SDK callback request after token acquisition and combine abort signals.
         const response = await fetch(`https://open.feishu.cn${path}`, {
           method,
           redirect: "error",
@@ -547,7 +547,7 @@ export const feishuTransport: ChannelTransport = {
             /\s/.test(token)
           )
             throw new Error("Invalid resource");
-          // @effect-diagnostics-next-line globalFetch:off -- The SDK resource helper cannot pass an abort signal to its HTTP request.
+          // oxlint-disable-next-line effecttsgo/global-fetch -- The SDK resource helper cannot pass an abort signal to its HTTP request.
           const response = await fetch(
             `https://open.feishu.cn/open-apis/im/v1/messages/${messageId}/resources/${media.key}?type=${media.kind}`,
             {

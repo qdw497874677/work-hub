@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - deterministic IDs are persisted across restarts.
+// oxlint-disable effecttsgo/node-builtin-import -- deterministic IDs are persisted across restarts.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

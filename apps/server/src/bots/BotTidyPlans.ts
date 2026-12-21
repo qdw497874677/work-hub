@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pin a runtime without storing its configuration or credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Pin a runtime without storing its configuration or credentials.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

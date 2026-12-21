@@ -49,6 +49,7 @@ export const readBotThreadBindings = Effect.fn("BotThreadBindings.read")(functio
         role === null ? { botId, threadId } : { botId, threadId, role },
       ),
     ),
+    Effect.tapError((error) => Effect.logDebug("Bot ownership lookup failed", error._tag)),
     Effect.mapError(
       () => new BotError({ reason: "unavailable", detail: "Bot ownership is unavailable." }),
     ),

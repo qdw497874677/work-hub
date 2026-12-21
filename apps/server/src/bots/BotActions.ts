@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - approval commands require random identifiers.
+// oxlint-disable effecttsgo/node-builtin-import -- approval commands require random identifiers.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,
@@ -34,6 +34,7 @@ const actionError = (detail: string) => new BotError({ reason: "forbidden", deta
 const isBotError = Schema.is(BotError);
 const decodeRequest = (request: string) =>
   decodeBotActionRequest(request).pipe(
+    Effect.tapError((error) => Effect.logDebug("Bot action decoding failed", error._tag)),
     Effect.mapError(() => new BotError({ reason: "invalid", detail: "Invalid Bot action." })),
   );
 const decodeMessage = Schema.decodeEffect(
@@ -346,13 +347,12 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
         WHERE c.thread_id = ${input.threadId} AND b.handle = ${request.handle}
       `
                 : [];
-            const receipt = yield* store
-              .stage(input)
-              .pipe(
-                Effect.mapError(
-                  () => new BotError({ reason: "unavailable", detail: "Cannot stage action." }),
-                ),
-              );
+            const receipt = yield* store.stage(input).pipe(
+              Effect.tapError((error) => Effect.logDebug("Bot action staging failed", error._tag)),
+              Effect.mapError(
+                () => new BotError({ reason: "unavailable", detail: "Cannot stage action." }),
+              ),
+            );
             if (coordinator !== undefined)
               yield* sql`
         UPDATE bot_action_store SET coordination_marker = ${coordinator.marker} WHERE receipt = ${receipt}
@@ -952,6 +952,9 @@ export const makeBotActions = Effect.fn("BotActions.make")(function* (deps: {
                     offer.receipt,
                   )
                   .pipe(
+                    Effect.tapError((error) =>
+                      Effect.logDebug("Bot schedule creation failed", error._tag),
+                    ),
                     Effect.mapError(
                       () =>
                         new BotError({

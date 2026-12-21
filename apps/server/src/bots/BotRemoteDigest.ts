@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Both ends hash the same ordered tuple, independent of schema key order.
+// oxlint-disable effecttsgo/node-builtin-import -- Both ends hash the same ordered tuple, independent of schema key order.
 import * as NodeCrypto from "node:crypto";
 import type { BotRemotePayload } from "@t3tools/contracts";
 

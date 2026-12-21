@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Route IDs must not expose platform identifiers.
+// oxlint-disable effecttsgo/node-builtin-import -- Route IDs must not expose platform identifiers.
 import * as NodeCrypto from "node:crypto";
 import type { BotMessagingAccess, BotMessagingInput, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";

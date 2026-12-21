@@ -1,7 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- These fixtures exercise real filesystem links and conflicts in an isolated temporary root.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- These fixtures exercise real filesystem links and conflicts in an isolated temporary root.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The native filesystem fixtures construct host paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The native filesystem fixtures construct host paths.
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";

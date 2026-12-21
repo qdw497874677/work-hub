@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - CDP callbacks and annotation timestamps run outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- CDP callbacks and annotation timestamps run outside Effect.
 import { PreviewAnnotationPayloadSchema, type PreviewAnnotationPayload } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { CDPSession } from "playwright-core";

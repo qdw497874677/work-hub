@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Member proofs use Node cryptography, wall-clock expiry, and native deadlines.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,

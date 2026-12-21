@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - source proofs use deterministic hashes.
+// oxlint-disable effecttsgo/node-builtin-import -- source proofs use deterministic hashes.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthStandardClientScopes,

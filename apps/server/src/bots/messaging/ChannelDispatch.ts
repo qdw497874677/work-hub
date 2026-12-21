@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Validate the physical channel project root before launch.
+// oxlint-disable effecttsgo/node-builtin-import -- Validate the physical channel project root before launch.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { BotId, CommandId, type BotError, type BotProfile } from "@t3tools/contracts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - receipts must be unguessable and unique.
+// oxlint-disable effecttsgo/node-builtin-import -- receipts must be unguessable and unique.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

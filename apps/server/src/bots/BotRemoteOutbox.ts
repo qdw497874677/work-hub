@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Request IDs must be unguessable.
+// oxlint-disable effecttsgo/node-builtin-import -- Request IDs must be unguessable.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - receipts and hashes require cryptographic primitives.
+// oxlint-disable effecttsgo/node-builtin-import -- receipts and hashes require cryptographic primitives.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

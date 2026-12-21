@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Atomic publication of bounded attachment bytes is a filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Atomic publication of bounded attachment bytes is a filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import {

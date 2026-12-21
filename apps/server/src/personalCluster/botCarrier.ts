@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The authority binds the enrolled public-key pins.
+// oxlint-disable effecttsgo/node-builtin-import -- The authority binds the enrolled public-key pins.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

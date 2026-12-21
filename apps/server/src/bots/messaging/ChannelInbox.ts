@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- IDs in durable reservations are independent of platform IDs.
+// oxlint-disable effecttsgo/node-builtin-import -- IDs in durable reservations are independent of platform IDs.
 import * as NodeCrypto from "node:crypto";
 import {
   type BotId,

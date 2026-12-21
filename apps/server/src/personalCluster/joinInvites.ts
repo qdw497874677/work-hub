@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Rendezvous credentials require cryptographic randomness.
+// oxlint-disable effecttsgo/node-builtin-import -- Rendezvous credentials require cryptographic randomness.
 import * as NodeCrypto from "node:crypto";
 
 import { checkInvitationTime, NetworkEnrollmentError } from "./enrollment.ts";

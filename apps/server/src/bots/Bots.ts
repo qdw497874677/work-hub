@@ -426,7 +426,12 @@ const make = Effect.gen(function* () {
         );
       }),
     );
-  }).pipe(Effect.tapError(report), Effect.retry(Schedule.spaced("1 second")), Effect.forkScoped);
+  }).pipe(
+    Effect.tapError(report),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- the event subscription must recover until the service scope closes
+    Effect.retry(Schedule.spaced("1 second")),
+    Effect.forkScoped,
+  );
 
   const watch = SubscriptionRef.changes(revision).pipe(
     Stream.mapEffect((value) =>
@@ -451,21 +456,20 @@ const make = Effect.gen(function* () {
       safe(
         profiles.requireEnabled.pipe(
           Effect.andThen(readBotAttentionFailures()),
-          Effect.flatMap((snapshot) =>
+          Effect.zipWith(
             Effect.all([
               actions.offers,
               readBotInspections(),
               profiles.withAdmission(Effect.all([readMissedRuns(), drafts.read()])),
               tidy.attention(session),
-            ]).pipe(
-              Effect.map(([offers, inspections, [missed, memory], summaries]) => ({
-                ...snapshot,
-                ...(summaries.length === 0 ? {} : { tidy: summaries }),
-                offers,
-                ...inspections,
-                scheduleReviews: [...missed, ...memory],
-              })),
-            ),
+            ]),
+            (snapshot, [offers, inspections, [missed, memory], summaries]) => ({
+              ...snapshot,
+              ...(summaries.length === 0 ? {} : { tidy: summaries }),
+              offers,
+              ...inspections,
+              scheduleReviews: [...missed, ...memory],
+            }),
           ),
           Effect.provideService(SqlClient.SqlClient, sql),
         ),

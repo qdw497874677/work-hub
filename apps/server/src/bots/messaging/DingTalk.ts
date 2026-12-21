@@ -59,7 +59,7 @@ async function post(
   signal: AbortSignal,
   token?: string,
 ): Promise<unknown> {
-  // @effect-diagnostics-next-line globalFetch:off -- This Promise transport fences requests with abort signals and authorization.
+  // oxlint-disable-next-line effecttsgo/global-fetch -- This Promise transport fences requests with abort signals and authorization.
   const response = await fetch(url, {
     method: "POST",
     redirect: "error",
@@ -109,7 +109,7 @@ export const dingTalkTransport: ChannelTransport = {
     const schedule = () => {
       if (closed) return;
       status("connecting");
-      // @effect-diagnostics-next-line globalTimers:off -- The socket adapter owns and clears its reconnect timer.
+      // oxlint-disable-next-line effecttsgo/global-timers -- The socket adapter owns and clears its reconnect timer.
       retry = setTimeout(
         () => {
           void open();
@@ -150,7 +150,7 @@ export const dingTalkTransport: ChannelTransport = {
         url.searchParams.set("ticket", gateway.ticket);
         const ws = new WebSocket(url);
         socket = ws;
-        // @effect-diagnostics-next-line globalTimers:off -- The socket adapter owns and clears its handshake deadline.
+        // oxlint-disable-next-line effecttsgo/global-timers -- The socket adapter owns and clears its handshake deadline.
         timeout = setTimeout(() => ws.close(), 15_000);
         timeout.unref();
         ws.addEventListener("open", () => {
@@ -224,7 +224,7 @@ export const dingTalkTransport: ChannelTransport = {
       }
     };
     status("connecting");
-    // @effect-diagnostics-next-line globalTimers:off -- The socket adapter owns and clears its initial readiness deadline.
+    // oxlint-disable-next-line effecttsgo/global-timers -- The socket adapter owns and clears its initial readiness deadline.
     const deadline = setTimeout(() => {
       if (!ready && !closed) {
         status("failed");

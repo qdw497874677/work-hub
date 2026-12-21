@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - no-follow file descriptors and atomic replacement are required here.
+// oxlint-disable effecttsgo/node-builtin-import -- no-follow file descriptors and atomic replacement are required here.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -41,7 +41,7 @@ const ReceiptSchema = Schema.Struct({
   done: Schema.Boolean,
 });
 const isReceipt = Schema.is(ReceiptSchema);
-const validReceipt = (receipt: Schema.Schema.Type<typeof ReceiptSchema>) =>
+const validReceipt = (receipt: typeof ReceiptSchema.Type) =>
   [receipt.revision, receipt.textHash, receipt.next].every((value) =>
     /^[0-9a-f]{64}$/.test(value),
   ) && receipt.revision !== receipt.next;

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Enrollment pins identify the public key in the TLS certificate.
+// oxlint-disable effecttsgo/node-builtin-import -- Enrollment pins identify the public key in the TLS certificate.
 import * as NodeCrypto from "node:crypto";
 import * as NodeTls from "node:tls";
 import * as Schema from "effect/Schema";

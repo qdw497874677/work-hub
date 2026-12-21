@@ -56,7 +56,7 @@ const RULES = [
   [/t3code-task/g, "work-hub-task"],
   [/registry\.npmjs\.org\/t3\//g, "registry.npmjs.org/work-hub/"],
   // 数据目录 ~/.t3
-  [/(?<=[/"'`~\s(\[{=:,])\.t3(?![\w.-])/g, ".work-hub"],
+  [/(?<=[/"'`~\s([{=:,])\.t3(?![\w.-])/g, ".work-hub"],
   // CLI 命令名：`t3 <子命令>`、`t3` 反引号
   [
     /(?<![\w@./:$-])t3 (connect|service|auth|workflow|update|serve|pair|up|thread|browser|triage|release|policy|feedback|doctor|theme|install|environment|uninstall|trace|status|project|runtime|version|checkpoint|start|--help|--version)\b/g,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Outbox IDs must not expose channel identifiers.
+// oxlint-disable effecttsgo/node-builtin-import -- Outbox IDs must not expose channel identifiers.
 import * as NodeCrypto from "node:crypto";
 import type { BotMessagingAlerts, BotMessagingInput } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";

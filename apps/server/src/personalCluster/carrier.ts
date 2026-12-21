@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- The carrier owns request identifiers and native transport deadlines.
 import * as NodeCrypto from "node:crypto";
 import type { NetworkIdentity, NetworkLink } from "./transport.ts";
 
@@ -223,7 +223,7 @@ export function createApplicationCarrier(options: {
       ids = new Map();
       seen.set(link.peer.id, ids);
     }
-    // @effect-diagnostics-next-line globalDate:off -- This native transport's recent-frame window does not issue authorization.
+    // oxlint-disable-next-line effecttsgo/global-date -- This native transport's recent-frame window does not issue authorization.
     const now = Date.now();
     for (const [id, expires] of ids) {
       if (expires <= now) ids.delete(id);

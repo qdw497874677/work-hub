@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Attachments are tested against isolated local files.
+// oxlint-disable effecttsgo/node-builtin-import -- Attachments are tested against isolated local files.
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";

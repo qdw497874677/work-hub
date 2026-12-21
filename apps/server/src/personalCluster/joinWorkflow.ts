@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- Native TLS enrollment deadlines and wall-clock expiry are owned by this workflow.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Native TLS enrollment deadlines and wall-clock expiry are owned by this workflow.
 import * as NodeNet from "node:net";
 import type {
   PersonalClusterEnrollmentResult,
@@ -147,7 +147,7 @@ export function createJoinWorkflow(options: {
   function wait(signal: AbortSignal) {
     return new Promise<void>((resolve) => {
       if (signal.aborted) return resolve();
-      // @effect-diagnostics-next-line globalTimers:off -- Single cancellable status retry for the active join.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Single cancellable status retry for the active join.
       const timer = setTimeout(done, INTERVAL);
       function done() {
         clearTimeout(timer);

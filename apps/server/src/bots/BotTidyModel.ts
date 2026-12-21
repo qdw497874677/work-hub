@@ -71,6 +71,7 @@ export const makeTidyModel = Effect.gen(function* () {
       entries,
       messages: messages.map(({ seq, text }) => ({ seq, text })),
     }).pipe(
+      Effect.tapError((error) => Effect.logDebug("Bot memory encoding failed", error._tag)),
       Effect.mapError(
         () => new BotError({ reason: "invalid", detail: "Memory inputs are invalid." }),
       ),
@@ -104,6 +105,7 @@ export const makeTidyModel = Effect.gen(function* () {
             new BotError({ reason: "unavailable", detail: "Memory generation timed out." }),
           ),
       }),
+      Effect.tapError((error) => Effect.logDebug("Bot memory generation failed", error._tag)),
       Effect.mapError(
         () => new BotError({ reason: "unavailable", detail: "Memory generation failed." }),
       ),

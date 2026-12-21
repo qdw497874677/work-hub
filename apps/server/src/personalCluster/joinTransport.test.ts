@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeTls from "node:tls";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { certificatePin, generateEnrollmentIdentity } from "./enrollmentCrypto.ts";

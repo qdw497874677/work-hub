@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Suggest only an unambiguous private LAN interface.
 import * as NodeOS from "node:os";
 import * as NodeNet from "node:net";
 import { OrchestratorMcpFailure } from "@t3tools/contracts";

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Release metadata is read from Git and printed before CI installs dependencies.
 // Read-only preview: node scripts/fork/resolve-release-version.mts [version] [--tag-push]
 import * as NodeChildProcess from "node:child_process";
 import { compareSemverVersions, parseSemver } from "../../packages/shared/src/semver.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Persisted post IDs are deterministic.
+// oxlint-disable effecttsgo/node-builtin-import -- Persisted post IDs are deterministic.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

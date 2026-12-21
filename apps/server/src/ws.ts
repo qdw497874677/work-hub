@@ -1309,7 +1309,7 @@ const PERSONAL_CLUSTER_WS_RPC_TAGS = [
   WS_METHODS.personalClusterWebAccess,
   WS_METHODS.personalClusterWebProjects,
 ] as const;
-export const PersonalClusterWsRpcGroup = pickServerWsRpcGroup(PERSONAL_CLUSTER_WS_RPC_TAGS);
+const PersonalClusterWsRpcGroup = pickServerWsRpcGroup(PERSONAL_CLUSTER_WS_RPC_TAGS);
 
 export const layerPersonalClusterWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
   PersonalClusterWsRpcGroup.toLayer(

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- The stream transport owns random identifiers and native deadlines.
 import * as NodeCrypto from "node:crypto";
 import type { NetworkIdentity, NetworkLink } from "./transport.ts";
 

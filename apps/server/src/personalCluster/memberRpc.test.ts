@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Real certificates and the connector use the wall clock.
+// oxlint-disable effecttsgo/global-date -- Real certificates and the connector use the wall clock.
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   AuthSessionId,

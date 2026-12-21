@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Grant IDs must never be reused.
+// oxlint-disable effecttsgo/node-builtin-import -- Grant IDs must never be reused.
 import * as NodeCrypto from "node:crypto";
 import type { BotId, BotMessagingInput, BotMessagingOwner, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";

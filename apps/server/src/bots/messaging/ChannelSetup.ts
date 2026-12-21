@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - setup identifiers and challenges require unpredictable values.
+// oxlint-disable effecttsgo/node-builtin-import -- setup identifiers and challenges require unpredictable values.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

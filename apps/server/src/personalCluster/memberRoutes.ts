@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeOS from "node:os";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "@t3tools/contracts";

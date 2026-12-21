@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Enrollment signing and certificate generation use Node cryptography and subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -55,7 +55,7 @@ function readCertificate(cert: string, checkTime = true): NodeCrypto.X509Certifi
   const key = parsed.publicKey;
   const validFrom = Date.parse(parsed.validFrom);
   const validTo = Date.parse(parsed.validTo);
-  // @effect-diagnostics-next-line globalDate:off -- Synchronous X.509 validation runs outside the Effect runtime.
+  // oxlint-disable-next-line effecttsgo/global-date -- Synchronous X.509 validation runs outside the Effect runtime.
   const now = checkTime ? Date.now() : undefined;
   if (
     parsed.toString() !== cert ||

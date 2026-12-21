@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exclusive atomic publication is a filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- exclusive atomic publication is a filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -64,6 +64,7 @@ export const makeBotRoomAttachments = Effect.fn("BotRoomAttachments.make")(funct
           (hash, chunk) => hash.update(chunk),
         ),
         Effect.map((hash) => hash.digest("hex")),
+        Effect.tapError((error) => Effect.logDebug("Room attachment read failed", error._tag)),
         Effect.mapError(
           () => new BotError({ reason: "unavailable", detail: "Unable to read room attachment." }),
         ),

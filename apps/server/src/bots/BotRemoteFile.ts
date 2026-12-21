@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bound a file descriptor read and publish by exclusive link.
+// oxlint-disable effecttsgo/node-builtin-import -- Bound a file descriptor read and publish by exclusive link.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import {

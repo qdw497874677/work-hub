@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- real attachment files are the test fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- real attachment files are the test fixture.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";

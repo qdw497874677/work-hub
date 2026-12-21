@@ -1,9 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The package digest uses Node's streaming SHA-256 implementation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The package digest uses Node's streaming SHA-256 implementation.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Safe package replacement needs lstat, no-follow opens, exclusive writes, and rename.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Safe package replacement needs lstat, no-follow opens, exclusive writes, and rename.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The native filesystem adapter resolves and checks host paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The native filesystem adapter resolves and checks host paths.
 import * as NodePath from "node:path";
 import { parse as parseYaml } from "yaml";
 import * as Context from "effect/Context";
@@ -36,7 +36,7 @@ type RecordData = { current: Package; previous?: Package; installed: boolean };
 const maxBytes = 2 * 1024 * 1024;
 const maxFiles = 256;
 const validName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-// @effect-diagnostics-next-line extendsNativeError:off -- This adapter's fixed validation errors are mapped to the service's typed error.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- This adapter's fixed validation errors are mapped to the service's typed error.
 class PackageFailure extends Error {}
 const fail = (message: string): never => {
   throw new PackageFailure(message);

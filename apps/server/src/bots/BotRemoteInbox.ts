@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Request identifiers and reservations must survive restart.
+// oxlint-disable effecttsgo/node-builtin-import -- Request identifiers and reservations must survive restart.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,

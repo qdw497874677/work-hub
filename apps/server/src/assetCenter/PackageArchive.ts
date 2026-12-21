@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This bounded archive adapter uses Node streams and file descriptors.
+// oxlint-disable effecttsgo/node-builtin-import -- This bounded archive adapter uses Node streams and file descriptors.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Yauzl from "yauzl";
 import type { SkillPackageBundle, SkillPackageSource } from "@t3tools/contracts";
 
-// @effect-diagnostics-next-line extendsNativeError:off -- Sanitized adapter errors are mapped by the service.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Sanitized adapter errors are mapped by the service.
 export class PackageArchiveError extends Error {}
 
 const MAX_ARCHIVE = 16 * 1024 * 1024;
@@ -107,7 +107,7 @@ async function readLocalArchive(filePath: string): Promise<Buffer> {
 async function downloadArchive(url: string): Promise<Buffer> {
   const controller = new AbortController();
   try {
-    // @effect-diagnostics-next-line globalFetch:off -- This Promise adapter needs a bounded streaming body and explicit redirect refusal.
+    // oxlint-disable-next-line effecttsgo/global-fetch -- This Promise adapter needs a bounded streaming body and explicit redirect refusal.
     const response = await fetch(url, {
       redirect: "error",
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT_MS)]),

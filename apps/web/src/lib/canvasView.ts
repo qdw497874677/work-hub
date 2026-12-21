@@ -47,12 +47,12 @@ export function nextCanvasRect(
 const CANVAS_MIN_SCALE = 0.3;
 const CANVAS_MAX_SCALE = 2;
 /** A small setup is enlarged to fill the canvas, but not until the content looks like a poster. */
-export const CANVAS_FIT_MAX_SCALE = 1.15;
+const CANVAS_FIT_MAX_SCALE = 1.15;
 
 /** The margin the fit leaves around the content: a narrow canvas spends less of itself on it. */
-export const canvasFitPadding = (canvasWidth: number) => (canvasWidth < 720 ? 16 : 28);
+const canvasFitPadding = (canvasWidth: number) => (canvasWidth < 720 ? 16 : 28);
 
-export const canvasFitScale = (available: number, extent: number, padding: number) =>
+const canvasFitScale = (available: number, extent: number, padding: number) =>
   Math.max(0.01, (available - padding * 2) / Math.max(1, extent));
 
 /** Centers the whole content in the viewport at the largest scale that shows all of it. */

@@ -81,150 +81,147 @@ it.effect(
         hasRemembered: (botId, text, revision, commandId) =>
           home.hasRemembered(botId, text, revision, commandId).pipe(Effect.mapError(mapHomeError)),
       });
-      yield* Effect.gen(function* () {
-        const input = {
-          taskId: ScheduledTaskId.make("task"),
-          botId: BotId.make("bot"),
-          threadId: ThreadId.make("chat"),
-          occurrenceId: "first",
-        };
-        yield* drafts.propose(input);
-        const [review] = yield* drafts.read();
-        expect(review?.type).toBe("memory_draft");
-        expect(JSON.stringify(review)).not.toContain("SECRET");
-        expect((yield* readMemory()).content).toBe("# Memory\n");
-        if (review === undefined) return yield* Effect.die("missing draft");
-        yield* drafts.propose({ ...input, occurrenceId: "second" });
-        expect(yield* drafts.read()).toHaveLength(1);
-        const decision = {
-          receipt: review.receipt,
-          sourceThreadId: input.threadId,
-          botId: input.botId,
-          decision: "save_draft" as const,
-        };
-        yield* sql`DELETE FROM bot_project_grants WHERE bot_id = 'bot'`;
-        yield* sql`INSERT INTO bot_project_grants VALUES ('bot', 'private-project', 'direct')`;
-        expect((yield* Effect.result(drafts.decide(decision)))._tag).toBe("Failure");
-        expect((yield* readMemory()).content).toBe("# Memory\n");
-        yield* drafts.propose(input);
-        expect(yield* drafts.read()).toEqual([]);
-        yield* drafts.propose({ ...input, occurrenceId: "third" });
-        const [fresh] = yield* drafts.read();
-        if (fresh === undefined) return yield* Effect.die("missing fresh draft");
-        const save = { ...decision, receipt: fresh.receipt };
-        expect(yield* drafts.decide(save)).toEqual({ status: "remembered", botId: input.botId });
-        expect(yield* drafts.decide(save)).toEqual({ status: "remembered", botId: input.botId });
-        yield* sql`UPDATE bot_memory_drafts SET evidence = json_extract(evidence, '$[0]') WHERE receipt = ${fresh.receipt}`;
-        const saved = yield* readMemory();
-        expect(saved.content.match(/When delegated/g)).toHaveLength(1);
-        expect(saved.previous?.content).toBe("# Memory\n");
-        yield* drafts.propose({ ...input, occurrenceId: "fourth" });
-        expect(yield* drafts.read()).toEqual([]);
-        yield* home.save("bot", "MEMORY.md", saved.previous!.content, saved.revision);
-        yield* drafts.propose({ ...input, occurrenceId: "fourth" });
-        expect(yield* drafts.read()).toEqual([]);
-        yield* drafts.propose({ ...input, occurrenceId: "fifth" });
-        expect(yield* drafts.read()).toHaveLength(0);
-        yield* sql`INSERT INTO bot_work_events VALUES ('event-1', 'work', '{}')`;
-        yield* drafts.propose({ ...input, occurrenceId: "changed-evidence" });
-        const [revisionDraft] = yield* drafts.read();
-        if (revisionDraft === undefined) return yield* Effect.die("missing revision draft");
-        const beforeEdit = yield* readMemory();
-        yield* home.save("bot", "MEMORY.md", "externally-edited", beforeEdit.revision);
-        expect(
-          (yield* Effect.result(drafts.decide({ ...decision, receipt: revisionDraft.receipt })))
-            ._tag,
-        ).toBe("Failure");
-        yield* drafts.propose({ ...input, occurrenceId: "sixth" });
-        const [expiring] = yield* drafts.read();
-        if (expiring === undefined) return yield* Effect.die("missing expiring draft");
-        yield* TestClock.adjust("25 hours");
-        expect(
-          (yield* Effect.result(drafts.decide({ ...decision, receipt: expiring.receipt })))._tag,
-        ).toBe("Failure");
-        yield* invalidateMemoryDrafts();
-        expect(yield* drafts.read()).toEqual([]);
+      const input = {
+        taskId: ScheduledTaskId.make("task"),
+        botId: BotId.make("bot"),
+        threadId: ThreadId.make("chat"),
+        occurrenceId: "first",
+      };
+      yield* drafts.propose(input);
+      const [review] = yield* drafts.read();
+      expect(review?.type).toBe("memory_draft");
+      expect(JSON.stringify(review)).not.toContain("SECRET");
+      expect((yield* readMemory()).content).toBe("# Memory\n");
+      if (review === undefined) return yield* Effect.die("missing draft");
+      yield* drafts.propose({ ...input, occurrenceId: "second" });
+      expect(yield* drafts.read()).toHaveLength(1);
+      const decision = {
+        receipt: review.receipt,
+        sourceThreadId: input.threadId,
+        botId: input.botId,
+        decision: "save_draft" as const,
+      };
+      yield* sql`DELETE FROM bot_project_grants WHERE bot_id = 'bot'`;
+      yield* sql`INSERT INTO bot_project_grants VALUES ('bot', 'private-project', 'direct')`;
+      expect((yield* Effect.result(drafts.decide(decision)))._tag).toBe("Failure");
+      expect((yield* readMemory()).content).toBe("# Memory\n");
+      yield* drafts.propose(input);
+      expect(yield* drafts.read()).toEqual([]);
+      yield* drafts.propose({ ...input, occurrenceId: "third" });
+      const [fresh] = yield* drafts.read();
+      if (fresh === undefined) return yield* Effect.die("missing fresh draft");
+      const save = { ...decision, receipt: fresh.receipt };
+      expect(yield* drafts.decide(save)).toEqual({ status: "remembered", botId: input.botId });
+      expect(yield* drafts.decide(save)).toEqual({ status: "remembered", botId: input.botId });
+      yield* sql`UPDATE bot_memory_drafts SET evidence = json_extract(evidence, '$[0]') WHERE receipt = ${fresh.receipt}`;
+      const saved = yield* readMemory();
+      expect(saved.content.match(/When delegated/g)).toHaveLength(1);
+      expect(saved.previous?.content).toBe("# Memory\n");
+      yield* drafts.propose({ ...input, occurrenceId: "fourth" });
+      expect(yield* drafts.read()).toEqual([]);
+      yield* home.save("bot", "MEMORY.md", saved.previous!.content, saved.revision);
+      yield* drafts.propose({ ...input, occurrenceId: "fourth" });
+      expect(yield* drafts.read()).toEqual([]);
+      yield* drafts.propose({ ...input, occurrenceId: "fifth" });
+      expect(yield* drafts.read()).toHaveLength(0);
+      yield* sql`INSERT INTO bot_work_events VALUES ('event-1', 'work', '{}')`;
+      yield* drafts.propose({ ...input, occurrenceId: "changed-evidence" });
+      const [revisionDraft] = yield* drafts.read();
+      if (revisionDraft === undefined) return yield* Effect.die("missing revision draft");
+      const beforeEdit = yield* readMemory();
+      yield* home.save("bot", "MEMORY.md", "externally-edited", beforeEdit.revision);
+      expect(
+        (yield* Effect.result(drafts.decide({ ...decision, receipt: revisionDraft.receipt })))._tag,
+      ).toBe("Failure");
+      yield* drafts.propose({ ...input, occurrenceId: "sixth" });
+      const [expiring] = yield* drafts.read();
+      if (expiring === undefined) return yield* Effect.die("missing expiring draft");
+      yield* TestClock.adjust("25 hours");
+      expect(
+        (yield* Effect.result(drafts.decide({ ...decision, receipt: expiring.receipt })))._tag,
+      ).toBe("Failure");
+      yield* invalidateMemoryDrafts();
+      expect(yield* drafts.read()).toEqual([]);
 
-        yield* sql`INSERT INTO scheduled_tasks VALUES ('auto', 'Auto', 'metadata', 1, '{"type":"fixed_time"}', 'bot-home:bot', NULL, NULL, '{}', '{}', 'full-access', 'default', 'user', 'web')`;
-        yield* sql`INSERT INTO bot_schedule_bindings VALUES ('auto', 'bot', 'thread', 'chat', NULL, 'skip', 'auto_save_memory')`;
-        const automatic = { ...input, taskId: ScheduledTaskId.make("auto"), automatic: true };
-        yield* sql`INSERT INTO bot_work_events VALUES ('event-2', 'work', '{}')`;
-        yield* sql`INSERT INTO bot_work VALUES ('second-work', 'second-work', 'bot', 'private-project', '{"title":"SECOND SECRET","status":"open"}')`;
-        yield* drafts.propose({ ...input, occurrenceId: "manual-existing" });
-        const [manual] = yield* drafts.read();
-        if (manual === undefined) return yield* Effect.die("missing pending manual draft");
-        yield* sql`INSERT INTO bot_memory_drafts (receipt, task_id, bot_id, thread_id, evidence, text, revision, expires_at, state, invalidated)
+      yield* sql`INSERT INTO scheduled_tasks VALUES ('auto', 'Auto', 'metadata', 1, '{"type":"fixed_time"}', 'bot-home:bot', NULL, NULL, '{}', '{}', 'full-access', 'default', 'user', 'web')`;
+      yield* sql`INSERT INTO bot_schedule_bindings VALUES ('auto', 'bot', 'thread', 'chat', NULL, 'skip', 'auto_save_memory')`;
+      const automatic = { ...input, taskId: ScheduledTaskId.make("auto"), automatic: true };
+      yield* sql`INSERT INTO bot_work_events VALUES ('event-2', 'work', '{}')`;
+      yield* sql`INSERT INTO bot_work VALUES ('second-work', 'second-work', 'bot', 'private-project', '{"title":"SECOND SECRET","status":"open"}')`;
+      yield* drafts.propose({ ...input, occurrenceId: "manual-existing" });
+      const [manual] = yield* drafts.read();
+      if (manual === undefined) return yield* Effect.die("missing pending manual draft");
+      yield* sql`INSERT INTO bot_memory_drafts (receipt, task_id, bot_id, thread_id, evidence, text, revision, expires_at, state, invalidated)
           SELECT 'inaccessible', task_id, 'other', thread_id, evidence, text, revision, 0, 'saving', 1 FROM bot_memory_drafts WHERE receipt = ${manual.receipt}`;
-        expect((yield* drafts.read()).map((item) => item.receipt)).toEqual([manual.receipt]);
-        const [inaccessible] = yield* sql<{
-          state: string;
-        }>`SELECT state FROM bot_memory_drafts WHERE receipt = 'inaccessible'`;
-        expect(inaccessible?.state).toBe("saving");
-        const beforeAuto = yield* readMemory();
-        yield* drafts.propose({ ...automatic, occurrenceId: "blocked-pending" });
-        expect((yield* readMemory()).content).toBe(beforeAuto.content);
-        expect((yield* drafts.read()).map((item) => item.receipt)).toEqual([manual.receipt]);
-        yield* drafts.decide({ ...decision, receipt: manual.receipt, decision: "discard_draft" });
-        yield* drafts.propose({ ...automatic, occurrenceId: "blocked-discarded" });
-        expect((yield* readMemory()).content).toBe(beforeAuto.content);
+      expect((yield* drafts.read()).map((item) => item.receipt)).toEqual([manual.receipt]);
+      const [inaccessible] = yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_memory_drafts WHERE receipt = 'inaccessible'`;
+      expect(inaccessible?.state).toBe("saving");
+      const beforeAuto = yield* readMemory();
+      yield* drafts.propose({ ...automatic, occurrenceId: "blocked-pending" });
+      expect((yield* readMemory()).content).toBe(beforeAuto.content);
+      expect((yield* drafts.read()).map((item) => item.receipt)).toEqual([manual.receipt]);
+      yield* drafts.decide({ ...decision, receipt: manual.receipt, decision: "discard_draft" });
+      yield* drafts.propose({ ...automatic, occurrenceId: "blocked-discarded" });
+      expect((yield* readMemory()).content).toBe(beforeAuto.content);
 
-        yield* sql`INSERT INTO bot_work_events VALUES ('event-3', 'work', '{}')`;
-        yield* drafts.propose({ ...automatic, occurrenceId: "blocked-pending" });
-        expect((yield* readMemory()).content).toBe(beforeAuto.content);
-        yield* drafts.propose({ ...automatic, occurrenceId: "auto-save" });
-        const autoSaved = yield* readMemory();
-        expect(autoSaved.content).toContain("When delegated work is idle");
-        expect(autoSaved.content).not.toContain("SECRET");
-        expect(autoSaved.previous?.content).toBe(beforeAuto.content);
-        const [autoRow] = yield* sql<{
-          receipt: string;
-          state: string;
-        }>`SELECT receipt, state FROM bot_memory_drafts WHERE task_id = 'auto'`;
-        expect(autoRow?.state).toBe("saved");
-        const [group] = yield* sql<{
-          count: number;
-        }>`SELECT json_array_length(evidence) AS count FROM bot_memory_drafts WHERE receipt = ${autoRow?.receipt ?? ""}`;
-        expect(group?.count).toBe(2);
-        if (autoRow === undefined || autoSaved.previous === undefined)
-          return yield* Effect.die("missing saved proof or previous version");
-        yield* home.save("bot", "MEMORY.md", autoSaved.previous.content, autoSaved.revision);
-        yield* drafts.propose({ ...automatic, occurrenceId: "auto-save" });
-        yield* drafts.propose({ ...automatic, occurrenceId: "after-undo" });
-        expect((yield* readMemory()).content).toBe(beforeAuto.content);
-        yield* sql`UPDATE bot_work SET data = '{"title":"SECOND SECRET","status":"closed"}' WHERE id = 'second-work'`;
-        yield* drafts.propose({ ...automatic, occurrenceId: "after-subset" });
-        expect((yield* readMemory()).content).toBe(beforeAuto.content);
-        yield* sql`UPDATE bot_work SET data = '{"title":"SECOND SECRET","status":"open"}' WHERE id = 'second-work'`;
-        yield* sql`UPDATE bot_memory_drafts SET state = 'saving', invalidated = 1 WHERE receipt = ${autoRow.receipt}`;
-        expect(yield* drafts.read()).toEqual([]);
-        const [reconciled] = yield* sql<{
-          state: string;
-        }>`SELECT state FROM bot_memory_drafts WHERE receipt = ${autoRow.receipt}`;
-        expect(reconciled?.state).toBe("saved");
+      yield* sql`INSERT INTO bot_work_events VALUES ('event-3', 'work', '{}')`;
+      yield* drafts.propose({ ...automatic, occurrenceId: "blocked-pending" });
+      expect((yield* readMemory()).content).toBe(beforeAuto.content);
+      yield* drafts.propose({ ...automatic, occurrenceId: "auto-save" });
+      const autoSaved = yield* readMemory();
+      expect(autoSaved.content).toContain("When delegated work is idle");
+      expect(autoSaved.content).not.toContain("SECRET");
+      expect(autoSaved.previous?.content).toBe(beforeAuto.content);
+      const [autoRow] = yield* sql<{
+        receipt: string;
+        state: string;
+      }>`SELECT receipt, state FROM bot_memory_drafts WHERE task_id = 'auto'`;
+      expect(autoRow?.state).toBe("saved");
+      const [group] = yield* sql<{
+        count: number;
+      }>`SELECT json_array_length(evidence) AS count FROM bot_memory_drafts WHERE receipt = ${autoRow?.receipt ?? ""}`;
+      expect(group?.count).toBe(2);
+      if (autoRow === undefined || autoSaved.previous === undefined)
+        return yield* Effect.die("missing saved proof or previous version");
+      yield* home.save("bot", "MEMORY.md", autoSaved.previous.content, autoSaved.revision);
+      yield* drafts.propose({ ...automatic, occurrenceId: "auto-save" });
+      yield* drafts.propose({ ...automatic, occurrenceId: "after-undo" });
+      expect((yield* readMemory()).content).toBe(beforeAuto.content);
+      yield* sql`UPDATE bot_work SET data = '{"title":"SECOND SECRET","status":"closed"}' WHERE id = 'second-work'`;
+      yield* drafts.propose({ ...automatic, occurrenceId: "after-subset" });
+      expect((yield* readMemory()).content).toBe(beforeAuto.content);
+      yield* sql`UPDATE bot_work SET data = '{"title":"SECOND SECRET","status":"open"}' WHERE id = 'second-work'`;
+      yield* sql`UPDATE bot_memory_drafts SET state = 'saving', invalidated = 1 WHERE receipt = ${autoRow.receipt}`;
+      expect(yield* drafts.read()).toEqual([]);
+      const [reconciled] = yield* sql<{
+        state: string;
+      }>`SELECT state FROM bot_memory_drafts WHERE receipt = ${autoRow.receipt}`;
+      expect(reconciled?.state).toBe("saved");
 
-        yield* sql`INSERT INTO bot_work_events VALUES ('event-4', 'work', '{}')`;
-        yield* drafts.propose({ ...input, occurrenceId: "uncertain" });
-        const [uncertain] = yield* drafts.read();
-        if (uncertain === undefined) return yield* Effect.die("missing uncertain draft");
-        yield* sql`UPDATE bot_memory_drafts SET state = 'saving' WHERE receipt = ${uncertain.receipt}`;
-        yield* drafts.propose({ ...automatic, occurrenceId: "blocked-uncertain" });
-        expect((yield* readMemory()).content).toBe(beforeAuto.content);
-        yield* sql`UPDATE bot_schedule_bindings SET missed_run_policy = 'latest' WHERE task_id = 'auto'`;
-        expect(
-          (yield* Effect.result(drafts.propose({ ...automatic, occurrenceId: "bad-policy" })))._tag,
-        ).toBe("Failure");
-        yield* sql`UPDATE bot_schedule_bindings SET missed_run_policy = 'skip' WHERE task_id = 'auto'`;
-        yield* sql`UPDATE scheduled_tasks SET creation_source = 'template' WHERE task_id = 'auto'`;
-        expect(
-          (yield* Effect.result(drafts.propose({ ...automatic, occurrenceId: "bad-source" })))._tag,
-        ).toBe("Failure");
-        expect(
-          (yield* Effect.result(
-            drafts.propose({ ...automatic, automatic: false, occurrenceId: "bad-action" }),
-          ))._tag,
-        ).toBe("Failure");
-        yield* sql`UPDATE bot_schedule_bindings SET action = 'auto_save_memory' WHERE task_id = 'task'`;
-        expect(yield* drafts.read()).toEqual([]);
-      });
+      yield* sql`INSERT INTO bot_work_events VALUES ('event-4', 'work', '{}')`;
+      yield* drafts.propose({ ...input, occurrenceId: "uncertain" });
+      const [uncertain] = yield* drafts.read();
+      if (uncertain === undefined) return yield* Effect.die("missing uncertain draft");
+      yield* sql`UPDATE bot_memory_drafts SET state = 'saving' WHERE receipt = ${uncertain.receipt}`;
+      yield* drafts.propose({ ...automatic, occurrenceId: "blocked-uncertain" });
+      expect((yield* readMemory()).content).toBe(beforeAuto.content);
+      yield* sql`UPDATE bot_schedule_bindings SET missed_run_policy = 'latest' WHERE task_id = 'auto'`;
+      expect(
+        (yield* Effect.result(drafts.propose({ ...automatic, occurrenceId: "bad-policy" })))._tag,
+      ).toBe("Failure");
+      yield* sql`UPDATE bot_schedule_bindings SET missed_run_policy = 'skip' WHERE task_id = 'auto'`;
+      yield* sql`UPDATE scheduled_tasks SET creation_source = 'template' WHERE task_id = 'auto'`;
+      expect(
+        (yield* Effect.result(drafts.propose({ ...automatic, occurrenceId: "bad-source" })))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          drafts.propose({ ...automatic, automatic: false, occurrenceId: "bad-action" }),
+        ))._tag,
+      ).toBe("Failure");
+      yield* sql`UPDATE bot_schedule_bindings SET action = 'auto_save_memory' WHERE task_id = 'task'`;
+      expect(yield* drafts.read()).toEqual([]);
     }).pipe(Effect.provide([NodeSqliteClient.layer({ filename: ":memory:" }), NodeServices.layer])),
 );

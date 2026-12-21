@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - revisions match the filesystem Home content hash.
+// oxlint-disable effecttsgo/node-builtin-import -- revisions match the filesystem Home content hash.
 import * as NodeCrypto from "node:crypto";
 import { BotError, type BotHomeFile, type BotId, type BotMemoryScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

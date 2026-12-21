@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Evidence is a stable, bounded digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Evidence is a stable, bounded digest.
 import * as NodeCrypto from "node:crypto";
 import {
   BotError,
