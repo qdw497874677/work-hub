@@ -8,7 +8,10 @@ const fail = (message: string): never => {
   throw new Error(message);
 };
 const git = (...args: string[]) =>
-  NodeChildProcess.execFileSync("git", args, { encoding: "utf8" }).trimEnd();
+  NodeChildProcess.execFileSync("git", args, {
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  }).trimEnd();
 const canonicalVersion =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
@@ -34,26 +37,29 @@ try {
   if (input && (!requested || !parseVersion(requested))) fail(`invalid version '${input}'`);
   if (git("rev-parse", "--is-shallow-repository") !== "false") fail("full git history is required");
 
-  const candidates = git(
-    "log",
-    "--topo-order",
-    "--format=%H %s",
-    "--extended-regexp",
-    "--grep=^chore\\(release\\): prepare v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
-    "HEAD",
+  // T3 tags the source before bumping its manifests. Its tag names can also exist in the fork.
+  const official = git(
+    "ls-remote",
+    "--tags",
+    "https://github.com/pingdotgg/t3code.git",
+    "refs/tags/v*",
   );
+  const reachable = new Set(git("rev-list", "HEAD").split("\n"));
   let t3Version = "";
   let t3Commit = "";
-  for (const line of candidates ? candidates.split("\n") : []) {
-    const [commit = "", , , version = ""] = line.split(" ");
-    const manifest = JSON.parse(git("show", `${commit}:apps/server/package.json`));
-    if (manifest.name === "t3" && manifest.version === version.slice(1)) {
-      t3Version = version.slice(1);
+  for (const line of official.split("\n")) {
+    // For annotated tags only the peeled ^{} entry can be a reachable commit.
+    const match = /^([0-9a-f]+)\trefs\/tags\/v(\d+\.\d+\.\d+)(?:\^\{\})?$/.exec(line);
+    if (!match) continue;
+    const [, commit = "", version = ""] = match;
+    if (!reachable.has(commit) || !parseVersion(version)) continue;
+    if (!t3Version || compareSemverVersions(version, t3Version) > 0) {
+      t3Version = version;
       t3Commit = commit;
-      break;
     }
   }
-  const upstream = parseVersion(t3Version) ?? fail("no valid reachable T3 release commit found");
+  const upstream =
+    parseVersion(t3Version) ?? fail("no official T3 stable tag is reachable from HEAD");
   const { major, minor, patch } = upstream;
   const base = patch * 100;
   if (!Number.isSafeInteger(base + 99)) fail("T3 version exceeds supported numeric range");

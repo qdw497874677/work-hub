@@ -10,7 +10,7 @@ Work Hub 是 [pingdotgg/t3code](https://github.com/pingdotgg/t3code)（T3 Tools 
 | fork 基线 commit | `5f43964b488ffe1bbdeddc8eaf35a5ad8950df5f`（`fix(server): finish force stop when the target run settles (#49486)`） |
 | 建立 fork 的日期 | 2026-12-05                                                                                                          |
 
-每次同步上游后，在文末「同步记录」追加一行（日期、上游 commit）。运行 `node scripts/fork/resolve-release-version.mts` 预览下个版本，确认 `t3_version` 与合入的上游 `apps/server/package.json` 一致。子版本按[发布规则](../operations/03_release.md#standalone-cli-releases-release-cliyml)递增，不按远端最新版本或旧的 Work Hub 标签猜测基线。
+每次同步上游后，在文末「同步记录」追加一行（日期、上游 commit）。运行 `node scripts/fork/resolve-release-version.mts` 预览下个版本，核对 `t3_version` 和 `t3_commit` 是否对应当前分支已合入的最高 T3 官方正式标签。上游先打标签、再改包版本；例如合入 `v0.1.17` 后，即使包里仍是 `0.1.16`，Work Hub 也从 `v0.1.1701` 起算。只合入普通提交不切换基线，子版本按[发布规则](../operations/03_release.md#standalone-cli-releases-release-cliyml)递增。
 
 ## 分支约定
 
